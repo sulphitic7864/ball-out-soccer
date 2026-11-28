@@ -5,7 +5,6 @@ import {
   QrCode,
   Download,
   Shield,
-  Users,
   Sparkles,
   X,
   Check,
@@ -40,18 +39,9 @@ export const TeamStudioPanel: React.FC<TeamStudioProps> = ({
   const [awayKitColor, setAwayKitColor] = useState(team.awayKitColor || '#FFFFFF');
   const [awayKitColorName, setAwayKitColorName] = useState(team.awayKitColorName || 'Away White');
   const [viceCaptainId, setViceCaptainId] = useState(team.viceCaptainId || '');
-  const [jerseyNumbers, setJerseyNumbers] = useState<Record<string, number>>(() => {
-    const map: Record<string, number> = {};
-    roster.forEach((p, i) => {
-      map[p.id] = p.jerseyNumber ?? i + 2;
-    });
-    return map;
-  });
-
   const caps = getEffectiveTeamCaps(team, league);
   const [maleCap, setMaleCap] = useState(caps.maleCap);
   const [femaleCap, setFemaleCap] = useState(caps.femaleCap);
-  const [lineup, setLineup] = useState<Record<string, string>>(team.lineupPositions || {});
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
@@ -67,15 +57,9 @@ export const TeamStudioPanel: React.FC<TeamStudioProps> = ({
     setAwayKitColor(team.awayKitColor || '#FFFFFF');
     setAwayKitColorName(team.awayKitColorName || 'Away White');
     setViceCaptainId(team.viceCaptainId || '');
-    setLineup(team.lineupPositions || {});
     const nextCaps = getEffectiveTeamCaps(team, league);
     setMaleCap(nextCaps.maleCap);
     setFemaleCap(nextCaps.femaleCap);
-    const jMap: Record<string, number> = {};
-    roster.forEach((p, i) => {
-      jMap[p.id] = p.jerseyNumber ?? i + 2;
-    });
-    setJerseyNumbers(jMap);
   }, [team.id, league.id, roster.length]);
 
   useEffect(() => {
@@ -88,7 +72,7 @@ export const TeamStudioPanel: React.FC<TeamStudioProps> = ({
       .catch(() => setQrDataUrl(''));
   }, [splitLink]);
 
-  const handleSaveStudio = async (e?: React.FormEvent, customLineup?: Record<string, string>) => {
+  const handleSaveStudio = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setSaving(true);
     setSavedMsg('');
@@ -107,16 +91,14 @@ export const TeamStudioPanel: React.FC<TeamStudioProps> = ({
           awayKitColor,
           awayKitColorName,
           viceCaptainId,
-          jerseyNumbers,
           customMaleCap: league.division === 'Co-Ed' ? maleCap : undefined,
           customFemaleCap: league.division === 'Co-Ed' ? femaleCap : undefined,
           autoFlippedCoEd: league.division === 'Co-Ed' && maleCap === 4 && femaleCap === 7,
-          lineupPositions: customLineup ?? lineup,
         }),
       });
       if (res.ok) {
         onDatabaseUpdate(await res.json());
-        setSavedMsg('Team Studio & Lineup saved!');
+        setSavedMsg('Team Studio saved!');
       }
     } finally {
       setSaving(false);
@@ -179,16 +161,6 @@ export const TeamStudioPanel: React.FC<TeamStudioProps> = ({
     a.download = `${name.replace(/\s+/g, '_')}_Recruit_Poster.png`;
     a.click();
   };
-
-  const slots = [
-    { key: 'GK', label: 'GK (Keeper)' },
-    { key: 'DEF1', label: 'DEF (Left)' },
-    { key: 'DEF2', label: 'DEF (Right)' },
-    { key: 'MID1', label: 'MID (Center)' },
-    { key: 'MID2', label: 'MID (Wing)' },
-    { key: 'FWD1', label: 'FWD (Striker)' },
-    { key: 'FWD2', label: 'FWD (Second)' },
-  ];
 
   return (
     <div className="space-y-6">
@@ -372,34 +344,6 @@ export const TeamStudioPanel: React.FC<TeamStudioProps> = ({
             </div>
           )}
 
-          {/* Jersey Numbers */}
-          <div className="space-y-2 text-xs">
-            <div className="text-[11px] font-semibold text-slate-300">Squad Jersey Numbers</div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {roster.map((p) => (
-                <div
-                  key={p.id}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#090D12] px-2.5 py-1.5"
-                >
-                  <span className="truncate text-slate-200">{p.name.split(' ')[0]}</span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={99}
-                    value={jerseyNumbers[p.id] ?? 0}
-                    onChange={(e) =>
-                      setJerseyNumbers((prev) => ({
-                        ...prev,
-                        [p.id]: Number(e.target.value),
-                      }))
-                    }
-                    className="w-12 rounded border border-white/15 bg-[#111821] px-1.5 py-0.5 text-right font-mono-num text-amber-300"
-                  />
-                </div>
-              ))}
-            </div>
-          </div>
-
           <button
             type="submit"
             disabled={saving}
@@ -409,7 +353,7 @@ export const TeamStudioPanel: React.FC<TeamStudioProps> = ({
           </button>
         </form>
 
-        {/* QR Code Recruit Poster + Starting Lineup Tactics Board */}
+        {/* QR Code Recruit Poster */}
         <div className="lg:col-span-5 space-y-6">
           <div className="rounded-2xl border border-white/10 bg-[#111821] p-5 space-y-4">
             <div className="flex items-center justify-between">
@@ -450,46 +394,6 @@ export const TeamStudioPanel: React.FC<TeamStudioProps> = ({
             </div>
           </div>
 
-          {/* Interactive Starting Lineup / Tactics Board */}
-          <div className="rounded-2xl border border-white/10 bg-[#111821] p-5 space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Users className="h-4 w-4 text-emerald-400" />
-                <h3 className="font-display text-lg font-bold text-white">
-                  Starting Lineup &amp; Tactics Board
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => handleSaveStudio(undefined, lineup)}
-                className="rounded-md bg-emerald-500/15 border border-emerald-500/40 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 cursor-pointer"
-              >
-                Save Lineup
-              </button>
-            </div>
-
-            <div className="rounded-xl border border-emerald-500/25 bg-gradient-to-b from-emerald-950/40 to-[#090D12] p-3.5 space-y-2">
-              {slots.map((sl) => (
-                <div key={sl.key} className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-mono-num font-semibold text-emerald-300 w-28 shrink-0">
-                    {sl.label}
-                  </span>
-                  <select
-                    value={lineup[sl.key] || ''}
-                    onChange={(e) => setLineup((prev) => ({ ...prev, [sl.key]: e.target.value }))}
-                    className="flex-1 rounded-lg border border-white/15 bg-[#111821] px-2.5 py-1.5 text-xs text-white"
-                  >
-                    <option value="">Open Spot…</option>
-                    {roster.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        #{jerseyNumbers[p.id] ?? p.jerseyNumber ?? 0} {p.name} ({p.gender || 'M'} · {p.position})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              ))}
-            </div>
-          </div>
         </div>
       </div>
     </div>

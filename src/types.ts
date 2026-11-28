@@ -67,6 +67,7 @@ export interface League {
   gamesPerWeek: 1 | 2;
   currentWeek: number;
   totalWeeks: number;
+  transferWindowOpenWeek?: number;
   transferDeadlineWeek: number;
   transferExtensionWeeks?: number;
   gameDurationMins: number;
@@ -109,6 +110,11 @@ export interface Team {
   rosterLimit: number;
   rosterRevision?: number;
   rosterChemistrySince?: string;
+  leagueCreditBalance?: number;
+  captainContribution?: number;
+  seasonObjectiveTitle?: string;
+  seasonObjectiveDescription?: string;
+  objectiveUpdatedForTransferWeek?: number;
   customMaleCap?: number;
   customFemaleCap?: number;
   autoFlippedCoEd?: boolean;
@@ -225,6 +231,9 @@ export interface TeamRosterOpening {
   position: PlayerPosition;
   gender: 'Male' | 'Female';
   fee: number;
+  playersNeeded?: number;
+  playersJoined?: number;
+  filledPlayerIds?: string[];
   gamesRemaining: number;
   status: 'Open' | 'Filled' | 'Closed';
   createdAt: string;
@@ -246,7 +255,7 @@ export interface MatchReaction {
   teamId: string;
   playerId: string;
   playerName: string;
-  emoji: '🔥' | '👏' | '💪' | '😮' | '❤️';
+  emoji: '👍' | '👎' | '🔥' | '👏' | '💪' | '😮' | '❤️';
   createdAt: string;
 }
 
@@ -369,6 +378,7 @@ export interface RideRequest {
   matchTime: string;
   riderPlayerId: string;
   riderName: string;
+  riderPhone?: string;
   riderTeamName: string;
   landmarkType: 'Gas Station' | 'Subway / GO Station' | 'Bus Stop' | 'Plaza / Tim Hortons';
   landmarkName: string;
@@ -376,6 +386,7 @@ export interface RideRequest {
   status: 'Open' | 'Accepted' | 'On My Way' | 'At Pickup Spot' | 'Picked Up';
   driverPlayerId?: string;
   driverName?: string;
+  driverPhone?: string;
   seatsAvailable?: number;
   costOption?: 'Free Lift' | 'Split Gas ($5)';
   messages: RideChatMessage[];
@@ -412,9 +423,27 @@ export interface MatchRsvp {
 export interface TeamPoll {
   id: string;
   teamId: string;
+  leagueId?: string;
+  week?: number;
   question: string;
   createdByName: string;
   options: { id: string; label: string; voterIds: string[] }[];
+  createdAt: string;
+}
+
+export interface LeagueNewsPost {
+  id: string;
+  leagueId: string;
+  week: number;
+  teamId: string;
+  teamName: string;
+  authorPlayerId: string;
+  authorName: string;
+  kind: 'message' | 'poll';
+  text: string;
+  options?: { id: string; label: string; voterIds: string[] }[];
+  comments: { id: string; playerId: string; playerName: string; text: string; createdAt: string }[];
+  reactions: { emoji: string; playerIds: string[] }[];
   createdAt: string;
 }
 
@@ -425,6 +454,7 @@ export interface OpponentChatMessage {
   senderName: string;
   teamName: string;
   text: string;
+  replyToMessageId?: string;
   reported?: boolean;
   timestamp: string;
 }
@@ -512,6 +542,8 @@ export interface TeamInvite {
   leagueId: string;
   leagueName: string;
   invitedPlayerId?: string;
+  invitedByPlayerId?: string;
+  invitedByName?: string;
   invitedName: string;
   invitedEmail?: string;
   invitedGender: 'Male' | 'Female';
@@ -559,6 +591,7 @@ export interface LeagueDatabase {
   directMessages: DirectMessage[];
   rsvps: MatchRsvp[];
   polls: TeamPoll[];
+  newsPosts: LeagueNewsPost[];
   opponentMessages: OpponentChatMessage[];
   mutedPlayerIds: string[];
   subRequests: SubRequest[];

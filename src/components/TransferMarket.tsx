@@ -22,6 +22,7 @@ import {
   computeStandings,
   evaluateTeamRosterAddition,
 } from '../utils/leagueHelpers.ts';
+import { LeagueNewsBoard } from './LeagueNewsBoard.tsx';
 
 interface TransferMarketProps {
   db: LeagueDatabase;
@@ -44,7 +45,7 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
   onOpenAdmin,
   onDatabaseUpdate,
 }) => {
-  const [marketTab, setMarketTab] = useState<'board' | 'requests' | 'subs' | 'deals'>(initialSubTab);
+  const [marketTab, setMarketTab] = useState<'board' | 'requests' | 'subs' | 'deals' | 'news'>(initialSubTab);
   const [showListForm, setShowListForm] = useState(false);
   const [listMode, setListMode] = useState<MarketMode>('Both');
   const [listPos, setListPos] = useState<PlayerPosition>('MID');
@@ -98,6 +99,14 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
   const transferDeadline = league
     ? league.transferDeadlineWeek + (isStrugglingTeam ? league.transferExtensionWeeks ?? 2 : 0)
     : 0;
+  const transferWindowOpen =
+    Boolean(
+      league &&
+        league.currentWeek >= (league.transferWindowOpenWeek ?? 1) &&
+        league.currentWeek <= transferDeadline &&
+        !league.rosterLocked &&
+        !league.isPlayoffsActive
+    );
   const teamLifelineCooldown = activeTeam
     ? checkTeamLifelineCooldown(activeTeam)
     : { unlocked: false, hoursRemaining: 0, label: '' };
@@ -106,7 +115,8 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
     : { unlocked: false, hoursRemaining: 0, label: '' };
 
   const canInitiateMove =
-    Boolean(activePlayer?.isCaptain) || (isStrugglingTeam && teamLifelineCooldown.unlocked);
+    transferWindowOpen &&
+    (Boolean(activePlayer?.isCaptain) || (isStrugglingTeam && teamLifelineCooldown.unlocked));
 
   const listedPlayers = useMemo(
     () => leaguePlayers.filter((p) => p.marketListing !== null),
@@ -603,7 +613,7 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
                 : 'Captains initiate moves · Max 1 loan per season per player.'}
             </p>
             <p className="text-[11px] text-slate-500">
-              Transfer window: through Week {transferDeadline}
+              Transfer window: Weeks {league.transferWindowOpenWeek ?? 1}–{transferDeadline}
               {isStrugglingTeam ? ` (includes ${league.transferExtensionWeeks ?? 2}-week extension)` : ''}
               {' · '}Admin can adjust the extension.
             </p>
@@ -772,6 +782,7 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
           { id: 'requests' as const, label: `Swaps & 4-Game Loans (${leagueTransfers.length})` },
           { id: 'subs' as const, label: `Emergency Sub Board (${leagueSubs.filter((s) => s.status === 'Open').length} Open)` },
           { id: 'deals' as const, label: `Done Deals (${leagueDeals.length})` },
+          { id: 'news' as const, label: 'Division News & Polls' },
         ].map((t) => (
           <button
             key={t.id}
@@ -787,6 +798,15 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
           </button>
         ))}
       </div>
+
+      {marketTab === 'news' && (
+        <LeagueNewsBoard
+          db={db}
+          leagueId={league.id}
+          activePlayerId={activePlayer.id}
+          onDatabaseUpdate={onDatabaseUpdate}
+        />
+      )}
 
       {/* TAB 1: MARKET BOARD */}
       {marketTab === 'board' && (teamListings.length > 0 || rosterOpenings.length > 0) && (
@@ -809,12 +829,12 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
           ))}
           {rosterOpenings.map((opening) => (
             <div key={opening.id} className="rounded-2xl border border-emerald-500/25 bg-[#111821] p-5 space-y-3">
-              <div className="text-[11px] font-semibold uppercase tracking-wide text-emerald-300">Paid replacement opening</div>
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-emerald-300">Open Spot Roster</div>
               <h3 className="font-display text-lg font-bold text-white">{opening.teamName}</h3>
               <p className="text-sm text-slate-300">
-                {opening.position} · {opening.gender} · {opening.gamesRemaining} games remain
+                {Math.max(0, (opening.playersNeeded ?? 1) - (opening.playersJoined ?? (opening.filledByPlayerId ? 1 : 0)))} player spot(s) · {opening.position} · {opening.gender}
               </p>
-              <p className="text-xs text-emerald-300">Standard solo entry fee: ${opening.fee}</p>
+              <p className="text-xs text-emerald-300">Posted team fee: ${opening.fee} · {opening.gamesRemaining} games remain</p>
               {replacementOpeningId === opening.id ? (
                 <form onSubmit={handleReplacementJoin} className="space-y-2 border-t border-white/10 pt-3">
                   <input
@@ -857,7 +877,7 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
                     className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs text-white"
                   />
                   <p className="text-[10px] text-amber-200">
-                    Demo checkout records the standard fee; connect a payment provider before accepting real payments.
+                    Demo checkout records the posted fee of ${opening.fee}; connect a payment provider before accepting real payments.
                   </p>
                   <div className="flex gap-2">
                     <button type="submit" disabled={busy} className="flex-1 rounded-lg bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950">

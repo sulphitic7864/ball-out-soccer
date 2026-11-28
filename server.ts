@@ -67,6 +67,28 @@ function markTeamRosterChanged(team: Team, changedAt = new Date().toISOString())
   team.rosterChemistrySince = changedAt;
 }
 
+function getBoardObjective(rank: number): { title: string; description: string; badge: string } {
+  if (rank <= 3) {
+    return {
+      title: 'Champions Standard',
+      description: 'Win your match to maintain the top-three standard.',
+      badge: 'Champions Standard',
+    };
+  }
+  if (rank >= 8) {
+    return {
+      title: 'Climb the Table',
+      description: 'Score at least one goal to start climbing the table.',
+      badge: 'Comeback Crew',
+    };
+  }
+  return {
+    title: 'Build Momentum',
+    description: 'Earn at least one point with a draw or win.',
+    badge: 'Momentum Maker',
+  };
+}
+
 function createSeedDatabase(): LeagueDatabase {
   const brand: BrandConfig = {
     siteName: 'Ball Out Soccer',
@@ -132,6 +154,7 @@ function createSeedDatabase(): LeagueDatabase {
   const directMessages: LeagueDatabase['directMessages'] = [];
   const rsvps: LeagueDatabase['rsvps'] = [];
   const polls: LeagueDatabase['polls'] = [];
+  const newsPosts: LeagueDatabase['newsPosts'] = [];
   const opponentMessages: LeagueDatabase['opponentMessages'] = [];
   const subRequests: SubRequest[] = [];
   const motmVotes: LeagueDatabase['motmVotes'] = [];
@@ -176,6 +199,7 @@ function createSeedDatabase(): LeagueDatabase {
     directMessages,
     rsvps,
     polls,
+    newsPosts,
     opponentMessages,
     mutedPlayerIds: [],
     subRequests,
@@ -225,6 +249,16 @@ function loadDatabase(persistToFile = true): LeagueDatabase {
     }
     const dbLoaded = parsed as LeagueDatabase;
     dbLoaded.freeAgentInvites = dbLoaded.freeAgentInvites || [];
+    dbLoaded.newsPosts = dbLoaded.newsPosts || [];
+    dbLoaded.polls = (dbLoaded.polls || []).map((poll) => {
+      const team = dbLoaded.teams?.find((entry) => entry.id === poll.teamId);
+      const league = dbLoaded.leagues?.find((entry) => entry.id === (poll.leagueId || team?.leagueId));
+      return {
+        ...poll,
+        leagueId: poll.leagueId || team?.leagueId,
+        week: poll.week ?? league?.currentWeek ?? 1,
+      };
+    });
     dbLoaded.rosterOpenings = dbLoaded.rosterOpenings || [];
     dbLoaded.pressConferences = dbLoaded.pressConferences || [];
     dbLoaded.matchReactions = dbLoaded.matchReactions || [];
@@ -234,15 +268,27 @@ function loadDatabase(persistToFile = true): LeagueDatabase {
       delete rest.entryFeeDeposit;
       return {
         ...rest,
+        transferWindowOpenWeek: Math.min(
+          Math.max(1, Number(rest.transferWindowOpenWeek) || 1),
+          Math.max(1, rest.gameWeeks || 1)
+        ),
         division: 'Co-Ed' as const,
       };
     });
-    dbLoaded.teams = (dbLoaded.teams || []).map((t) => ({
-      ...t,
-      paymentMode: t.paymentMode === 'full' ? 'full' : 'split',
-      registrationStatus:
-        t.amountPaid >= t.totalFee ? 'Complete' : t.registrationStatus || 'Pending Payment',
-    }));
+    dbLoaded.teams = (dbLoaded.teams || []).map((t) => {
+      const league = dbLoaded.leagues.find((entry) => entry.id === t.leagueId);
+      const openingWeek = league?.transferWindowOpenWeek ?? 1;
+      return {
+        ...t,
+        paymentMode: t.paymentMode === 'full' ? 'full' : 'split',
+        registrationStatus:
+          t.amountPaid >= t.totalFee ? 'Complete' : t.registrationStatus || 'Pending Payment',
+        objectiveUpdatedForTransferWeek:
+          league && league.currentWeek > openingWeek
+            ? openingWeek
+            : t.objectiveUpdatedForTransferWeek,
+      };
+    });
     dbLoaded.players = (dbLoaded.players || []).map((p) => ({
       ...p,
       registrationStatus:
@@ -706,6 +752,10 @@ export async function createApp() {
       gamesPerWeek,
       currentWeek: 1,
       totalWeeks: gameWeeks,
+      transferWindowOpenWeek: Math.min(
+        gameWeeks,
+        Math.max(1, Math.floor(Number(body.transferWindowOpenWeek) || 1))
+      ),
       transferDeadlineWeek: Number(body.transferDeadlineWeek) || Math.max(1, Math.floor(gameWeeks * 0.7)),
       transferExtensionWeeks: Math.max(0, Number(body.transferExtensionWeeks ?? 2)),
       gameDurationMins: Number(body.gameDurationMins) || 55,
@@ -741,6 +791,27 @@ export async function createApp() {
       venueFields?: string[];
       entryFeeDeposit?: number;
     };
+    const updatedGameWeeks = Number(body.gameWeeks ?? league.gameWeeks);
+    if (
+      body.transferWindowOpenWeek !== undefined ||
+      body.transferDeadlineWeek !== undefined ||
+      body.gameWeeks !== undefined
+    ) {
+      const openWeek = Number(body.transferWindowOpenWeek ?? league.transferWindowOpenWeek ?? 1);
+      const endWeek = Number(body.transferDeadlineWeek ?? league.transferDeadlineWeek);
+      if (
+        !Number.isInteger(updatedGameWeeks) ||
+        updatedGameWeeks < 1 ||
+        !Number.isInteger(openWeek) ||
+        openWeek < 1 ||
+        openWeek > updatedGameWeeks ||
+        !Number.isInteger(endWeek) ||
+        endWeek > updatedGameWeeks ||
+        endWeek < openWeek
+      ) {
+        return res.status(400).json({ error: `Transfer window weeks must be valid and end no earlier than the opening week (1-${updatedGameWeeks}).` });
+      }
+    }
     const {
       venueName,
       venueAddress,
@@ -1069,6 +1140,8 @@ export async function createApp() {
       rosterLimit: league.rosterMaxCap || 11,
       rosterRevision: 0,
       rosterChemistrySince: nowIso,
+      seasonObjectiveTitle: 'Build Momentum',
+      seasonObjectiveDescription: 'Earn at least one point with a draw or win.',
       standbyWaitlist: [],
       splitPayCode,
       splitTargetPlayers: targetPlayers,
@@ -1303,6 +1376,8 @@ export async function createApp() {
         rosterLimit: league.rosterMaxCap || 11,
         rosterRevision: 0,
         rosterChemistrySince: nowIso,
+        seasonObjectiveTitle: 'Build Momentum',
+        seasonObjectiveDescription: 'Earn at least one point with a draw or win.',
         standbyWaitlist: [],
         splitPayCode: 'HOUSE' + Math.floor(10 + Math.random() * 89),
         splitTargetPlayers: 10,
@@ -1497,6 +1572,8 @@ export async function createApp() {
         rosterLimit: league.rosterMaxCap || 11,
         rosterRevision: 0,
         rosterChemistrySince: new Date().toISOString(),
+        seasonObjectiveTitle: 'Build Momentum',
+        seasonObjectiveDescription: 'Earn at least one point with a draw or win.',
         standbyWaitlist: [],
         splitPayCode: 'HOUSE' + Math.floor(10 + Math.random() * 89),
         splitTargetPlayers: 10,
@@ -1902,8 +1979,12 @@ export async function createApp() {
     };
     db.players.push(player);
     markTeamRosterChanged(team, now);
-    opening.status = 'Filled';
-    opening.filledByPlayerId = player.id;
+    opening.playersJoined = (opening.playersJoined ?? (opening.filledByPlayerId ? 1 : 0)) + 1;
+    opening.filledPlayerIds = [...(opening.filledPlayerIds || []), player.id];
+    opening.status =
+      opening.playersJoined >= Math.max(1, opening.playersNeeded ?? 1) ? 'Filled' : 'Open';
+    opening.filledByPlayerId = opening.filledPlayerIds[0];
+    team.leagueCreditBalance = (team.leagueCreditBalance || 0) + opening.fee;
     db.doneDeals.unshift({
       id: uid('dd'),
       leagueId: league.id,
@@ -1912,6 +1993,134 @@ export async function createApp() {
       details: `Replacement registration · $${opening.fee} standard solo fee paid`,
       timestamp: now,
     });
+    saveDatabase(db);
+    res.json(db);
+  });
+
+  app.post('/api/teams/:id/captain-contribution', (req, res) => {
+    const team = db.teams.find((entry) => entry.id === req.params.id);
+    if (!team) return res.status(404).json({ error: 'Team not found.' });
+    const { playerId, amount } = req.body as { playerId: string; amount: number };
+    const captain = db.players.find(
+      (player) => player.id === playerId && player.teamId === team.id && player.isCaptain
+    );
+    if (!captain) return res.status(403).json({ error: 'Only the team captain can cover the balance.' });
+    const balanceDue = Math.max(0, Math.round((team.totalFee - team.amountPaid) * 100) / 100);
+    const contribution = Number(amount);
+    if (!Number.isFinite(contribution) || contribution <= 0 || contribution > team.totalFee) {
+      return res.status(400).json({ error: `Enter an amount greater than $0 and no more than the $${team.totalFee} team fee.` });
+    }
+    const appliedToFee = Math.min(balanceDue, contribution);
+    const excessCredit = Math.max(0, contribution - appliedToFee);
+    team.amountPaid = Math.min(team.totalFee, Math.round((team.amountPaid + appliedToFee) * 100) / 100);
+    team.captainContribution = (team.captainContribution || 0) + contribution;
+    team.leagueCreditBalance = (team.leagueCreditBalance || 0) + excessCredit;
+    if (team.amountPaid >= team.totalFee) {
+      team.registrationStatus = 'Complete';
+      team.registrationCompletedAt = team.registrationCompletedAt || new Date().toISOString();
+    }
+    saveDatabase(db);
+    res.json(db);
+  });
+
+  app.post('/api/teams/:id/roster-openings', (req, res) => {
+    const team = db.teams.find((entry) => entry.id === req.params.id);
+    const league = db.leagues.find((entry) => entry.id === team?.leagueId);
+    if (!team || !league) return res.status(404).json({ error: 'Team or league not found.' });
+    const { playerId, playersNeeded, fee, position, gender } = req.body as {
+      playerId: string;
+      playersNeeded: number;
+      fee: number;
+      position?: Player['position'];
+      gender?: 'Male' | 'Female';
+    };
+    if (!db.players.some((player) => player.id === playerId && player.teamId === team.id && player.isCaptain)) {
+      return res.status(403).json({ error: 'Only the team captain can post roster openings.' });
+    }
+    if (team.amountPaid < team.totalFee) {
+      return res.status(400).json({ error: 'The captain must cover the remaining team fee before posting open spots.' });
+    }
+    const roster = db.players.filter((player) => player.teamId === team.id);
+    const rosterLimit = Math.min(
+      team.rosterLimit || league.rosterMaxCap,
+      team.splitTargetPlayers || league.rosterMaxCap,
+      league.rosterMaxCap || 22
+    );
+    const alreadyPostedSlots = (db.rosterOpenings || [])
+      .filter((opening) => opening.teamId === team.id && opening.status === 'Open')
+      .reduce(
+        (total, opening) =>
+          total +
+          Math.max(
+            0,
+            (opening.playersNeeded ?? 1) -
+              (opening.playersJoined ?? (opening.filledByPlayerId ? 1 : 0))
+          ),
+        0
+      );
+    const slotsAvailable = rosterLimit - roster.length - alreadyPostedSlots;
+    const requestedSlots = Math.floor(Number(playersNeeded));
+    const slotFee = Number(fee);
+    if (!Number.isInteger(requestedSlots) || requestedSlots < 1 || requestedSlots > slotsAvailable) {
+      return res.status(400).json({ error: `Choose between 1 and ${Math.max(0, slotsAvailable)} available roster spots.` });
+    }
+    if (!Number.isFinite(slotFee) || slotFee < 0 || slotFee > league.entryFeeTeam) {
+      return res.status(400).json({ error: `Enter a slot fee from $0 to $${league.entryFeeTeam}.` });
+    }
+    const selectedGender = gender === 'Female' ? 'Female' : 'Male';
+    const simulatedRoster = [...roster];
+    let eligibleSlots = true;
+    for (let index = 0; index < requestedSlots; index += 1) {
+      const evaluation = evaluateTeamRosterAddition(team, league, simulatedRoster, selectedGender);
+      if (!evaluation.allowed) {
+        eligibleSlots = false;
+        break;
+      }
+      const captain = roster[0];
+      if (!captain) {
+        eligibleSlots = false;
+        break;
+      }
+      simulatedRoster.push({ ...captain, id: `open_slot_${index}`, gender: selectedGender });
+    }
+    if (!eligibleSlots) {
+      return res.status(400).json({ error: 'The requested spots exceed this team’s roster or co-ed limits.' });
+    }
+    const opening: TeamRosterOpening = {
+      id: uid('open'),
+      leagueId: league.id,
+      teamId: team.id,
+      teamName: team.name,
+      position: position || 'MID',
+      gender: selectedGender,
+      fee: slotFee,
+      playersNeeded: requestedSlots,
+      playersJoined: 0,
+      filledPlayerIds: [],
+      gamesRemaining: db.matches.filter(
+        (match) =>
+          match.leagueId === league.id &&
+          match.status === 'Scheduled' &&
+          (match.stage === 'Regular' || match.stage === 'Group') &&
+          (match.homeTeamId === team.id || match.awayTeamId === team.id)
+      ).length,
+      status: 'Open',
+      createdAt: new Date().toISOString(),
+    };
+    db.rosterOpenings = db.rosterOpenings || [];
+    db.rosterOpenings.unshift(opening);
+    saveDatabase(db);
+    res.json({ db, opening });
+  });
+
+  app.delete('/api/roster-openings/:id', (req, res) => {
+    const opening = (db.rosterOpenings || []).find((entry) => entry.id === req.params.id);
+    if (!opening) return res.status(404).json({ error: 'Roster request not found.' });
+    const { playerId } = req.body as { playerId: string };
+    if (!db.players.some((player) => player.id === playerId && player.teamId === opening.teamId && player.isCaptain)) {
+      return res.status(403).json({ error: 'Only the team captain can remove this request.' });
+    }
+    opening.status = 'Closed';
     saveDatabase(db);
     res.json(db);
   });
@@ -1953,16 +2162,36 @@ export async function createApp() {
     const league = db.leagues.find((l) => l.id === team?.leagueId);
     if (!team || !league) return res.status(404).json({ error: 'Team or league not found' });
 
-    const { invitedPlayerId, invitedName, invitedEmail, invitedGender, position } = req.body as {
+    const {
+      invitedPlayerId,
+      invitedName,
+      invitedEmail,
+      invitedGender,
+      position,
+      invitedByPlayerId,
+    } = req.body as {
       invitedPlayerId?: string;
       invitedName: string;
       invitedEmail?: string;
       invitedGender?: 'Male' | 'Female';
       position?: Player['position'];
+      invitedByPlayerId?: string;
     };
 
+    const requester = invitedByPlayerId
+      ? db.players.find((player) => player.id === invitedByPlayerId && player.teamId === team.id)
+      : undefined;
+    if (invitedByPlayerId && !requester) {
+      return res.status(403).json({ error: 'The requester must be a player on this team.' });
+    }
     const freeAgent = invitedPlayerId
       ? db.players.find((p) => p.id === invitedPlayerId)
+      : invitedEmail
+        ? db.players.find(
+            (player) =>
+              player.leagueId === league.id &&
+              player.email.toLowerCase() === invitedEmail.trim().toLowerCase()
+          )
       : undefined;
     const finalGender: 'Male' | 'Female' =
       freeAgent?.gender === 'Female' || invitedGender === 'Female' ? 'Female' : 'Male';
@@ -1980,6 +2209,8 @@ export async function createApp() {
       leagueId: league.id,
       leagueName: league.name,
       invitedPlayerId: freeAgent?.id,
+      invitedByPlayerId: requester?.id,
+      invitedByName: requester?.name,
       invitedName: freeAgent?.name || invitedName || 'Invited Friend',
       invitedEmail: freeAgent?.email || invitedEmail,
       invitedGender: finalGender,
@@ -2267,6 +2498,10 @@ export async function createApp() {
     const rankForDeadline = computeServerStandings(league.id, db).find((row) => row.teamId === fromTeamId)?.rank ?? 99;
     const extensionWeeks =
       rankForDeadline >= 8 && rankForDeadline <= 10 ? Math.max(0, league.transferExtensionWeeks ?? 2) : 0;
+    const openWeek = league.transferWindowOpenWeek ?? 1;
+    if (league.currentWeek < openWeek) {
+      return res.status(400).json({ error: `Transfer window opens in Week ${openWeek}.` });
+    }
     const effectiveDeadline = league.transferDeadlineWeek + extensionWeeks;
     if (league.currentWeek > effectiveDeadline) {
       return res.status(400).json({
@@ -2367,6 +2602,10 @@ export async function createApp() {
     )?.rank ?? 99;
     const extensionWeeks =
       borrowingRank >= 8 && borrowingRank <= 10 ? Math.max(0, league.transferExtensionWeeks ?? 2) : 0;
+    const openWeek = league.transferWindowOpenWeek ?? 1;
+    if (league.currentWeek < openWeek) {
+      return res.status(400).json({ error: `Transfer window opens in Week ${openWeek}.` });
+    }
     const effectiveDeadline = league.transferDeadlineWeek + extensionWeeks;
     if (league.currentWeek > effectiveDeadline) {
       return res.status(400).json({
@@ -2646,6 +2885,7 @@ export async function createApp() {
       riderPlayerId,
       landmarkType,
       landmarkName,
+      riderPhone,
       matchDate,
       matchTime,
       detourEstimate,
@@ -2654,6 +2894,7 @@ export async function createApp() {
       riderPlayerId: string;
       landmarkType: RideRequest['landmarkType'];
       landmarkName: string;
+      riderPhone: string;
       matchDate: string;
       matchTime: string;
       detourEstimate?: string;
@@ -2663,6 +2904,7 @@ export async function createApp() {
     const league = db.leagues.find((l) => l.id === leagueId);
     const venue = db.venues.find((v) => v.id === league?.venueId);
     if (!player || !landmarkName) return res.status(400).json({ error: 'Public landmark required' });
+    if (!riderPhone?.trim()) return res.status(400).json({ error: 'A contact number is required for pickup coordination.' });
 
     db.rides.unshift({
       id: uid('rd'),
@@ -2672,6 +2914,7 @@ export async function createApp() {
       matchTime: matchTime || '7:00 PM',
       riderPlayerId: player.id,
       riderName: player.name,
+      riderPhone: riderPhone.trim().slice(0, 40),
       riderTeamName: team?.name || 'Free Agent',
       landmarkType: landmarkType || 'Subway / GO Station',
       landmarkName,
@@ -2687,16 +2930,21 @@ export async function createApp() {
   app.post('/api/rides/:id/accept', (req, res) => {
     const ride = db.rides.find((r) => r.id === req.params.id);
     if (!ride) return res.status(404).json({ error: 'Ride request not found' });
-    const { driverPlayerId, seatsAvailable, costOption } = req.body as {
+    const { driverPlayerId, driverPhone, seatsAvailable, costOption } = req.body as {
       driverPlayerId: string;
+      driverPhone: string;
       seatsAvailable: number;
       costOption: 'Free Lift' | 'Split Gas ($5)';
     };
     const driver = db.players.find((p) => p.id === driverPlayerId);
     if (!driver) return res.status(404).json({ error: 'Driver not found' });
+    if (ride.status !== 'Open') return res.status(409).json({ error: 'This ride request has already been accepted.' });
+    if (driver.id === ride.riderPlayerId) return res.status(400).json({ error: 'You cannot accept your own ride request.' });
+    if (!driverPhone?.trim()) return res.status(400).json({ error: 'Enter a contact number so the rider can reach you.' });
     ride.status = 'Accepted';
     ride.driverPlayerId = driver.id;
     ride.driverName = driver.name;
+    ride.driverPhone = driverPhone.trim().slice(0, 40);
     ride.seatsAvailable = Math.min(4, Math.max(1, Number(seatsAvailable) || 2));
     ride.costOption = costOption || 'Free Lift';
     driver.isTeamDriver = true;
@@ -2874,7 +3122,7 @@ export async function createApp() {
     if (
       !player ||
       (match.homeTeamId !== player.teamId && match.awayTeamId !== player.teamId) ||
-      !['🔥', '👏', '💪', '😮', '❤️'].includes(emoji)
+      !['👍', '👎', '🔥', '👏', '💪', '😮', '❤️'].includes(emoji)
     ) {
       return res.status(400).json({ error: 'Choose a valid reaction as a player in this match.' });
     }
@@ -2943,21 +3191,40 @@ export async function createApp() {
     const rank = standingsBeforeMatch.find((row) => row.teamId === team.id)?.rank ?? 99;
     const teamScore = match.homeTeamId === team.id ? match.homeScore ?? 0 : match.awayScore ?? 0;
     const opponentScore = match.homeTeamId === team.id ? match.awayScore ?? 0 : match.homeScore ?? 0;
+    const objective = team.seasonObjectiveTitle
+      ? {
+          title: team.seasonObjectiveTitle,
+          description: team.seasonObjectiveDescription || '',
+          badge:
+            team.seasonObjectiveTitle === 'Champions Standard'
+              ? 'Champions Standard'
+              : team.seasonObjectiveTitle === 'Climb the Table'
+                ? 'Comeback Crew'
+                : 'Momentum Maker',
+        }
+      : getBoardObjective(rank);
+    if (!team.seasonObjectiveTitle) {
+      team.seasonObjectiveTitle = objective.title;
+      team.seasonObjectiveDescription = objective.description;
+    }
     const objectiveMet =
-      rank <= 3 ? teamScore > opponentScore : rank >= 8 ? teamScore >= 1 : teamScore >= opponentScore;
+      objective.title === 'Champions Standard'
+        ? teamScore > opponentScore
+        : objective.title === 'Climb the Table'
+          ? teamScore >= 1
+          : teamScore >= opponentScore;
     if (!objectiveMet) {
       return res.status(400).json({ error: 'The result did not meet this team’s board objective.' });
     }
-    const lowRank = rank >= 8;
     const achievement: TeamAchievement = {
       id: uid('ach'),
       leagueId: team.leagueId,
       teamId: team.id,
       matchId: match.id,
-      title: lowRank ? 'Climb the Table' : rank <= 3 ? 'Champions Standard' : 'Build Momentum',
-      description: lowRank ? 'Scored at least one goal' : rank <= 3 ? 'Won a match' : 'Earned at least one point',
+      title: objective.title,
+      description: objective.description,
       points: 50,
-      badge: lowRank ? 'Comeback Crew' : rank <= 3 ? 'Champions Standard' : 'Momentum Maker',
+      badge: objective.badge,
       createdAt: new Date().toISOString(),
     };
     db.teamAchievements.unshift(achievement);
@@ -2966,21 +3233,33 @@ export async function createApp() {
   });
 
   app.post('/api/clubhouse/polls', (req, res) => {
-    const { teamId, question, createdByName, options } = req.body as {
+    const { teamId, question, createdByName, options, createdByPlayerId } = req.body as {
       teamId: string;
       question: string;
       createdByName: string;
       options: string[];
+      createdByPlayerId?: string;
     };
     if (!question?.trim() || !options || options.length < 2) {
       return res.status(400).json({ error: 'Question and at least 2 options required' });
     }
+    const team = db.teams.find((entry) => entry.id === teamId);
+    const league = db.leagues.find((entry) => entry.id === team?.leagueId);
+    if (!team || !league || !db.players.some((player) => player.id === createdByPlayerId && player.teamId === team.id)) {
+      return res.status(403).json({ error: 'A player on this team must create the poll.' });
+    }
     db.polls.unshift({
       id: uid('poll'),
       teamId,
+      leagueId: league.id,
+      week: league.currentWeek,
       question: question.trim(),
-      createdByName,
-      options: options.map((lbl, idx) => ({ id: `opt_${idx}_${Date.now()}`, label: lbl, voterIds: [] })),
+      createdByName: createdByName.trim(),
+      options: options.map((lbl, idx) => ({
+        id: `opt_${idx}_${Date.now()}`,
+        label: String(lbl).trim().slice(0, 100),
+        voterIds: [],
+      })),
       createdAt: new Date().toISOString(),
     });
     saveDatabase(db);
@@ -2991,10 +3270,123 @@ export async function createApp() {
     const poll = db.polls.find((p) => p.id === req.params.id);
     if (!poll) return res.status(404).json({ error: 'Poll not found' });
     const { optionId, playerId } = req.body as { optionId: string; playerId: string };
+    const player = db.players.find((entry) => entry.id === playerId);
+    const league = db.leagues.find((entry) => entry.id === poll.leagueId);
+    if (!player || player.teamId !== poll.teamId || (league && poll.week !== league.currentWeek)) {
+      return res.status(403).json({ error: 'This poll is closed or you are not on this team.' });
+    }
+    if (!poll.options.some((option) => option.id === optionId)) {
+      return res.status(400).json({ error: 'Choose a valid poll option.' });
+    }
     for (const opt of poll.options) {
       opt.voterIds = opt.voterIds.filter((id) => id !== playerId);
       if (opt.id === optionId) opt.voterIds.push(playerId);
     }
+    saveDatabase(db);
+    res.json(db);
+  });
+
+  app.post('/api/leagues/:id/news', (req, res) => {
+    const league = db.leagues.find((entry) => entry.id === req.params.id);
+    const { playerId, kind, text, options } = req.body as {
+      playerId: string;
+      kind: 'message' | 'poll';
+      text: string;
+      options?: string[];
+    };
+    const player = db.players.find((entry) => entry.id === playerId && entry.leagueId === league?.id);
+    const team = db.teams.find((entry) => entry.id === player?.teamId);
+    if (!league || !player || !team) return res.status(403).json({ error: 'Join a team in this league to post.' });
+    if (!text?.trim() || text.trim().length > 1000) {
+      return res.status(400).json({ error: 'Write a post of 1–1,000 characters.' });
+    }
+    if (kind === 'poll' && (!options || options.filter((option) => option.trim()).length < 2)) {
+      return res.status(400).json({ error: 'A poll needs at least two options.' });
+    }
+    db.newsPosts = db.newsPosts || [];
+    db.newsPosts.unshift({
+      id: uid('news'),
+      leagueId: league.id,
+      week: league.currentWeek,
+      teamId: team.id,
+      teamName: team.name,
+      authorPlayerId: player.id,
+      authorName: player.name,
+      kind: kind === 'poll' ? 'poll' : 'message',
+      text: text.trim(),
+      options:
+        kind === 'poll'
+          ? (options || []).map((label, index) => ({
+              id: `news_opt_${index}_${Date.now()}`,
+              label: label.trim().slice(0, 100),
+              voterIds: [],
+            }))
+          : undefined,
+      comments: [],
+      reactions: [],
+      createdAt: new Date().toISOString(),
+    });
+    saveDatabase(db);
+    res.json(db);
+  });
+
+  app.post('/api/news/:id/comment', (req, res) => {
+    const post = (db.newsPosts || []).find((entry) => entry.id === req.params.id);
+    if (!post) return res.status(404).json({ error: 'News post not found.' });
+    const { playerId, text } = req.body as { playerId: string; text: string };
+    const player = db.players.find((entry) => entry.id === playerId && entry.leagueId === post.leagueId);
+    if (!player) return res.status(403).json({ error: 'Join a team in this league to reply.' });
+    if (!text?.trim() || text.trim().length > 500) {
+      return res.status(400).json({ error: 'Write a reply of 1–500 characters.' });
+    }
+    post.comments.push({
+      id: uid('comment'),
+      playerId: player.id,
+      playerName: player.name,
+      text: text.trim(),
+      createdAt: new Date().toISOString(),
+    });
+    saveDatabase(db);
+    res.json(db);
+  });
+
+  app.post('/api/news/:id/vote', (req, res) => {
+    const post = (db.newsPosts || []).find((entry) => entry.id === req.params.id);
+    if (!post || post.kind !== 'poll' || post.week !== db.leagues.find((entry) => entry.id === post.leagueId)?.currentWeek) {
+      return res.status(404).json({ error: 'This poll is closed.' });
+    }
+    const { playerId, optionId } = req.body as { playerId: string; optionId: string };
+    const player = db.players.find((entry) => entry.id === playerId && entry.leagueId === post.leagueId);
+    if (!player) return res.status(403).json({ error: 'Join a team in this league to vote.' });
+    if (!post.options?.some((option) => option.id === optionId)) {
+      return res.status(400).json({ error: 'Choose a valid poll option.' });
+    }
+    for (const option of post.options) {
+      option.voterIds = option.voterIds.filter((id) => id !== player.id);
+      if (option.id === optionId) option.voterIds.push(player.id);
+    }
+    saveDatabase(db);
+    res.json(db);
+  });
+
+  app.post('/api/news/:id/reaction', (req, res) => {
+    const post = (db.newsPosts || []).find((entry) => entry.id === req.params.id);
+    if (!post) return res.status(404).json({ error: 'News post not found.' });
+    const { playerId, emoji } = req.body as { playerId: string; emoji: string };
+    const player = db.players.find((entry) => entry.id === playerId && entry.leagueId === post.leagueId);
+    if (!player || !['👍', '👎', '🔥', '😂', '⚽'].includes(emoji)) {
+      return res.status(400).json({ error: 'Choose a valid reaction as a player in this league.' });
+    }
+    post.reactions = post.reactions || [];
+    for (const reaction of post.reactions) {
+      reaction.playerIds = reaction.playerIds.filter((id) => id !== player.id);
+    }
+    let reaction = post.reactions.find((entry) => entry.emoji === emoji);
+    if (!reaction) {
+      reaction = { emoji, playerIds: [] };
+      post.reactions.push(reaction);
+    }
+    reaction.playerIds.push(player.id);
     saveDatabase(db);
     res.json(db);
   });
@@ -3019,17 +3411,29 @@ export async function createApp() {
 
   // Opponent Matchday Chat ("Pre-Game Lobby")
   app.post('/api/opponent-chat', (req, res) => {
-    const { matchId, senderPlayerId, senderName, teamName, text } = req.body as {
+    const { matchId, senderPlayerId, senderName, teamName, text, replyToMessageId } = req.body as {
       matchId: string;
       senderPlayerId: string;
       senderName: string;
       teamName: string;
       text: string;
+      replyToMessageId?: string;
     };
+    const match = db.matches.find((entry) => entry.id === matchId);
+    const sender = db.players.find((entry) => entry.id === senderPlayerId);
+    if (!match || !sender || (match.homeTeamId !== sender.teamId && match.awayTeamId !== sender.teamId)) {
+      return res.status(403).json({ error: 'Only players from the teams in this match can use its lobby.' });
+    }
     if (db.mutedPlayerIds.includes(senderPlayerId)) {
       return res.status(403).json({ error: 'Player is muted in Matchday Lobby.' });
     }
     if (!text?.trim()) return res.status(400).json({ error: 'Message text required' });
+    if (
+      replyToMessageId &&
+      !db.opponentMessages.some((message) => message.id === replyToMessageId && message.matchId === matchId)
+    ) {
+      return res.status(400).json({ error: 'Choose a reply from this match lobby.' });
+    }
     db.opponentMessages.push({
       id: uid('op'),
       matchId,
@@ -3037,6 +3441,7 @@ export async function createApp() {
       senderName,
       teamName,
       text: text.trim(),
+      replyToMessageId,
       timestamp: new Date().toISOString(),
     });
     saveDatabase(db);
@@ -3234,6 +3639,42 @@ export async function createApp() {
           finalMatch.awayTeamName = winnerName.replace(/\s*\(#\d+\)/, '');
         }
       }
+    }
+
+    const matchLeague = db.leagues.find((league) => league.id === match.leagueId);
+    const transferWindowOpenWeek = matchLeague?.transferWindowOpenWeek ?? 1;
+    if (matchLeague && match.week >= transferWindowOpenWeek) {
+      const currentStandings = computeServerStandings(match.leagueId, db);
+      for (const team of db.teams.filter((entry) => entry.leagueId === match.leagueId)) {
+        if (team.objectiveUpdatedForTransferWeek === transferWindowOpenWeek) continue;
+        const rank = currentStandings.find((row) => row.teamId === team.id)?.rank ?? 99;
+        const objective = getBoardObjective(rank);
+        team.seasonObjectiveTitle = objective.title;
+        team.seasonObjectiveDescription = objective.description;
+        team.objectiveUpdatedForTransferWeek = transferWindowOpenWeek;
+      }
+    } else if (matchLeague) {
+      const currentStandings = computeServerStandings(match.leagueId, db);
+      for (const team of db.teams.filter((entry) => entry.leagueId === match.leagueId)) {
+        if (team.seasonObjectiveTitle) continue;
+        const rank = currentStandings.find((row) => row.teamId === team.id)?.rank ?? 99;
+        const objective = getBoardObjective(rank);
+        team.seasonObjectiveTitle = objective.title;
+        team.seasonObjectiveDescription = objective.description;
+      }
+    }
+
+    if (
+      matchLeague &&
+      !db.matches.some(
+        (entry) =>
+          entry.leagueId === matchLeague.id &&
+          entry.week === match.week &&
+          (entry.stage === 'Regular' || entry.stage === 'Group') &&
+          entry.status === 'Scheduled'
+      )
+    ) {
+      matchLeague.currentWeek = Math.max(matchLeague.currentWeek, match.week + 1);
     }
 
     saveDatabase(db);

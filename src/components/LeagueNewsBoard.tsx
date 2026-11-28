@@ -1,0 +1,221 @@
+import React, { useMemo, useState } from 'react';
+import { MessageSquare, Newspaper, Send, Vote } from 'lucide-react';
+import type { LeagueDatabase, LeagueNewsPost } from '../types.ts';
+
+interface LeagueNewsBoardProps {
+  db: LeagueDatabase;
+  leagueId: string;
+  activePlayerId: string;
+  onDatabaseUpdate: (db: LeagueDatabase) => void;
+}
+
+const COMMUNITY_REACTIONS = ['👍', '👎', '🔥', '😂', '⚽'] as const;
+
+export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
+  db,
+  leagueId,
+  activePlayerId,
+  onDatabaseUpdate,
+}) => {
+  const [kind, setKind] = useState<'message' | 'poll'>('message');
+  const [text, setText] = useState('');
+  const [optionsText, setOptionsText] = useState('Yes, No');
+  const [comments, setComments] = useState<Record<string, string>>({});
+  const [feedback, setFeedback] = useState('');
+  const league = db.leagues.find((entry) => entry.id === leagueId);
+  const player = db.players.find((entry) => entry.id === activePlayerId && entry.leagueId === leagueId);
+  const posts = useMemo(
+    () =>
+      (db.newsPosts || [])
+        .filter((post) => post.leagueId === leagueId && post.week === (league?.currentWeek ?? 1))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    [db.newsPosts, leagueId, league?.currentWeek]
+  );
+  const archivedCount = (db.newsPosts || []).filter(
+    (post) => post.leagueId === leagueId && post.week !== (league?.currentWeek ?? 1)
+  ).length;
+
+  const update = async (url: string, body: object): Promise<boolean> => {
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = (await response.json()) as LeagueDatabase & { error?: string };
+      if (!response.ok) throw new Error(data.error || 'Could not update league news.');
+      onDatabaseUpdate(data);
+      setFeedback('');
+      return true;
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : 'Could not update league news.');
+      return false;
+    }
+  };
+
+  const createPost = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!player) return;
+    const saved = await update(`/api/leagues/${leagueId}/news`, {
+      playerId: player.id,
+      kind,
+      text,
+      options: optionsText.split(',').map((option) => option.trim()).filter(Boolean),
+    });
+    if (saved) setText('');
+  };
+
+  if (!league || !player) {
+    return (
+      <div className="rounded-2xl border border-white/10 bg-[#111821] p-6 text-sm text-slate-400">
+        Choose a player registered in this league to join the division news board.
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Newspaper className="h-5 w-5 text-emerald-400" />
+            <div>
+              <h2 className="font-display text-xl font-bold text-white">{league.name} News &amp; Community</h2>
+              <p className="text-xs text-slate-400">
+                Chat with teams in your division, post unlimited polls, reply, and react. Polls refresh each game week.
+              </p>
+            </div>
+          </div>
+          <span className="rounded-full border border-emerald-400/20 bg-emerald-400/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300">
+            Week {league.currentWeek}
+          </span>
+        </div>
+
+        <form onSubmit={createPost} className="mt-4 space-y-3 rounded-xl border border-white/10 bg-[#090D12] p-3">
+          <div className="flex gap-2">
+            {(['message', 'poll'] as const).map((nextKind) => (
+              <button
+                key={nextKind}
+                type="button"
+                onClick={() => setKind(nextKind)}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold capitalize ${
+                  kind === nextKind ? 'bg-emerald-500 text-slate-950' : 'border border-white/10 text-slate-300'
+                }`}
+              >
+                {nextKind === 'poll' ? 'Post a poll' : 'Write a post'}
+              </button>
+            ))}
+          </div>
+          <textarea
+            required
+            maxLength={1000}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            placeholder={kind === 'poll' ? 'Ask your division a question…' : 'Share league news, a shout-out, or a matchday update…'}
+            className="min-h-20 w-full rounded-lg border border-white/15 bg-[#111821] p-3 text-sm text-white"
+          />
+          {kind === 'poll' && (
+            <input
+              value={optionsText}
+              onChange={(event) => setOptionsText(event.target.value)}
+              placeholder="Poll choices, separated by commas"
+              className="w-full rounded-lg border border-white/15 bg-[#111821] px-3 py-2 text-xs text-white"
+            />
+          )}
+          <button type="submit" className="inline-flex items-center gap-2 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950">
+            {kind === 'poll' ? <Vote className="h-3.5 w-3.5" /> : <Send className="h-3.5 w-3.5" />}
+            Publish {kind === 'poll' ? 'Poll' : 'Post'}
+          </button>
+        </form>
+        {feedback && <p role="status" className="mt-3 text-xs text-rose-300">{feedback}</p>}
+      </div>
+
+      {posts.length === 0 ? (
+        <div className="rounded-2xl border border-white/10 bg-[#111821] p-8 text-center text-sm text-slate-400">
+          No posts this game week yet. Start the division conversation.
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {posts.map((post: LeagueNewsPost) => (
+            <article key={post.id} className="rounded-2xl border border-white/10 bg-[#111821] p-5 space-y-4">
+              <header className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="text-sm font-semibold text-white">{post.authorName} <span className="text-xs font-normal text-emerald-300">· {post.teamName}</span></div>
+                  <div className="text-[11px] text-slate-500">Week {post.week} · {new Date(post.createdAt).toLocaleString()}</div>
+                </div>
+                {post.kind === 'poll' && <span className="rounded bg-amber-400/10 px-2 py-1 text-[10px] font-semibold text-amber-300">WEEKLY POLL</span>}
+              </header>
+              <p className="whitespace-pre-wrap text-sm text-slate-200">{post.text}</p>
+
+              {post.kind === 'poll' && (
+                <div className="space-y-2">
+                  {(post.options || []).map((option) => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      onClick={() => void update(`/api/news/${post.id}/vote`, { playerId: player.id, optionId: option.id })}
+                      className="flex w-full items-center justify-between rounded-lg border border-white/10 bg-[#090D12] px-3 py-2 text-xs text-slate-200 hover:border-emerald-400/40"
+                    >
+                      <span>{option.label}</span>
+                      <span className="font-mono-num text-emerald-300">{option.voterIds.length}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-2">
+                {COMMUNITY_REACTIONS.map((emoji) => {
+                  const reaction = post.reactions.find((entry) => entry.emoji === emoji);
+                  return (
+                    <button
+                      key={emoji}
+                      type="button"
+                      onClick={() => void update(`/api/news/${post.id}/reaction`, { playerId: player.id, emoji })}
+                      className="rounded-lg border border-white/10 bg-[#090D12] px-2.5 py-1.5 text-xs text-slate-200"
+                    >
+                      {emoji} {reaction?.playerIds.length || 0}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="space-y-2 border-t border-white/10 pt-3">
+                {post.comments.map((comment) => (
+                  <div key={comment.id} className="rounded-lg bg-[#090D12] px-3 py-2 text-xs">
+                    <span className="font-semibold text-emerald-300">{comment.playerName}: </span>
+                    <span className="text-slate-200">{comment.text}</span>
+                  </div>
+                ))}
+                <form
+                  onSubmit={async (event) => {
+                    event.preventDefault();
+                    const comment = comments[post.id]?.trim();
+                    if (!comment) return;
+                    const saved = await update(`/api/news/${post.id}/comment`, { playerId: player.id, text: comment });
+                    if (saved) setComments((current) => ({ ...current, [post.id]: '' }));
+                  }}
+                  className="flex gap-2"
+                >
+                  <MessageSquare className="mt-2 h-4 w-4 shrink-0 text-slate-500" />
+                  <input
+                    value={comments[post.id] || ''}
+                    onChange={(event) => setComments((current) => ({ ...current, [post.id]: event.target.value }))}
+                    maxLength={500}
+                    placeholder="Reply to the division…"
+                    className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#090D12] px-3 py-2 text-xs text-white"
+                  />
+                  <button type="submit" className="rounded-lg border border-white/10 px-3 py-2 text-xs font-semibold text-slate-200">Reply</button>
+                </form>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+      {archivedCount > 0 && (
+        <p className="text-center text-[11px] text-slate-500">
+          {archivedCount} previous-week post(s) retained in history; weekly polls close when the next game week begins.
+        </p>
+      )}
+    </div>
+  );
+};

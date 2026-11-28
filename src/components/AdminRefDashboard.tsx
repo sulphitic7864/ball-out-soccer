@@ -495,6 +495,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
         gamesPerWeek: lg.gamesPerWeek,
         gameDurationMins: lg.gameDurationMins,
         playoffMinGames: lg.playoffMinGames,
+        transferWindowOpenWeek: lg.transferWindowOpenWeek ?? 1,
         transferDeadlineWeek: lg.transferDeadlineWeek,
         transferExtensionWeeks: lg.transferExtensionWeeks ?? 2,
         startDate: lg.startDate,
@@ -1612,6 +1613,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                             gamesPerWeek: Number(draft.gamesPerWeek) === 2 ? 2 : 1,
                             gameDurationMins: Number(draft.gameDurationMins),
                             playoffMinGames: Number(draft.playoffMinGames),
+                            transferWindowOpenWeek: Number(draft.transferWindowOpenWeek ?? 1),
                             transferDeadlineWeek: Number(draft.transferDeadlineWeek),
                             transferExtensionWeeks: Math.max(0, Number(draft.transferExtensionWeeks)),
                             rosterMaxCap: Number(draft.rosterMaxCap),
@@ -1894,7 +1896,18 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
+                          <div>
+                            <label className="block text-[10px] text-slate-400 mb-1">Transfer Window Opens (Week)</label>
+                            <input
+                              type="number"
+                              min={1}
+                              max={Number(draft.transferDeadlineWeek ?? draft.gameWeeks ?? 1)}
+                              value={Number(draft.transferWindowOpenWeek ?? 1)}
+                              onChange={(e) => updateLeagueDraftField(lg.id, 'transferWindowOpenWeek', Number(e.target.value))}
+                              className="w-full rounded-lg border border-white/15 bg-[#111821] px-3 py-1.5 text-white"
+                            />
+                          </div>
                           <div>
                             <label className="block text-[10px] text-slate-400 mb-1">Transfer Window Ends (Week)</label>
                             <input

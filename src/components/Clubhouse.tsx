@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   MessageSquare,
   Car,
@@ -28,7 +28,7 @@ import {
   computeStandings,
   getEffectiveTeamCaps,
 } from '../utils/leagueHelpers.ts';
-import { PlayerCardModal, TeamStudioPanel } from './TeamStudioAndCards.tsx';
+import { TeamStudioPanel } from './TeamStudioAndCards.tsx';
 
 interface ClubhouseProps {
   db: LeagueDatabase;
@@ -61,7 +61,6 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
 }) => {
   const [subTab, setSubTab] = useState<'locker' | 'press' | 'honors' | 'opponent' | 'rides' | 'roster' | 'studio'>('locker');
   const [copied, setCopied] = useState(false);
-  const [cardModalPlayer, setCardModalPlayer] = useState<Player | null>(null);
   const [inviteName, setInviteName] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteGender, setInviteGender] = useState<'Male' | 'Female'>('Male');
@@ -85,10 +84,16 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
   const [rideLandmarkType, setRideLandmarkType] =
     useState<RideRequest['landmarkType']>('Subway / GO Station');
   const [rideLandmarkName, setRideLandmarkName] = useState('');
+  const [rideRiderPhone, setRideRiderPhone] = useState('');
   const [rideMatchTime, setRideMatchTime] = useState('6:30 PM');
   const [rideSeatMap, setRideSeatMap] = useState<Record<string, number>>({});
   const [rideCostMap, setRideCostMap] = useState<Record<string, 'Free Lift' | 'Split Gas ($5)'>>({});
+  const [rideDriverPhoneMap, setRideDriverPhoneMap] = useState<Record<string, string>>({});
   const [rideChatInputs, setRideChatInputs] = useState<Record<string, string>>({});
+  const [replyToMessageId, setReplyToMessageId] = useState('');
+  const [captainContributionAmount, setCaptainContributionAmount] = useState('');
+  const [openingPlayersNeeded, setOpeningPlayersNeeded] = useState(1);
+  const [openingSlotFee, setOpeningSlotFee] = useState('');
 
   const [statusFeedback, setStatusFeedback] = useState('');
 
@@ -105,6 +110,19 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
     roster.find((p) => p.id === activePlayerId) ||
     db.players.find((p) => p.id === activePlayerId) ||
     roster[0];
+  const invitedPlayers = db.players.filter(
+    (player) =>
+      team &&
+      !roster.some((rosterPlayer) => rosterPlayer.id === player.id) &&
+      db.teamInvites.some(
+        (invite) =>
+          invite.status === 'Pending' &&
+          invite.teamId === team.id &&
+          (invite.invitedPlayerId === player.id ||
+            invite.invitedEmail?.trim().toLowerCase() === player.email.trim().toLowerCase())
+      )
+  );
+  const selectablePlayers = [...roster, ...invitedPlayers];
 
   const standings = useMemo(
     () => (league ? computeStandings(league.id, db.teams, db.matches) : []),
@@ -125,7 +143,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
           <p className="text-sm text-slate-400 max-w-lg mx-auto leading-relaxed">
             {!firstLeague
               ? 'No active leagues are published yet. The Admin only creates and manages leagues — once a league is published, players form, join, and manage their own teams right here.'
-              : 'Teams are formed directly by players in the Hub. Create a new squad, join an existing team via Split-Pay code, or enter as a Solo Free Agent to unlock Locker Room chat, QR Recruit Posters, Lineup Tactics Board, and Ride Hub.'}
+              : 'Teams are formed directly by players in the Hub. Create a new squad, join an existing team via Split-Pay code, or enter as a Solo Free Agent to unlock Locker Room chat, QR Recruit Posters, and Ride Hub.'}
           </p>
           {firstLeague ? (
             <div className="flex flex-wrap items-center justify-center gap-3">
@@ -202,7 +220,11 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
   const lowAttendanceAlert = Boolean(nextMatch) && inCount < 6;
 
   const teamChat = db.teamMessages.filter((m) => m.teamId === team.id);
-  const teamPolls = db.polls.filter((p) => p.teamId === team.id);
+  const teamPolls = db.polls.filter(
+    (poll) =>
+      poll.teamId === team.id &&
+      (poll.week ?? league.currentWeek) === league.currentWeek
+  );
 
   const dmPeerId = dmTargetId || roster.find((p) => p.id !== actingPlayer.id)?.id || '';
   const dmPeer = db.players.find((p) => p.id === dmPeerId);
@@ -220,6 +242,37 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
   const lobbyMessages = activeLobbyMatch
     ? db.opponentMessages.filter((m) => m.matchId === activeLobbyMatch.id)
     : [];
+  const lobbyOpponentTeamId = activeLobbyMatch
+    ? activeLobbyMatch.homeTeamId === team.id
+      ? activeLobbyMatch.awayTeamId
+      : activeLobbyMatch.homeTeamId
+    : '';
+  const lobbyOpponentTeam = db.teams.find((entry) => entry.id === lobbyOpponentTeamId);
+  const activeReply = lobbyMessages.find((message) => message.id === replyToMessageId);
+  const kitsClash = Boolean(
+    lobbyOpponentTeam &&
+      team.kitColor.toLowerCase() === lobbyOpponentTeam.kitColor.toLowerCase()
+  );
+
+  useEffect(() => {
+    if (subTab !== 'opponent' || !activeLobbyMatch) return undefined;
+    let active = true;
+    const refreshMessages = async () => {
+      try {
+        const response = await fetch('/api/state');
+        if (!response.ok) throw new Error('Could not refresh the opponent chat.');
+        const latestDb = (await response.json()) as LeagueDatabase;
+        if (active) onDatabaseUpdate(latestDb);
+      } catch {
+        if (active) setStatusFeedback('Opponent replies are temporarily unavailable.');
+      }
+    };
+    const timer = window.setInterval(() => void refreshMessages(), 7000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [subTab, activeLobbyMatch?.id, onDatabaseUpdate]);
 
   const downloadCalendarIcs = () => {
     if (!nextMatch) return;
@@ -305,6 +358,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         teamId: team.id,
+        createdByPlayerId: actingPlayer.id,
         question: pollQuestion,
         createdByName: actingPlayer.name,
         options: opts,
@@ -358,12 +412,14 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
         senderName: actingPlayer.name,
         teamName: team.name,
         text: opponentMsgText,
+        replyToMessageId: replyToMessageId || undefined,
       }),
     });
     const data = await res.json();
     if (res.ok) {
       onDatabaseUpdate(data);
       setOpponentMsgText('');
+      setReplyToMessageId('');
     } else {
       setStatusFeedback(data.error || 'Could not send message');
     }
@@ -371,22 +427,28 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
 
   const handlePostRide = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await fetch('/api/rides', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        leagueId: league.id,
-        riderPlayerId: actingPlayer.id,
-        landmarkType: rideLandmarkType,
-        landmarkName: rideLandmarkName,
-        matchDate: nextMatch?.scheduledDate || 'Next Matchday',
-        matchTime: rideMatchTime,
-      }),
-    });
-    if (res.ok) {
-      onDatabaseUpdate(await res.json());
+    try {
+      const res = await fetch('/api/rides', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          leagueId: league.id,
+          riderPlayerId: actingPlayer.id,
+          riderPhone: rideRiderPhone,
+          landmarkType: rideLandmarkType,
+          landmarkName: rideLandmarkName,
+          matchDate: nextMatch?.scheduledDate || 'Next Matchday',
+          matchTime: rideMatchTime,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not post ride request.');
+      onDatabaseUpdate(data);
       setRideLandmarkName('');
+      setRideRiderPhone('');
       setStatusFeedback('Public landmark pickup pin posted to Ride Hub.');
+    } catch (error) {
+      setStatusFeedback(error instanceof Error ? error.message : 'Could not post ride request.');
     }
   };
 
@@ -395,6 +457,30 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
   const splitLink = `${window.location.origin}/?join=${team.splitPayCode}`;
   const perPlayerSplit = Math.round((team.totalFee / Math.max(1, team.splitTargetPlayers)) * 100) / 100;
   const perCurrentRosterSplit = Math.round((team.totalFee / Math.max(1, roster.length)) * 100) / 100;
+  const maxRosterCount = Math.min(
+    getEffectiveTeamCaps(team, league).rosterCap,
+    team.splitTargetPlayers || getEffectiveTeamCaps(team, league).rosterCap
+  );
+  const teamRosterOpenings = (db.rosterOpenings || []).filter(
+    (opening) => opening.teamId === team.id && opening.status === 'Open'
+  );
+  const alreadyPostedSlots = teamRosterOpenings.reduce(
+    (total, opening) =>
+      total +
+      Math.max(
+        0,
+        (opening.playersNeeded ?? 1) -
+          (opening.playersJoined ?? (opening.filledByPlayerId ? 1 : 0))
+      ),
+    0
+  );
+  const openSlots = Math.max(0, maxRosterCount - roster.length - alreadyPostedSlots);
+  const incomingTeamInvites = db.teamInvites.filter(
+    (invite) =>
+      invite.status === 'Pending' &&
+      invite.teamId !== team.id &&
+      invite.invitedEmail?.trim().toLowerCase() === actingPlayer.email.trim().toLowerCase()
+  );
 
   return (
     <div className="mx-auto max-w-7xl px-4 sm:px-6 py-8 pb-24 space-y-6">
@@ -437,9 +523,9 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
               onChange={(e) => onSelectActivePlayer(e.target.value)}
               className="min-h-[42px] rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs font-medium text-white"
             >
-              {roster.map((p) => (
+              {selectablePlayers.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name} ({p.isCaptain ? 'Captain' : p.position})
+                  {p.name} ({roster.some((player) => player.id === p.id) ? p.isCaptain ? 'Captain' : p.position : `Invite for ${team.name}`})
                 </option>
               ))}
             </select>
@@ -463,7 +549,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
             { id: 'opponent' as const, label: 'Opponent Match Lobby', icon: <Shield className="h-4 w-4" /> },
             { id: 'rides' as const, label: `Ride Hub (${db.rides.length})`, icon: <Car className="h-4 w-4" /> },
             { id: 'roster' as const, label: 'Roster, Invites & Split-Pay', icon: <Users className="h-4 w-4" /> },
-            { id: 'studio' as const, label: 'Team Studio, QR & Lineup', icon: <Palette className="h-4 w-4" /> },
+            { id: 'studio' as const, label: 'Team Studio & QR', icon: <Palette className="h-4 w-4" /> },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -618,10 +704,19 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
 
             {/* Quick Polls */}
             <div className="rounded-2xl border border-white/10 bg-[#111821] p-5 space-y-4">
-              <h3 className="font-display text-xl font-bold text-white">Quick Team Polls</h3>
+              <div>
+                <h3 className="font-display text-xl font-bold text-white">Quick Team Polls</h3>
+                <p className="text-xs text-slate-400">Post as many polls as you need. This week’s polls close when the next game week starts.</p>
+              </div>
+              {teamPolls.length === 0 && (
+                <p className="text-xs text-slate-500">No polls posted for Week {league.currentWeek} yet.</p>
+              )}
               {teamPolls.map((poll) => (
                 <div key={poll.id} className="rounded-xl border border-white/10 bg-[#090D12] p-3.5 space-y-2.5">
-                  <div className="text-xs font-semibold text-white">{poll.question}</div>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="text-xs font-semibold text-white">{poll.question}</div>
+                    <span className="shrink-0 text-[10px] text-slate-500">Week {poll.week ?? league.currentWeek}</span>
+                  </div>
                   <div className="space-y-1.5">
                     {poll.options.map((opt) => {
                       const voted = opt.voterIds.includes(actingPlayer.id);
@@ -712,7 +807,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                     {team.name} Private Locker Room Chat
                   </h2>
                   <p className="text-[11px] text-slate-400">
-                    No phone numbers exposed. Coordinate kits, loans, and carpools.
+                    Coordinate kits, loans, and carpools with your league.
                   </p>
                 </div>
               </div>
@@ -899,9 +994,9 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
 
               <div className="rounded-2xl border border-white/10 bg-[#111821] p-5">
                 <h3 className="font-display text-lg font-bold text-white">Player Reactions</h3>
-                <p className="mt-1 text-xs text-slate-400">Players from either team can react to the post-match press.</p>
+                <p className="mt-1 text-xs text-slate-400">Players from either team can leave positive or negative feedback on the post-match press.</p>
                 <div className="mt-4 flex flex-wrap gap-2">
-                  {(['🔥', '👏', '💪', '😮', '❤️'] as const).map((emoji) => {
+                  {(['👍', '👎', '🔥', '👏', '💪', '😮', '❤️'] as const).map((emoji) => {
                     const reactions = (db.matchReactions || []).filter(
                       (reaction) => reaction.matchId === lastFinalMatch.id && reaction.emoji === emoji
                     );
@@ -927,7 +1022,8 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                         className={`rounded-lg border px-3 py-2 text-sm ${
                           current ? 'border-amber-400 bg-amber-400/15' : 'border-white/10 bg-[#090D12]'
                         }`}
-                        aria-label={`React ${emoji}, ${reactions.length} reactions`}
+                        aria-label={`${emoji === '👍' ? 'Positive' : emoji === '👎' ? 'Negative' : 'React'} ${emoji}, ${reactions.length} reactions`}
+                        title={emoji === '👍' ? 'Good reaction' : emoji === '👎' ? 'Bad reaction' : undefined}
                       >
                         {emoji} {reactions.length}
                       </button>
@@ -966,11 +1062,14 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
             ? objectiveMatch.awayScore ?? 0
             : objectiveMatch.homeScore ?? 0
           : 0;
+        const objectiveTitle =
+          team.seasonObjectiveTitle ||
+          (objectiveRank <= 3 ? 'Champions Standard' : objectiveRank >= 8 ? 'Climb the Table' : 'Build Momentum');
         const objectiveMet =
           objectiveMatch?.status === 'Final' &&
-          (objectiveRank <= 3
+          (objectiveTitle === 'Champions Standard'
             ? teamScore > opponentScore
-            : objectiveRank >= 8
+            : objectiveTitle === 'Climb the Table'
               ? teamScore >= 1
               : teamScore >= opponentScore);
         const existingAchievement = objectiveMatch
@@ -979,19 +1078,21 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                 achievement.teamId === team.id && achievement.matchId === objectiveMatch.id
             )
           : undefined;
-        const objectiveTitle =
-          objectiveRank <= 3
-            ? 'Champions Standard'
-            : objectiveRank >= 8
-              ? 'Climb the Table'
-              : 'Build Momentum';
         const objectiveDescription =
-          objectiveRank <= 3
+          team.seasonObjectiveDescription ||
+          (objectiveTitle === 'Champions Standard'
             ? 'Win your match to maintain the top-three standard.'
-            : objectiveRank >= 8
+            : objectiveTitle === 'Climb the Table'
               ? 'Score at least one goal to start climbing the table.'
-              : 'Earn at least one point with a draw or win.';
+              : 'Earn at least one point with a draw or win.');
         const finalRank = standings.find((row) => row.teamId === team.id)?.rank;
+        const seasonMatches = db.matches.filter((match) => match.leagueId === league.id);
+        const seasonEndDate = seasonMatches
+          .map((match) => match.scheduledDate)
+          .sort()
+          .at(-1);
+        const seasonStart = league.startDate || 'Start date TBD';
+        const seasonEnd = seasonEndDate || 'End date TBD';
         const milestoneGames = [1, 10, 20, 30, 40, 50];
         return (
           <div className="space-y-5">
@@ -1012,7 +1113,10 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                 <>
                   <div className="text-xs text-slate-400">
                     {objectiveMatch.homeTeamName} {objectiveMatch.status === 'Final' ? `${objectiveMatch.homeScore} – ${objectiveMatch.awayScore}` : 'vs'} {objectiveMatch.awayTeamName}
-                    {' · '}Rank-based difficulty: #{objectiveRank}
+                    {' · '}Season challenge
+                    {team.objectiveUpdatedForTransferWeek
+                      ? ` · Updated at transfer window opening (Week ${team.objectiveUpdatedForTransferWeek})`
+                      : ` · Position-based refresh when the transfer window opens (Week ${league.transferWindowOpenWeek ?? 1})`}
                   </div>
                   {existingAchievement ? (
                     <div className="rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-xs font-semibold text-amber-200">
@@ -1043,7 +1147,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                   ) : (
                     <div className="text-xs text-slate-400">
                       {objectiveMatch.status === 'Final'
-                        ? 'Objective not achieved this match. The next board challenge will adapt to your standing.'
+                        ? 'Objective not achieved this match. Your season challenge stays the same until the transfer-window refresh.'
                         : 'Objective progress is recorded when the match result is final.'}
                     </div>
                   )}
@@ -1052,6 +1156,30 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                 <p className="text-xs text-slate-400">Your next board objective will appear when the schedule is published.</p>
               )}
             </div>
+
+            {league.status === 'COMPLETED' && finalRank && (
+              <div className="rounded-2xl border border-amber-400/25 bg-[#111821] p-5">
+                <div className="flex items-center gap-3">
+                  {finalRank <= 3 && (
+                    <Trophy
+                      className={`h-7 w-7 ${
+                        finalRank === 1 ? 'text-amber-300' : finalRank === 2 ? 'text-slate-300' : 'text-orange-400'
+                      }`}
+                      aria-label={`Trophy for ${finalRank}${finalRank === 1 ? 'st' : finalRank === 2 ? 'nd' : 'rd'} place`}
+                    />
+                  )}
+                  <div>
+                    <div className="text-xs font-semibold uppercase tracking-wide text-amber-300">
+                      {league.name} Season Finish
+                    </div>
+                    <div className="mt-1 text-sm font-bold text-white">
+                      Position #{finalRank}{finalRank <= 3 ? ' · Trophy earned' : ''}
+                    </div>
+                    <div className="text-xs text-slate-400">{seasonStart} – {seasonEnd}</div>
+                  </div>
+                </div>
+              </div>
+            )}
 
             <div className="rounded-2xl border border-white/10 bg-[#111821] p-5 space-y-4">
               <h3 className="font-display text-lg font-bold text-white">Player Milestone Badges</h3>
@@ -1131,8 +1259,18 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                     ({activeLobbyMatch.fieldNumber} · {activeLobbyMatch.scheduledDate} {activeLobbyMatch.scheduledTime})
                   </span>
                 </div>
-                <div className="font-semibold text-emerald-400">
-                  Kit Check Confirmed in Chat
+                <div className="flex flex-wrap items-center gap-3">
+                  {[team, lobbyOpponentTeam].filter(Boolean).map((matchTeam) => (
+                    <span key={matchTeam!.id} className="inline-flex items-center gap-1.5 text-slate-300">
+                      <span className="h-3 w-3 rounded-sm border border-white/20" style={{ backgroundColor: matchTeam!.kitColor }} />
+                      {matchTeam!.name}: {matchTeam!.kitColorName || matchTeam!.kitColor}
+                    </span>
+                  ))}
+                  {kitsClash ? (
+                    <span className="font-semibold text-rose-300">Possible kit clash — message the opponent.</span>
+                  ) : (
+                    <span className="font-semibold text-emerald-400">Kits look distinct.</span>
+                  )}
                 </div>
               </div>
 
@@ -1145,9 +1283,15 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                   lobbyMessages.map((msg) => (
                     <div
                       key={msg.id}
-                      className="rounded-xl border border-white/10 bg-[#090D12] p-3.5 flex items-start justify-between gap-3"
+                      className="rounded-xl border border-white/10 bg-[#090D12] p-3.5"
                     >
+                      <div className="flex items-start justify-between gap-3">
                       <div>
+                        {msg.replyToMessageId && (
+                          <div className="mb-1 rounded border-l-2 border-emerald-500/60 bg-white/[0.03] px-2 py-1 text-[11px] text-slate-400">
+                            Replying to: {lobbyMessages.find((entry) => entry.id === msg.replyToMessageId)?.text || 'Earlier message'}
+                          </div>
+                        )}
                         <div className="text-xs">
                           <span className="font-bold text-white">{msg.senderName}</span>
                           <span className="text-emerald-400 ml-1.5">({msg.teamName})</span>
@@ -1158,6 +1302,14 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                         <p className="text-xs text-slate-200 mt-1">{msg.text}</p>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          title="Reply to this message"
+                          onClick={() => setReplyToMessageId(msg.id)}
+                          className="rounded px-2 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/10"
+                        >
+                          Reply
+                        </button>
                         <button
                           type="button"
                           title="Report message"
@@ -1188,12 +1340,24 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                           <VolumeX className="h-3.5 w-3.5" />
                         </button>
                       </div>
+                      </div>
                     </div>
                   ))
                 )}
               </div>
 
-              <form onSubmit={handleSendOpponentMsg} className="flex gap-2">
+              <form onSubmit={handleSendOpponentMsg} className="space-y-2">
+                {activeReply && (
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-500/20 bg-emerald-500/5 px-3 py-2 text-xs">
+                    <span className="truncate text-slate-300">
+                      Replying to {activeReply.senderName}: {activeReply.text}
+                    </span>
+                    <button type="button" onClick={() => setReplyToMessageId('')} className="text-slate-400 hover:text-white">
+                      Cancel
+                    </button>
+                  </div>
+                )}
+                <div className="flex gap-2">
                 <input
                   type="text"
                   placeholder="Confirm kit colors, delay alerts, or say GG…"
@@ -1207,6 +1371,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                 >
                   Send to Lobby
                 </button>
+                </div>
               </form>
             </>
           ) : (
@@ -1258,6 +1423,19 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
             </div>
 
             <div>
+              <label className="block text-[11px] text-slate-400 mb-1">Your phone number</label>
+              <input
+                type="tel"
+                required
+                autoComplete="tel"
+                value={rideRiderPhone}
+                onChange={(e) => setRideRiderPhone(e.target.value)}
+                placeholder="Shared after a driver accepts"
+                className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs text-white"
+              />
+            </div>
+
+            <div>
               <label className="block text-[11px] text-slate-400 mb-1">Match Kickoff Time</label>
               <input
                 type="text"
@@ -1276,7 +1454,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
           </form>
 
           <div className="lg:col-span-7 space-y-4">
-            {db.rides.map((ride) => (
+            {db.rides.filter((ride) => ride.leagueId === league.id).map((ride) => (
               <div
                 key={ride.id}
                 className="rounded-2xl border border-white/10 bg-[#111821] p-5 space-y-3"
@@ -1324,27 +1502,66 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                       <option value="Free Lift">Free Lift</option>
                       <option value="Split Gas ($5)">Split Gas ($5)</option>
                     </select>
+                    <input
+                      type="tel"
+                      autoComplete="tel"
+                      required
+                      value={rideDriverPhoneMap[ride.id] || ''}
+                      onChange={(event) =>
+                        setRideDriverPhoneMap((previous) => ({
+                          ...previous,
+                          [ride.id]: event.target.value,
+                        }))
+                      }
+                      placeholder="Your phone (shared on accept)"
+                      className="min-w-40 flex-1 rounded-lg border border-white/15 bg-[#090D12] px-3 py-1.5 text-xs text-white"
+                    />
                     <button
                       type="button"
+                      disabled={actingPlayer.id === ride.riderPlayerId}
                       onClick={async () => {
-                        const res = await fetch(`/api/rides/${ride.id}/accept`, {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({
-                            driverPlayerId: actingPlayer.id,
-                            seatsAvailable: rideSeatMap[ride.id] || 2,
-                            costOption: rideCostMap[ride.id] || 'Free Lift',
-                          }),
-                        });
-                        if (res.ok) onDatabaseUpdate(await res.json());
+                        try {
+                          const res = await fetch(`/api/rides/${ride.id}/accept`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                              driverPlayerId: actingPlayer.id,
+                              driverPhone: rideDriverPhoneMap[ride.id],
+                              seatsAvailable: rideSeatMap[ride.id] || 2,
+                              costOption: rideCostMap[ride.id] || 'Free Lift',
+                            }),
+                          });
+                          const data = await res.json();
+                          if (!res.ok) throw new Error(data.error || 'Could not accept this ride.');
+                          onDatabaseUpdate(data);
+                        } catch (error) {
+                          setStatusFeedback(error instanceof Error ? error.message : 'Could not accept this ride.');
+                        }
                       }}
-                      className="min-h-[36px] rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 cursor-pointer"
+                      className="min-h-[36px] rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                     >
-                      Accept Pickup (Earn Team Driver)
+                      {actingPlayer.id === ride.riderPlayerId ? 'Your Ride Request' : 'Accept Pickup'}
                     </button>
                   </div>
                 ) : (
                   <div className="space-y-3 pt-2 border-t border-white/10">
+                    {(actingPlayer.id === ride.riderPlayerId || actingPlayer.id === ride.driverPlayerId) && (
+                      <div className="flex flex-wrap gap-x-4 gap-y-1 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-xs">
+                        {ride.riderPhone && (
+                          <a href={`tel:${ride.riderPhone}`} className="text-emerald-200 hover:underline">
+                            Rider: {ride.riderPhone}
+                          </a>
+                        )}
+                        {ride.driverPhone && (
+                          <a href={`tel:${ride.driverPhone}`} className="text-emerald-200 hover:underline">
+                            Driver: {ride.driverPhone}
+                          </a>
+                        )}
+                        <span className="basis-full text-[10px] text-slate-400">
+                          Contact numbers are shared after acceptance for pickup coordination.
+                        </span>
+                      </div>
+                    )}
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <span className="text-slate-300">
                         Driver: <strong className="text-white">{ride.driverName}</strong> ·{' '}
@@ -1533,6 +1750,179 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                       : `Join Team via Split-Pay ($${perPlayerSplit})`}
                   </button>
                 </div>
+
+                {actingPlayer.isCaptain && balanceDue > 0 && (
+                  <form
+                    onSubmit={async (event) => {
+                      event.preventDefault();
+                      try {
+                        const response = await fetch(`/api/teams/${team.id}/captain-contribution`, {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                            playerId: actingPlayer.id,
+                            amount: Number(captainContributionAmount || balanceDue),
+                          }),
+                        });
+                        const data = await response.json();
+                        if (!response.ok) throw new Error(data.error || 'Could not record captain contribution.');
+                        onDatabaseUpdate(data);
+                        setCaptainContributionAmount('');
+                        setStatusFeedback('Captain contribution recorded; the team fee is now covered.');
+                      } catch (error) {
+                        setStatusFeedback(error instanceof Error ? error.message : 'Could not record contribution.');
+                      }
+                    }}
+                    className="space-y-2 rounded-xl border border-amber-400/20 bg-amber-400/5 p-3"
+                  >
+                    <div className="text-xs font-semibold text-amber-200">Captain covers the remaining team fee</div>
+                    <p className="text-[11px] text-slate-400">
+                      Current balance: ${balanceDue}. Cover it to mark the league fee paid; any amount above the balance is added to team league credit.
+                    </p>
+                    <div className="flex gap-2">
+                      <input
+                        type="number"
+                        min="0.01"
+                        max={team.totalFee}
+                        step="0.01"
+                        required
+                        value={captainContributionAmount || balanceDue}
+                        onChange={(event) => setCaptainContributionAmount(event.target.value)}
+                        className="min-w-0 flex-1 rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs text-white"
+                        aria-label="Captain contribution amount"
+                      />
+                      <button type="submit" className="rounded-lg bg-amber-400 px-3 py-2 text-xs font-bold text-slate-950">
+                        Record Payment
+                      </button>
+                    </div>
+                    <p className="text-[10px] text-slate-500">Demo ledger only; connect a payment provider before charging real money.</p>
+                  </form>
+                )}
+
+                {actingPlayer.isCaptain && balanceDue === 0 && openSlots > 0 && (
+                  <form
+                    onSubmit={async (event) => {
+                      event.preventDefault();
+                      try {
+                        const response = await fetch(`/api/teams/${team.id}/roster-openings`, {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                            playerId: actingPlayer.id,
+                            playersNeeded: openingPlayersNeeded,
+                            fee: Number(openingSlotFee || perPlayerSplit),
+                            position: invitePos,
+                            gender: inviteGender,
+                          }),
+                        });
+                        const data = await response.json();
+                        if (!response.ok) throw new Error(data.error || 'Could not post roster spots.');
+                        onDatabaseUpdate(data.db);
+                        setStatusFeedback('Open Spot Roster request posted to the league market.');
+                      } catch (error) {
+                        setStatusFeedback(error instanceof Error ? error.message : 'Could not post roster spots.');
+                      }
+                    }}
+                    className="space-y-3 rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3"
+                  >
+                    <div>
+                      <div className="text-xs font-semibold text-emerald-200">Open Spot Roster</div>
+                      <p className="mt-1 text-[11px] text-slate-400">
+                        {openSlots} roster spot(s) available. Set how many players you need and the fee per player.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="text-[10px] text-slate-400">
+                        Players needed
+                        <input
+                          type="number"
+                          min={1}
+                          max={openSlots}
+                          value={Math.min(openingPlayersNeeded, openSlots)}
+                          onChange={(event) => setOpeningPlayersNeeded(Number(event.target.value))}
+                          className="mt-1 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs text-white"
+                        />
+                      </label>
+                      <label className="text-[10px] text-slate-400">
+                        Fee per player ($)
+                        <input
+                          type="number"
+                          min={0}
+                          max={league.entryFeeTeam}
+                          step="0.01"
+                          value={openingSlotFee || perPlayerSplit}
+                          onChange={(event) => setOpeningSlotFee(event.target.value)}
+                          className="mt-1 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs text-white"
+                        />
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <select
+                        value={invitePos}
+                        onChange={(event) => setInvitePos(event.target.value as Player['position'])}
+                        className="rounded-lg border border-white/15 bg-[#090D12] px-2.5 py-2 text-xs text-white"
+                      >
+                        {(['GK', 'DEF', 'MID', 'FWD'] as const).map((position) => <option key={position}>{position}</option>)}
+                      </select>
+                      <select
+                        value={inviteGender}
+                        onChange={(event) => setInviteGender(event.target.value as 'Male' | 'Female')}
+                        className="rounded-lg border border-white/15 bg-[#090D12] px-2.5 py-2 text-xs text-white"
+                      >
+                        <option>Male</option>
+                        <option>Female</option>
+                      </select>
+                    </div>
+                    <button type="submit" className="w-full rounded-lg bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950">
+                      Post Request
+                    </button>
+                  </form>
+                )}
+
+                <div className="rounded-xl border border-white/10 bg-[#090D12] p-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-white">Open Spot Roster Requests</span>
+                    <span className="text-emerald-300">League credit: ${team.leagueCreditBalance || 0}</span>
+                  </div>
+                  <p className="mt-1 text-[10px] text-slate-400">
+                    Each joined player’s posted fee is recorded as team league credit. This is a demo credit ledger, not a cash payout.
+                  </p>
+                  {teamRosterOpenings.length === 0 ? (
+                    <p className="mt-2 text-slate-500">No open requests for this team.</p>
+                  ) : (
+                    <div className="mt-2 space-y-2">
+                      {teamRosterOpenings.map((opening) => (
+                        <div key={opening.id} className="flex items-center justify-between gap-2 rounded-lg border border-white/10 px-3 py-2">
+                          <span className="text-slate-300">
+                            {Math.max(0, (opening.playersNeeded ?? 1) - (opening.playersJoined ?? 0))} player(s) · ${opening.fee} each · {opening.position}
+                          </span>
+                          {actingPlayer.isCaptain && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const response = await fetch(`/api/roster-openings/${opening.id}`, {
+                                  method: 'DELETE',
+                                  headers: { 'Content-Type': 'application/json' },
+                                  body: JSON.stringify({ playerId: actingPlayer.id }),
+                                });
+                                const data = await response.json();
+                                if (response.ok) {
+                                  onDatabaseUpdate(data);
+                                  setStatusFeedback('Roster request removed.');
+                                } else {
+                                  setStatusFeedback(data.error || 'Could not remove roster request.');
+                                }
+                              }}
+                              className="rounded border border-rose-500/30 px-2 py-1 text-[10px] text-rose-300"
+                            >
+                              Delete request
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* Team Schedule */}
@@ -1605,7 +1995,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                 <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="font-display text-xl font-bold text-white">
-                      Player Cards & Roster ({roster.length}/{getEffectiveTeamCaps(team, league).rosterCap})
+                      Team Roster ({roster.length}/{getEffectiveTeamCaps(team, league).rosterCap})
                     </h2>
                     {league.division === 'Co-Ed' && (
                       <div className="text-[11px] text-amber-300 mt-0.5">
@@ -1619,7 +2009,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                     onClick={() => setSubTab('studio')}
                     className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-300 cursor-pointer"
                   >
-                    Edit Kits &amp; Numbers →
+                    Edit Team Kits →
                   </button>
                 </div>
 
@@ -1632,7 +2022,6 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                     >
                       <div>
                         <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-white">
-                          <span className="font-mono-num text-amber-300">#{p.jerseyNumber ?? 10}</span>
                           <span>{p.name}</span>
                           <span className="text-xs font-normal text-slate-400">
                             {p.position} · {p.gender || 'Male'}
@@ -1700,14 +2089,6 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                         )}
                         <button
                           type="button"
-                          onClick={() => setCardModalPlayer(p)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-400/10 px-2.5 py-1.5 text-xs font-semibold text-amber-300 hover:bg-amber-400/20 cursor-pointer"
-                        >
-                          <Sparkles className="h-3.5 w-3.5" />
-                          <span>Player Card</span>
-                        </button>
-                        <button
-                          type="button"
                           onClick={() => onGoToMarket('board', league.id, p.id)}
                           className="rounded-lg border border-white/15 px-2.5 py-1.5 text-xs text-slate-200 hover:bg-white/5 cursor-pointer"
                         >
@@ -1753,11 +2134,56 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
 
               {/* Invite Friends & Free-Agent Recruiting Pool */}
               <div className="rounded-2xl border border-white/10 bg-[#111821] p-5 space-y-4">
+                {incomingTeamInvites.length > 0 && (
+                  <div className="rounded-xl border border-amber-400/25 bg-amber-400/5 p-4 space-y-2">
+                    <h3 className="text-sm font-semibold text-amber-200">Team invitations for {actingPlayer.email}</h3>
+                    {incomingTeamInvites.map((invite) => (
+                      <div key={invite.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#090D12] px-3 py-2 text-xs">
+                        <span className="text-slate-200">
+                          {invite.invitedByName || invite.teamName} invited you to {invite.teamName} · {invite.isPaidInFullFreeJoin ? 'Fee covered' : 'Team split applies'}
+                        </span>
+                        <div className="flex gap-2">
+                          {(['Accepted', 'Declined'] as const).map((decision) => (
+                            <button
+                              key={decision}
+                              type="button"
+                              onClick={async () => {
+                                const response = await fetch(`/api/invites/${invite.id}/respond`, {
+                                  method: 'POST',
+                                  headers: { 'Content-Type': 'application/json' },
+                                  body: JSON.stringify({ decision }),
+                                });
+                                const data = await response.json();
+                                if (response.ok) {
+                                  onDatabaseUpdate(data);
+                                  setStatusFeedback(
+                                    decision === 'Accepted'
+                                      ? `You joined ${invite.teamName}.`
+                                      : `Invitation to ${invite.teamName} declined.`
+                                  );
+                                } else {
+                                  setStatusFeedback(data.error || 'Could not respond to invitation.');
+                                }
+                              }}
+                              className={`rounded px-2.5 py-1 font-semibold ${
+                                decision === 'Accepted' ? 'bg-emerald-500 text-slate-950' : 'border border-white/15 text-slate-300'
+                              }`}
+                            >
+                              {decision}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                    <p className="text-[10px] text-slate-500">The app records invitations by email. Outbound email delivery requires an email provider configuration.</p>
+                  </div>
+                )}
+
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <UserPlus className="h-4 w-4 text-emerald-400" />
                     <h3 className="font-display text-xl font-bold text-white">
-                      Friend Invites &amp; Free-Agent Recruiting
+                      Invite a Friend or Recruit a Player
                     </h3>
                   </div>
                   {balanceDue === 0 && (
@@ -1774,6 +2200,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                       body: JSON.stringify({
                         invitedName: inviteName,
                         invitedEmail: inviteEmail,
+                        invitedByPlayerId: actingPlayer.id,
                         invitedGender: inviteGender,
                         position: invitePos,
                       }),
@@ -1783,12 +2210,14 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                       onDatabaseUpdate(data.db);
                       setInviteName('');
                       setInviteEmail('');
-                      setStatusFeedback(`Team invite sent to ${data.invite.invitedName}!`);
+                      setStatusFeedback(
+                        `Invite for ${data.invite.invitedName} is posted in the app for ${data.invite.invitedEmail}. Outbound email delivery is not configured.`
+                      );
                     } else {
                       setStatusFeedback(data.error || 'Invite blocked by roster rules');
                     }
                   }}
-                  className="grid grid-cols-1 sm:grid-cols-5 gap-2 rounded-xl border border-white/10 bg-[#090D12] p-3 text-xs"
+                  className="grid grid-cols-1 sm:grid-cols-6 gap-2 rounded-xl border border-white/10 bg-[#090D12] p-3 text-xs"
                 >
                   <input
                     type="text"
@@ -1796,7 +2225,15 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                     placeholder="Friend Name"
                     value={inviteName}
                     onChange={(e) => setInviteName(e.target.value)}
-                    className="sm:col-span-2 rounded-lg border border-white/15 bg-[#111821] px-2.5 py-2 text-white"
+                    className="rounded-lg border border-white/15 bg-[#111821] px-2.5 py-2 text-white"
+                  />
+                  <input
+                    type="email"
+                    required
+                    placeholder="Friend Email"
+                    value={inviteEmail}
+                    onChange={(e) => setInviteEmail(e.target.value)}
+                    className="rounded-lg border border-white/15 bg-[#111821] px-2.5 py-2 text-white"
                   />
                   <select
                     value={inviteGender}
@@ -1837,7 +2274,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                           <div>
                             <span className="font-semibold text-white">{inv.invitedName}</span>
                             <span className="text-slate-400 ml-2">
-                              ({inv.invitedGender} · {inv.position}) · {inv.isPaidInFullFreeJoin ? '$0 Free Join' : 'Split-Pay'}
+                              ({inv.invitedGender} · {inv.position}) · Requested by {inv.invitedByName || team.captainName} · {inv.isPaidInFullFreeJoin ? '$0 Fee Covered' : 'Split-Pay'}
                             </span>
                           </div>
                           <div className="flex gap-1.5">
@@ -1988,12 +2425,6 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
         />
       )}
 
-      <PlayerCardModal
-        player={cardModalPlayer}
-        team={team}
-        league={league}
-        onClose={() => setCardModalPlayer(null)}
-      />
     </div>
   );
 };
