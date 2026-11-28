@@ -90,6 +90,10 @@ export interface TeamStandbyEntry {
   gender: 'Male' | 'Female';
   position: PlayerPosition;
   createdAt: string;
+  registrationPaidAmount?: number;
+  paidAt?: string;
+  waiverSignedAt?: string;
+  waiverSignatureName?: string;
 }
 
 export interface Team {

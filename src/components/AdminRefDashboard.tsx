@@ -497,7 +497,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
         playoffMinGames: lg.playoffMinGames,
         transferWindowOpenWeek: lg.transferWindowOpenWeek ?? 1,
         transferDeadlineWeek: lg.transferDeadlineWeek,
-        transferExtensionWeeks: lg.transferExtensionWeeks ?? 2,
+        transferExtensionWeeks: lg.transferExtensionWeeks ?? 1,
         startDate: lg.startDate,
         matchTimeWindow: lg.matchTimeWindow || '7:00 PM – 10:00 PM',
         customPrizeText: lg.customPrizeText,
@@ -1615,7 +1615,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                             playoffMinGames: Number(draft.playoffMinGames),
                             transferWindowOpenWeek: Number(draft.transferWindowOpenWeek ?? 1),
                             transferDeadlineWeek: Number(draft.transferDeadlineWeek),
-                            transferExtensionWeeks: Math.max(0, Number(draft.transferExtensionWeeks)),
+                            transferExtensionWeeks: Math.max(0, Number(draft.transferExtensionWeeks ?? 1)),
                             rosterMaxCap: Number(draft.rosterMaxCap),
                             coedMaleCap: Number(draft.coedMaleCap),
                             coedFemaleCap: Number(draft.coedFemaleCap),
@@ -1923,7 +1923,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                             <input
                               type="number"
                               min={0}
-                              value={Number(draft.transferExtensionWeeks ?? 2)}
+                              value={Number(draft.transferExtensionWeeks ?? 1)}
                               onChange={(e) => updateLeagueDraftField(lg.id, 'transferExtensionWeeks', Number(e.target.value))}
                               className="w-full rounded-lg border border-white/15 bg-[#111821] px-3 py-1.5 text-white"
                             />

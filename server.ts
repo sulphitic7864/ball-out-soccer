@@ -266,12 +266,26 @@ function loadDatabase(persistToFile = true): LeagueDatabase {
     dbLoaded.leagues = (dbLoaded.leagues || []).map((l) => {
       const rest = { ...l } as League & { entryFeeDeposit?: number };
       delete rest.entryFeeDeposit;
+      const openingWeek = Math.min(
+        Math.max(1, Number(rest.transferWindowOpenWeek) || 1),
+        Math.max(1, rest.gameWeeks || 1)
+      );
+      const legacyDefaultDeadline = Math.max(1, Math.floor((rest.gameWeeks || 1) * 0.7));
+      const configuredDeadline =
+        rest.transferDeadlineWeek === legacyDefaultDeadline
+          ? openingWeek
+          : rest.transferDeadlineWeek || openingWeek;
       return {
         ...rest,
-        transferWindowOpenWeek: Math.min(
-          Math.max(1, Number(rest.transferWindowOpenWeek) || 1),
+        transferWindowOpenWeek: openingWeek,
+        transferDeadlineWeek: Math.min(
+          Math.max(openingWeek, configuredDeadline),
           Math.max(1, rest.gameWeeks || 1)
         ),
+        transferExtensionWeeks:
+          rest.transferExtensionWeeks === undefined || rest.transferExtensionWeeks === 2
+            ? 1
+            : rest.transferExtensionWeeks,
         division: 'Co-Ed' as const,
       };
     });
@@ -723,6 +737,17 @@ export async function createApp() {
       body.entryFeeSolo !== undefined && Number(body.entryFeeSolo) >= 0
         ? Number(body.entryFeeSolo)
         : 250;
+    const transferWindowOpenWeek = Math.min(
+      gameWeeks,
+      Math.max(1, Math.floor(Number(body.transferWindowOpenWeek) || 1))
+    );
+    const transferDeadlineWeek = Math.min(
+      gameWeeks,
+      Math.max(
+        transferWindowOpenWeek,
+        Math.floor(Number(body.transferDeadlineWeek) || transferWindowOpenWeek)
+      )
+    );
 
     const newLeague: League = {
       id: uid('lg'),
@@ -752,12 +777,9 @@ export async function createApp() {
       gamesPerWeek,
       currentWeek: 1,
       totalWeeks: gameWeeks,
-      transferWindowOpenWeek: Math.min(
-        gameWeeks,
-        Math.max(1, Math.floor(Number(body.transferWindowOpenWeek) || 1))
-      ),
-      transferDeadlineWeek: Number(body.transferDeadlineWeek) || Math.max(1, Math.floor(gameWeeks * 0.7)),
-      transferExtensionWeeks: Math.max(0, Number(body.transferExtensionWeeks ?? 2)),
+      transferWindowOpenWeek,
+      transferDeadlineWeek,
+      transferExtensionWeeks: Math.max(0, Number(body.transferExtensionWeeks ?? 1)),
       gameDurationMins: Number(body.gameDurationMins) || 55,
       playoffMinGames: Number(body.playoffMinGames) || 2,
       rosterLocked: Boolean(body.rosterLocked),
@@ -1770,24 +1792,56 @@ export async function createApp() {
   app.post('/api/teams/:id/waitlist', (req, res) => {
     const team = db.teams.find((t) => t.id === req.params.id);
     if (!team) return res.status(404).json({ error: 'Team not found' });
-    const { name, email, gender, position } = req.body as {
+    const league = db.leagues.find((entry) => entry.id === team.leagueId);
+    if (!league) return res.status(404).json({ error: 'League not found' });
+    const { name, email, gender, position, waiverSigned, waiverSignatureName, paymentProcessed } = req.body as {
       name: string;
       email: string;
       gender: 'Male' | 'Female';
       position: Player['position'];
+      waiverSigned: boolean;
+      waiverSignatureName: string;
+      paymentProcessed?: boolean;
     };
-    if (!name?.trim() || !email?.trim()) {
-      return res.status(400).json({ error: 'Name and email required for Team Standby Waitlist' });
+    if (!name?.trim() || !email?.trim() || !email.includes('@')) {
+      return res.status(400).json({ error: 'A valid name and email are required for the Team Standby Waitlist.' });
+    }
+    if (!waiverSigned || !waiverSignatureName?.trim()) {
+      return res.status(400).json({ error: 'A signed waiver is required to join the Team Standby Waitlist.' });
+    }
+    const fee = Math.max(0, league.entryFeeSolo);
+    if (fee > 0 && paymentProcessed !== true) {
+      return res.status(402).json({ error: `Process the $${fee} standby registration fee before joining the waitlist.` });
     }
     team.standbyWaitlist = team.standbyWaitlist || [];
-    team.standbyWaitlist.push({
-      id: uid('sb'),
-      name: name.trim(),
-      email: email.trim(),
-      gender: gender === 'Female' ? 'Female' : 'Male',
-      position: position || 'MID',
-      createdAt: new Date().toISOString(),
-    });
+    const normalizedEmail = email.trim().toLowerCase();
+    const existing = team.standbyWaitlist.find((entry) => entry.email.trim().toLowerCase() === normalizedEmail);
+    if (existing && (existing.registrationPaidAmount ?? 0) >= fee) {
+      return res.status(409).json({ error: 'This email is already on the paid standby waitlist for this team.' });
+    }
+    const paidAt = new Date().toISOString();
+    if (existing) {
+      existing.registrationPaidAmount = fee;
+      existing.paidAt = paidAt;
+      existing.waiverSignedAt = paidAt;
+      existing.waiverSignatureName = waiverSignatureName.trim();
+      existing.name = name.trim();
+      existing.gender = gender === 'Female' ? 'Female' : 'Male';
+      existing.position = position || 'MID';
+    } else {
+      team.standbyWaitlist.push({
+        id: uid('sb'),
+        name: name.trim(),
+        email: email.trim(),
+        gender: gender === 'Female' ? 'Female' : 'Male',
+        position: position || 'MID',
+        createdAt: paidAt,
+        registrationPaidAmount: fee,
+        paidAt,
+        waiverSignedAt: paidAt,
+        waiverSignatureName: waiverSignatureName.trim(),
+      });
+    }
     saveDatabase(db);
     res.json(db);
   });
@@ -1821,7 +1875,9 @@ export async function createApp() {
     const waitlist = team.standbyWaitlist || [];
     const currentRoster = db.players.filter((p) => p.teamId === team.id);
     const promoIdx = waitlist.findIndex(
-      (w) => evaluateTeamRosterAddition(team, league, currentRoster, w.gender).allowed
+      (w) =>
+        (w.registrationPaidAmount ?? 0) >= league.entryFeeSolo &&
+        evaluateTeamRosterAddition(team, league, currentRoster, w.gender).allowed
     );
     if (promoIdx >= 0) {
       const [promoted] = waitlist.splice(promoIdx, 1);
@@ -1852,8 +1908,11 @@ export async function createApp() {
         loansUsedThisSeason: 0,
         activeLoanId: null,
         waiverSigned: true,
-        waiverSignedAt: nowIso,
-        waiverSignatureName: promoted.name,
+        waiverSignedAt: promoted.waiverSignedAt || promoted.paidAt || nowIso,
+        waiverSignatureName: promoted.waiverSignatureName || promoted.name,
+        registrationPaidAmount: promoted.registrationPaidAmount,
+        registrationStatus: 'Complete',
+        registrationCompletedAt: nowIso,
       });
       promotedName = promoted.name;
       db.doneDeals.unshift({
@@ -1861,7 +1920,7 @@ export async function createApp() {
         leagueId: team.leagueId,
         kind: 'free_agent',
         summary: `Waitlist Auto-Promote: ${promoted.name} joined ${team.name}`,
-        details: `Promoted automatically after ${target.name} opened a roster slot`,
+        details: `Paid standby player promoted automatically after ${target.name} opened a roster slot. Fee paid: $${promoted.registrationPaidAmount ?? 0}.`,
         timestamp: nowIso,
       });
     } else if (gamesRemaining >= 6) {
@@ -2497,7 +2556,7 @@ export async function createApp() {
     }
     const rankForDeadline = computeServerStandings(league.id, db).find((row) => row.teamId === fromTeamId)?.rank ?? 99;
     const extensionWeeks =
-      rankForDeadline >= 8 && rankForDeadline <= 10 ? Math.max(0, league.transferExtensionWeeks ?? 2) : 0;
+      rankForDeadline >= 8 && rankForDeadline <= 10 ? Math.max(0, league.transferExtensionWeeks ?? 1) : 0;
     const openWeek = league.transferWindowOpenWeek ?? 1;
     if (league.currentWeek < openWeek) {
       return res.status(400).json({ error: `Transfer window opens in Week ${openWeek}.` });
@@ -2505,7 +2564,7 @@ export async function createApp() {
     const effectiveDeadline = league.transferDeadlineWeek + extensionWeeks;
     if (league.currentWeek > effectiveDeadline) {
       return res.status(400).json({
-        error: `Permanent transfer window closed after Week ${effectiveDeadline}${extensionWeeks ? ` (including the ${extensionWeeks}-week lower-table extension)` : ''}.`,
+        error: `Your team can no longer initiate transfers after Week ${effectiveDeadline}${extensionWeeks ? ` (including the ${extensionWeeks}-week lower-table extension)` : ''}. Pending offers can still be accepted or declined.`,
       });
     }
     if (fromTeamId === toTeamId) {
@@ -2518,7 +2577,7 @@ export async function createApp() {
     const offeredPlayer = db.players.find((p) => p.id === offeredPlayerId && p.teamId === fromTeamId);
     const requestedPlayer = db.players.find((p) => p.id === requestedPlayerId && p.teamId === toTeamId);
 
-    if (!initiator || !fromTeam || !toTeam || !offeredPlayer || !requestedPlayer) {
+    if (!initiator || initiator.teamId !== fromTeamId || !fromTeam || !toTeam || !offeredPlayer || !requestedPlayer) {
       return res.status(400).json({ error: 'Both teams and both swapped players must be valid (1-for-1 Swap required).' });
     }
     if (offeredPlayer.activeLoanId || requestedPlayer.activeLoanId) {
@@ -2601,7 +2660,7 @@ export async function createApp() {
       (row) => row.teamId === borrowingTeamId
     )?.rank ?? 99;
     const extensionWeeks =
-      borrowingRank >= 8 && borrowingRank <= 10 ? Math.max(0, league.transferExtensionWeeks ?? 2) : 0;
+      borrowingRank >= 8 && borrowingRank <= 10 ? Math.max(0, league.transferExtensionWeeks ?? 1) : 0;
     const openWeek = league.transferWindowOpenWeek ?? 1;
     if (league.currentWeek < openWeek) {
       return res.status(400).json({ error: `Transfer window opens in Week ${openWeek}.` });
@@ -2609,7 +2668,7 @@ export async function createApp() {
     const effectiveDeadline = league.transferDeadlineWeek + extensionWeeks;
     if (league.currentWeek > effectiveDeadline) {
       return res.status(400).json({
-        error: `Transfer window closed after Week ${effectiveDeadline}${extensionWeeks ? ` (including the ${extensionWeeks}-week lower-table extension)` : ''}.`,
+        error: `Your team can no longer initiate transfers after Week ${effectiveDeadline}${extensionWeeks ? ` (including the ${extensionWeeks}-week lower-table extension)` : ''}. Pending offers can still be accepted or declined.`,
       });
     }
     if (borrowingTeamId === lendingTeamId) {
@@ -2630,6 +2689,9 @@ export async function createApp() {
     const lendingTeam = db.teams.find((t) => t.id === lendingTeamId);
     if (!initiator || !borrowingTeam || !lendingTeam) {
       return res.status(400).json({ error: 'Invalid team or initiator.' });
+    }
+    if (initiator.teamId !== borrowingTeamId) {
+      return res.status(403).json({ error: 'Only a member of the borrowing team can initiate this loan.' });
     }
 
     const standings = computeServerStandings(leagueId, db);

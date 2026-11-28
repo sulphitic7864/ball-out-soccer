@@ -97,7 +97,7 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
   const activeRank = standings.find((s) => s.teamId === activeTeam?.id)?.rank ?? 99;
   const isStrugglingTeam = activeRank >= 8 && activeRank <= 10;
   const transferDeadline = league
-    ? league.transferDeadlineWeek + (isStrugglingTeam ? league.transferExtensionWeeks ?? 2 : 0)
+    ? league.transferDeadlineWeek + (isStrugglingTeam ? league.transferExtensionWeeks ?? 1 : 0)
     : 0;
   const transferWindowOpen =
     Boolean(
@@ -614,8 +614,11 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
             </p>
             <p className="text-[11px] text-slate-500">
               Transfer window: Weeks {league.transferWindowOpenWeek ?? 1}–{transferDeadline}
-              {isStrugglingTeam ? ` (includes ${league.transferExtensionWeeks ?? 2}-week extension)` : ''}
+              {isStrugglingTeam ? ` (includes ${league.transferExtensionWeeks ?? 1}-week extension)` : ''}
               {' · '}Admin can adjust the extension.
+            </p>
+            <p className="text-[11px] text-slate-500">
+              Ranks 1–7 can initiate through Week {league.transferDeadlineWeek}; ranks 8–10 can initiate through Week {league.transferDeadlineWeek + (league.transferExtensionWeeks ?? 1)}. Teams past their deadline can still accept or decline pending offers.
             </p>
           </div>
 

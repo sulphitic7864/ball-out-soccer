@@ -175,6 +175,11 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
     !league.isPlayoffsActive &&
     league.currentWeek >= (league.transferWindowOpenWeek ?? 1) &&
     league.currentWeek <= league.transferDeadlineWeek;
+  const lowerTableTransferExtensionOpen =
+    !league.rosterLocked &&
+    !league.isPlayoffsActive &&
+    league.currentWeek > league.transferDeadlineWeek &&
+    league.currentWeek <= league.transferDeadlineWeek + (league.transferExtensionWeeks ?? 1);
   const isTestingPreview = league.status === 'TESTING' || standings.every((s) => s.gp === 0);
 
   return (
@@ -203,9 +208,11 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
               <span aria-hidden="true">·</span>
               <span>{calculateSeasonDurationLabel(league.gameWeeks, league.gamesPerWeek, league.leagueType)}</span>
               <span aria-hidden="true">·</span>
-              <span className={transferOpen ? 'text-emerald-400 font-medium' : 'text-amber-400 font-medium'}>
+              <span className={transferOpen || lowerTableTransferExtensionOpen ? 'text-emerald-400 font-medium' : 'text-amber-400 font-medium'}>
                 {transferOpen
                   ? `Transfer Window Open (Weeks ${league.transferWindowOpenWeek ?? 1}–${league.transferDeadlineWeek})`
+                  : lowerTableTransferExtensionOpen
+                  ? `Transfer Extension Open for Ranks 8–10 (through Week ${league.transferDeadlineWeek + (league.transferExtensionWeeks ?? 1)}); other teams may only accept or decline`
                   : 'Transfer Window Locked'}
               </span>
               <span aria-hidden="true">·</span>

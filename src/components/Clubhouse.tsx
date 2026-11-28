@@ -1982,7 +1982,17 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                           <span className="font-semibold text-white">#{idx + 1} {w.name}</span>
                           <span className="text-slate-400 ml-2">({w.gender} · {w.position})</span>
                         </div>
-                        <span className="text-[11px] text-amber-300">Standby</span>
+                        <span
+                          className={`text-[11px] ${
+                            (w.registrationPaidAmount ?? 0) >= league.entryFeeSolo
+                              ? 'text-emerald-300'
+                              : 'text-amber-300'
+                          }`}
+                        >
+                          {(w.registrationPaidAmount ?? 0) >= league.entryFeeSolo
+                            ? `Paid $${w.registrationPaidAmount} · Auto-promote eligible`
+                            : `Payment required: $${league.entryFeeSolo}`}
+                        </span>
                       </div>
                     ))}
                   </div>

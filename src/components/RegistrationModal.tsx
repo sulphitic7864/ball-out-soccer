@@ -61,6 +61,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   const [waiverChecked, setWaiverChecked] = useState(false);
   const [waiverSignature, setWaiverSignature] = useState('');
   const [paymentAuthorized, setPaymentAuthorized] = useState(false);
+  const [standbyPaymentAuthorized, setStandbyPaymentAuthorized] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -86,6 +87,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
       if (initialSplitCode) setSplitCode(initialSplitCode);
       setError('');
       setPaymentAuthorized(false);
+      setStandbyPaymentAuthorized(false);
       setStandbyRecommendedTeamId(null);
       setSuccessResult(null);
     }
@@ -100,6 +102,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   const splitLeague: League | undefined = matchedSplitTeam
     ? db.leagues.find((l) => l.id === matchedSplitTeam.leagueId)
     : undefined;
+  const standbyFee = splitLeague?.entryFeeSolo ?? selectedLeague?.entryFeeSolo ?? 250;
   const activeTargetLeague = mode === 'split' ? splitLeague : selectedLeague;
   const activeVenue = activeTargetLeague
     ? db.venues.find((v) => v.id === activeTargetLeague.venueId)
@@ -129,6 +132,18 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   const handleJoinTeamStandby = async () => {
     if (!matchedSplitTeam) return;
     setError('');
+    if (!playerName.trim() || !playerEmail.trim() || !playerEmail.includes('@')) {
+      setError('Enter your name and a valid email before joining standby.');
+      return;
+    }
+    if (!waiverChecked || !waiverSignature.trim()) {
+      setError('Sign the waiver before joining the Team Standby Waitlist.');
+      return;
+    }
+    if (standbyFee > 0 && !standbyPaymentAuthorized) {
+      setError(`Authorize the $${formatMoney(standbyFee)} standby fee before joining.`);
+      return;
+    }
     setSubmitting(true);
     try {
       const res = await fetch(`/api/teams/${matchedSplitTeam.id}/waitlist`, {
@@ -139,6 +154,9 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
           email: playerEmail || 'standby@pitchpot.io',
           gender: playerGender,
           position,
+          waiverSigned: waiverChecked,
+          waiverSignatureName: waiverSignature,
+          paymentProcessed: true,
         }),
       });
       const data = await res.json();
@@ -146,7 +164,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
       onDatabaseUpdate(data);
       setSuccessResult({
         title: `Added to ${matchedSplitTeam.name} Standby Waitlist`,
-        subtitle: `If a matching ${playerGender} spot opens or another player drops, you are queued for automatic promotion.`,
+        subtitle: `$${formatMoney(standbyFee)} standby registration paid. You will be automatically promoted when a matching spot opens.`,
         teamId: matchedSplitTeam.id,
       });
     } catch (err) {
@@ -174,6 +192,9 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
       : mode === 'solo'
       ? selectedLeague?.entryFeeSolo ?? 250
       : 0;
+  const standbyRegistration =
+    mode === 'split' &&
+    (Boolean(splitEvaluation?.standbyRecommended) || standbyRecommendedTeamId === matchedSplitTeam?.id);
 
   const submitRegistration = async (processPaymentNow: boolean) => {
     setError('');
@@ -741,15 +762,32 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                       </div>
                     )}
                     {!splitEvaluation.allowed && splitEvaluation.standbyRecommended && (
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-rose-300">
-                        <span>{splitEvaluation.reason}</span>
-                        <button
-                          type="button"
-                          onClick={handleJoinTeamStandby}
-                          className="rounded-md border border-amber-400/40 bg-amber-400/15 px-3 py-1 font-semibold text-amber-200 hover:bg-amber-400/25 cursor-pointer"
-                        >
-                          Join Team Standby Waitlist
-                        </button>
+                      <div className="space-y-2 pt-1 text-rose-300">
+                        <div>{splitEvaluation.reason}</div>
+                        <div className="rounded-lg border border-amber-400/20 bg-amber-400/5 p-3 space-y-2">
+                          <div className="text-xs text-amber-100">
+                            Standby registration fee: ${formatMoney(standbyFee)}. Paid players are automatically promoted when an eligible spot opens.
+                          </div>
+                          {standbyFee > 0 && (
+                            <label className="flex items-start gap-2 cursor-pointer text-xs text-slate-200">
+                              <input
+                                type="checkbox"
+                                checked={standbyPaymentAuthorized}
+                                onChange={(event) => setStandbyPaymentAuthorized(event.target.checked)}
+                                className="mt-0.5 h-4 w-4 accent-amber-400"
+                              />
+                              <span>Authorize and process the ${formatMoney(standbyFee)} demo standby payment.</span>
+                            </label>
+                          )}
+                          <button
+                            type="button"
+                            disabled={submitting || (standbyFee > 0 && !standbyPaymentAuthorized)}
+                            onClick={handleJoinTeamStandby}
+                            className="rounded-md border border-amber-400/40 bg-amber-400/15 px-3 py-1.5 font-semibold text-amber-200 hover:bg-amber-400/25 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                          >
+                            {standbyFee > 0 ? `Pay $${formatMoney(standbyFee)} & Join Standby` : 'Join Standby Waitlist'}
+                          </button>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -1078,7 +1116,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
               </div>
             )}
 
-            {mode !== 'waitlist' && (
+            {mode !== 'waitlist' && !standbyRegistration && (
               <div className="rounded-xl border border-white/10 bg-[#090D12] p-4 space-y-3">
                 <div className="text-xs font-semibold text-white">
                   Digital Liability Waiver &amp; Cash-Prize Rules
@@ -1146,14 +1184,27 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
             {error && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
                 <span>{error}</span>
-                {standbyRecommendedTeamId && (
-                  <button
-                    type="button"
-                    onClick={handleJoinTeamStandby}
-                    className="rounded-md bg-amber-400 px-3 py-1 font-semibold text-slate-950 cursor-pointer"
-                  >
-                    Join Team Standby Waitlist
-                  </button>
+                {standbyRecommendedTeamId && !splitEvaluation?.standbyRecommended && (
+                  <div className="flex items-center gap-2">
+                    {standbyFee > 0 && (
+                      <label className="flex items-center gap-1">
+                        <input
+                          type="checkbox"
+                          checked={standbyPaymentAuthorized}
+                          onChange={(event) => setStandbyPaymentAuthorized(event.target.checked)}
+                        />
+                        Pay ${formatMoney(standbyFee)}
+                      </label>
+                    )}
+                    <button
+                      type="button"
+                      disabled={submitting || (standbyFee > 0 && !standbyPaymentAuthorized)}
+                      onClick={handleJoinTeamStandby}
+                      className="rounded-md bg-amber-400 px-3 py-1 font-semibold text-slate-950 disabled:opacity-40 cursor-pointer"
+                    >
+                      Join Standby
+                    </button>
+                  </div>
                 )}
               </div>
             )}
@@ -1195,7 +1246,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                 >
                   Cancel
                 </button>
-                {mode !== 'waitlist' && checkoutAmountDue > 0 && (
+                {!standbyRegistration && mode !== 'waitlist' && checkoutAmountDue > 0 && (
                   <button
                     type="button"
                     disabled={submitting || !genderEligibility.allowed || db.leagues.length === 0}
@@ -1205,24 +1256,26 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                     Save Info (Pending Payment)
                   </button>
                 )}
-                <button
-                  type="submit"
-                  disabled={
-                    submitting ||
-                    (mode !== 'waitlist' && !genderEligibility.allowed) ||
-                    (mode !== 'waitlist' && checkoutAmountDue > 0 && !paymentAuthorized) ||
-                    ((mode === 'team' || mode === 'solo') && db.leagues.length === 0)
-                  }
-                  className="min-h-[42px] rounded-lg bg-emerald-500 px-5 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
-                >
-                  {submitting
-                    ? 'Submitting…'
-                    : mode === 'waitlist'
-                    ? 'Join Early-Bird Waitlist'
-                    : checkoutAmountDue > 0
-                    ? `Pay $${formatMoney(checkoutAmountDue)} & Complete`
-                    : 'Complete Registration ($0)'}
-                </button>
+                {!standbyRegistration && (
+                  <button
+                    type="submit"
+                    disabled={
+                      submitting ||
+                      (mode !== 'waitlist' && !genderEligibility.allowed) ||
+                      (mode !== 'waitlist' && checkoutAmountDue > 0 && !paymentAuthorized) ||
+                      ((mode === 'team' || mode === 'solo') && db.leagues.length === 0)
+                    }
+                    className="min-h-[42px] rounded-lg bg-emerald-500 px-5 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
+                  >
+                    {submitting
+                      ? 'Submitting…'
+                      : mode === 'waitlist'
+                      ? 'Join Early-Bird Waitlist'
+                      : checkoutAmountDue > 0
+                      ? `Pay $${formatMoney(checkoutAmountDue)} & Complete`
+                      : 'Complete Registration ($0)'}
+                  </button>
+                )}
               </div>
             </div>
           </form>
