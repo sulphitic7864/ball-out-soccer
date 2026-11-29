@@ -22,6 +22,7 @@ import {
   computeChampionsCupSeeds,
   computeDynamicPrizeDisplay,
 } from '../utils/leagueHelpers.ts';
+import { TeamRegistrationInvites } from './TeamRegistrationInvites.tsx';
 
 interface LeagueDirectoryProps {
   db: LeagueDatabase;
@@ -170,6 +171,8 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
           </div>
         </div>
       )}
+
+      <TeamRegistrationInvites onDatabaseUpdate={onDatabaseUpdate} />
 
       <section className="mx-auto max-w-7xl px-4 sm:px-6 pt-5">
         <div className="relative min-h-[440px] sm:min-h-[540px] overflow-hidden rounded-2xl border border-white/10 bg-[#111821]">

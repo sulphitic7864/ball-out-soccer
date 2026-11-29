@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { X, Check, Copy, Users, UserPlus, Link2, BookmarkCheck, ShieldAlert, MapPin, Clock } from 'lucide-react';
+import { SignInButton } from '@clerk/react';
+import { useAppAuth } from '../auth/AuthProvider.tsx';
 import type { FreeAgentFriendInvite, League, LeagueDatabase, PlayerPosition, Team } from '../types.ts';
 import {
   checkDivisionGenderEligibility,
@@ -24,6 +26,13 @@ function formatMoney(amount: number): string {
   return Number.isInteger(rounded) ? `${rounded}` : rounded.toFixed(2);
 }
 
+interface RosterInviteDraft {
+  name: string;
+  email: string;
+  gender: 'Female' | 'Male';
+  position: PlayerPosition;
+}
+
 export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   isOpen,
   onClose,
@@ -35,7 +44,9 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   onDatabaseUpdate,
   onGoToClubhouse,
 }) => {
+  const auth = useAppAuth();
   const [mode, setMode] = useState<'team' | 'split' | 'solo' | 'waitlist'>(initialMode);
+  const [registrationStep, setRegistrationStep] = useState(0);
   const [leagueId, setLeagueId] = useState<string>(initialLeagueId || db.leagues[0]?.id || '');
 
   const [teamName, setTeamName] = useState('');
@@ -44,6 +55,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   const [kitColor, setKitColor] = useState('#10B981');
   const [paymentMode, setPaymentMode] = useState<'full' | 'split'>('split');
   const [splitTargetPlayers, setSplitTargetPlayers] = useState(10);
+  const [teamInviteDrafts, setTeamInviteDrafts] = useState<RosterInviteDraft[]>([]);
   const [promoCode, setPromoCode] = useState('');
 
   const [splitCode, setSplitCode] = useState(initialSplitCode);
@@ -76,26 +88,49 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
     teamRegistrationStatus?: 'Pending Payment' | 'Complete';
     pendingAmount?: number;
     friendInvite?: FreeAgentFriendInvite;
+    requiresCardSetup?: boolean;
   } | null>(null);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
       setMode(initialMode);
+      setRegistrationStep(0);
       if (initialLeagueId) setLeagueId(initialLeagueId);
-      else if (!leagueId && db.leagues[0]) setLeagueId(db.leagues[0].id);
       if (initialSplitCode) setSplitCode(initialSplitCode);
       setError('');
       setPaymentAuthorized(false);
       setStandbyPaymentAuthorized(false);
       setStandbyRecommendedTeamId(null);
       setSuccessResult(null);
+      setTeamInviteDrafts([]);
     }
-  }, [isOpen, initialLeagueId, initialMode, initialSplitCode, db.leagues]);
+  }, [isOpen, initialLeagueId, initialMode, initialSplitCode]);
+
+  useEffect(() => {
+    if (isOpen && !initialLeagueId && !leagueId && db.leagues[0]) {
+      setLeagueId(db.leagues[0].id);
+    }
+  }, [db.leagues, initialLeagueId, isOpen, leagueId]);
+
+  useEffect(() => {
+    if (auth.isSignedIn && auth.email) setCaptainEmail(auth.email);
+  }, [auth.email, auth.isSignedIn]);
+
+  useEffect(() => {
+    if (auth.isSignedIn && auth.email) setPlayerEmail(auth.email);
+  }, [auth.email, auth.isSignedIn]);
+
+  const selectedLeague: League | undefined = db.leagues.find((l) => l.id === leagueId);
+  useEffect(() => {
+    if (!selectedLeague) return;
+    const minPlayers = Math.max(1, selectedLeague.minPlayersToConfirm || 1);
+    const maxPlayers = Math.max(minPlayers, selectedLeague.rosterMaxCap || 11);
+    setSplitTargetPlayers((current) => Math.min(maxPlayers, Math.max(minPlayers, current)));
+  }, [selectedLeague?.id, selectedLeague?.minPlayersToConfirm, selectedLeague?.rosterMaxCap]);
 
   if (!isOpen) return null;
 
-  const selectedLeague: League | undefined = db.leagues.find((l) => l.id === leagueId);
   const matchedSplitTeam: Team | undefined = db.teams.find(
     (t) => t.splitPayCode.toLowerCase() === splitCode.trim().toLowerCase()
   );
@@ -128,6 +163,15 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   const effectiveTeamFee = selectedLeague
     ? Math.max(0, selectedLeague.entryFeeTeam - (matchedPromo?.discountAmount || 0))
     : 2500;
+  const maxTeamInviteCount = selectedLeague
+    ? Math.max(
+        0,
+        Math.min(
+          selectedLeague.rosterMaxCap || 11,
+          Math.max(selectedLeague.minPlayersToConfirm || 1, splitTargetPlayers)
+        ) - 1
+      )
+    : 0;
 
   const handleJoinTeamStandby = async () => {
     if (!matchedSplitTeam) return;
@@ -146,9 +190,14 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
     }
     setSubmitting(true);
     try {
+      if (!auth.configured || !auth.isSignedIn || !auth.emailVerified) {
+        throw new Error('Sign in with a verified email address before joining standby.');
+      }
+      const token = await auth.getToken();
+      if (!token) throw new Error('Your sign-in session has expired. Sign in again.');
       const res = await fetch(`/api/teams/${matchedSplitTeam.id}/waitlist`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
           name: playerName || 'Standby Player',
           email: playerEmail || 'standby@pitchpot.io',
@@ -176,9 +225,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
 
   const checkoutAmountDue =
     mode === 'team'
-      ? paymentMode === 'full'
-        ? effectiveTeamFee
-        : Math.round((effectiveTeamFee / Math.max(1, splitTargetPlayers)) * 100) / 100
+      ? 0
       : mode === 'split'
       ? matchedSplitTeam
         ? matchedSplitTeam.amountPaid >= matchedSplitTeam.totalFee
@@ -210,6 +257,17 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
       return;
     }
 
+    if (mode === 'solo' || mode === 'split') {
+      if (!auth.configured || !auth.isSignedIn || !auth.emailVerified || !auth.email) {
+        setError('Sign in with a verified email address before continuing registration.');
+        return;
+      }
+      if (playerEmail.trim().toLowerCase() !== auth.email.toLowerCase()) {
+        setError('Player email must match the verified email on your account.');
+        return;
+      }
+    }
+
     if (mode !== 'waitlist' && processPaymentNow && checkoutAmountDue > 0 && !paymentAuthorized) {
       setError(`Check the payment authorization box to process $${formatMoney(checkoutAmountDue)} and mark registration Complete.`);
       return;
@@ -236,9 +294,16 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
           subtitle: `${playerName} added to the pre-season interest & waitlist for ${selectedLeague?.name}. No fee charged yet.`,
         });
       } else if (mode === 'team') {
+        const token = await auth.getToken();
+        if (!auth.configured || !auth.isSignedIn || !auth.emailVerified || !token) {
+          throw new Error('Sign in with a verified email address before creating a team.');
+        }
+        if (captainEmail.trim().toLowerCase() !== auth.email?.toLowerCase()) {
+          throw new Error('Captain email must match your verified account email.');
+        }
         const res = await fetch('/api/register/team', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
           body: JSON.stringify({
             leagueId,
             teamName,
@@ -252,31 +317,36 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
             promoCode,
             waiverSigned: waiverChecked,
             waiverSignatureName: waiverSignature,
-            paymentProcessed: processPaymentNow,
+            rosterInvites: teamInviteDrafts,
           }),
         });
         const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Team registration failed');
+        if (!res.ok) {
+          if (data.db && data.team && data.checkoutUrl) {
+            onDatabaseUpdate(data.db);
+            setSuccessResult({
+              title: `${data.team.name} — Team saved`,
+              subtitle: data.error || 'Team created, but invitation email delivery needs attention.',
+              teamId: data.team.id,
+              requiresCardSetup: true,
+            });
+            return;
+          }
+          throw new Error(data.error || 'Team registration failed');
+        }
         onDatabaseUpdate(data.db);
+        if (data.checkoutUrl) {
+          window.location.assign(data.checkoutUrl);
+          return;
+        }
         const capStatus: 'Pending Payment' | 'Complete' = data.captain.registrationStatus || 'Pending Payment';
         const teamStatus: 'Pending Payment' | 'Complete' = data.team.registrationStatus || 'Pending Payment';
         setSuccessResult({
-          title:
-            capStatus === 'Complete'
-              ? `${data.team.name} — Registration Complete`
-              : `${data.team.name} — Pending Payment (Not Complete)`,
+          title: `${data.team.name} — Team created`,
           subtitle:
-            capStatus !== 'Complete'
-              ? `Details saved, but registration is PENDING PAYMENT until payment ($${formatMoney(
-                  checkoutAmountDue
-                )}) is processed.`
-              : paymentMode === 'split'
-              ? `Captain spot Complete ($${formatMoney(data.team.amountPaid)} paid). Team status is ${teamStatus} until all $${data.team.totalFee} (${data.team.splitTargetPlayers} players @ $${formatMoney(
-                  data.team.totalFee / data.team.splitTargetPlayers
-                )}/ea) is paid. Share code ${data.team.splitPayCode}.${
-                  data.discountApplied ? ` ($${data.discountApplied} promo applied)` : ''
-                }`
-              : `Full team cost ($${data.team.totalFee}) paid in ${selectedLeague?.name} — Team & Captain marked Complete.`,
+            data.team.totalFee > 0
+              ? `Your team is saved. Complete card setup to authorize the remaining team balance to be collected when the season starts. Invited players will receive a secure payment link.`
+              : `Your team is registered with no team balance due.`,
           teamId: data.team.id,
           playerId: data.captain.id,
           splitCode: data.team.splitPayCode,
@@ -285,9 +355,11 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
           pendingAmount: checkoutAmountDue,
         });
       } else if (mode === 'split') {
+        const token = await auth.getToken();
+        if (!token) throw new Error('Your sign-in session has expired. Sign in again.');
         const res = await fetch('/api/register/split-join', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
           body: JSON.stringify({
             splitPayCode: splitCode,
             playerName,
@@ -331,9 +403,11 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
           pendingAmount: checkoutAmountDue,
         });
       } else {
+        const token = await auth.getToken();
+        if (!token) throw new Error('Your sign-in session has expired. Sign in again.');
         const res = await fetch('/api/register/solo', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
           body: JSON.stringify({
             leagueId,
             playerName,
@@ -383,6 +457,40 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if ((mode === 'team' || mode === 'solo') && registrationStep < 2) {
+      setError('');
+      if (registrationStep === 0 && !leagueId) {
+        setError('Select a league to continue.');
+        return;
+      }
+      if (registrationStep === 1 && mode === 'team') {
+        if (!teamName.trim() || !captainName.trim()) {
+          setError('Enter your team name and captain name to continue.');
+          return;
+        }
+        if (!auth.configured || !auth.isSignedIn || !auth.emailVerified || !auth.email) {
+          setError('Sign in with a verified email address to create a team.');
+          return;
+        }
+        if (
+          captainEmail.trim().toLowerCase() !== auth.email.toLowerCase() ||
+          teamInviteDrafts.some((invite) => !invite.name.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(invite.email))
+        ) {
+          setError('Use your verified captain email and complete every invited player’s name and email.');
+          return;
+        }
+      }
+      if (registrationStep === 1 && mode === 'solo' && (!playerName.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(playerEmail))) {
+        setError('Enter your player name and a valid email address to continue.');
+        return;
+      }
+      if (registrationStep === 1 && mode === 'solo' && (!auth.isSignedIn || !auth.emailVerified || playerEmail.toLowerCase() !== auth.email?.toLowerCase())) {
+        setError('Sign in with a verified email address and use it as your player email.');
+        return;
+      }
+      setRegistrationStep((step) => Math.min(2, step + 1));
+      return;
+    }
     await submitRegistration(true);
   };
 
@@ -391,9 +499,9 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
     : '';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
-      <div className="relative w-full max-w-2xl rounded-2xl border border-white/10 bg-[#111821] p-6 sm:p-8 shadow-2xl my-8">
-        <div className="flex items-start justify-between gap-4 border-b border-white/10 pb-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-4">
+      <div className="relative flex max-h-[calc(100vh-1.5rem)] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#111821] p-4 shadow-2xl sm:max-h-[calc(100vh-2rem)] sm:p-6">
+        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-white/10 pb-4">
           <div>
             <h2 className="font-display text-2xl font-bold text-white tracking-tight">
               Registration, Split-Pay & Early-Bird Waitlist
@@ -413,7 +521,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
         </div>
 
         {successResult ? (
-          <div className="py-6 space-y-5">
+          <div className="min-h-0 overflow-y-auto py-6 space-y-5">
             <div
               className={`rounded-xl border p-5 ${
                 successResult.registrationStatus === 'Pending Payment'
@@ -575,6 +683,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                   </div>
                 </div>
               )}
+              {error && <p role="alert" className="mt-4 text-xs text-rose-300">{error}</p>}
             </div>
 
             <div className="flex flex-wrap items-center justify-end gap-3">
@@ -588,19 +697,35 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
               {successResult.teamId && (
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={async () => {
+                    if (successResult.requiresCardSetup) {
+                      try {
+                        const token = await auth.getToken();
+                        if (!token) throw new Error('Sign in again before setting up your card.');
+                        const response = await fetch(
+                          `/api/teams/${successResult.teamId}/captain-payment-setup`,
+                          { method: 'POST', headers: { Authorization: `Bearer ${token}` } }
+                        );
+                        const data = await response.json();
+                        if (!response.ok) throw new Error(data.error || 'Could not set up your card.');
+                        if (typeof data.checkoutUrl === 'string') window.location.assign(data.checkoutUrl);
+                      } catch (requestError) {
+                        setError(requestError instanceof Error ? requestError.message : 'Card setup failed.');
+                      }
+                      return;
+                    }
                     onGoToClubhouse(successResult.teamId!);
                     onClose();
                   }}
                   className="min-h-[42px] rounded-lg bg-emerald-500 px-5 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400 cursor-pointer"
                 >
-                  Open Team Locker Room
+                  {successResult.requiresCardSetup ? 'Continue to Secure Card Setup' : 'Open Team Locker Room'}
                 </button>
               )}
             </div>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="mt-5 space-y-5">
+          <form onSubmit={handleSubmit} className="mt-4 min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
             {/* Registration Mode Selector */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-xl bg-[#090D12] p-1.5 border border-white/10">
               {[
@@ -612,7 +737,11 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                 <button
                   key={opt.id}
                   type="button"
-                  onClick={() => setMode(opt.id)}
+                  onClick={() => {
+                    setMode(opt.id);
+                    setRegistrationStep(0);
+                    setError('');
+                  }}
                   className={`min-h-[42px] flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
                     mode === opt.id
                       ? 'bg-emerald-500 text-slate-950'
@@ -625,8 +754,28 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
               ))}
             </div>
 
+            {(mode === 'team' || mode === 'solo') && (
+              <div className="grid grid-cols-3 gap-2" aria-label="Registration steps">
+                {['League', mode === 'team' ? 'Team & roster' : 'Player details', 'Confirm'].map((step, index) => (
+                  <div
+                    key={step}
+                    className={`rounded-lg px-2 py-2 text-center text-[11px] font-semibold ${
+                      registrationStep === index
+                        ? 'bg-emerald-500 text-slate-950'
+                        : registrationStep > index
+                        ? 'bg-emerald-500/15 text-emerald-300'
+                        : 'bg-[#090D12] text-slate-500'
+                    }`}
+                  >
+                    {index + 1}. {step}
+                  </div>
+                ))}
+              </div>
+            )}
+
             {/* Gender Account Selector (Co-Ed 7M/4F & Auto-Flip 4M/7F Roster Caps) */}
-            {mode !== 'waitlist' && (
+            {mode !== 'waitlist' &&
+              ((mode !== 'team' && mode !== 'solo') || registrationStep === 0) && (
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#090D12] px-4 py-3">
                 <div>
                   <div className="text-xs font-semibold text-white">Player Account Gender</div>
@@ -653,14 +802,16 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
               </div>
             )}
 
-            {mode !== 'waitlist' && !genderEligibility.allowed && (
+            {mode !== 'waitlist' &&
+              ((mode !== 'team' && mode !== 'solo') || registrationStep === 0) &&
+              !genderEligibility.allowed && (
               <div className="flex items-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
                 <ShieldAlert className="h-4 w-4 text-rose-400 shrink-0" />
                 <span>{genderEligibility.reason}</span>
               </div>
             )}
 
-            {mode !== 'split' ? (
+            {((mode !== 'team' && mode !== 'solo') || registrationStep === 0) && (mode !== 'split' ? (
               db.leagues.length === 0 ? (
                 <div className="rounded-xl border border-amber-400/30 bg-amber-400/10 p-4 text-xs space-y-2">
                   <div className="font-semibold text-amber-200">
@@ -793,9 +944,10 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                   </div>
                 )}
               </div>
-            )}
+            ))}
 
-            {activeTargetLeague && (
+            {activeTargetLeague &&
+              ((mode !== 'team' && mode !== 'solo') || registrationStep === 0) && (
               <div className="rounded-xl border border-white/10 bg-[#090D12] p-4 space-y-2.5 text-xs">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
                   <span className="inline-flex items-center gap-1.5 font-semibold text-white">
@@ -837,7 +989,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
               </div>
             )}
 
-            {mode === 'team' && (
+            {mode === 'team' && registrationStep === 1 && (
               <>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
@@ -878,9 +1030,13 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                       required
                       placeholder="captain@team.com"
                       value={captainEmail}
+                      readOnly={auth.isSignedIn}
                       onChange={(e) => setCaptainEmail(e.target.value)}
                       className="w-full rounded-lg border border-white/10 bg-[#090D12] px-3 py-2.5 text-sm text-white"
                     />
+                    {auth.isSignedIn && !auth.emailVerified && (
+                      <span className="mt-1 block text-[10px] text-amber-300">Verify this email in your account before continuing.</span>
+                    )}
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-300 mb-1.5">
@@ -921,78 +1077,178 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                 </div>
 
                 {selectedLeague && (
-                  <div className="space-y-2.5">
-                    <label className="block text-xs font-medium text-slate-300">
-                      Team Cost Payment Option (No Deposits)
-                    </label>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="space-y-3 rounded-xl border border-white/10 bg-[#090D12] p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-semibold text-white">Roster plan</div>
+                    <p className="mt-1 text-[11px] text-slate-400">
+                      League confirmation requires {selectedLeague.minPlayersToConfirm || 1} paid/active players. Invited players pay their share; the captain’s saved card is charged only for the remaining fee when the season starts.
+                    </p>
+                  </div>
+                  <label className="flex items-center gap-2 text-xs text-slate-300">
+                    Expected squad size
+                    <input
+                      type="number"
+                      min={Math.max(1, selectedLeague.minPlayersToConfirm || 1)}
+                      max={selectedLeague.rosterMaxCap || 11}
+                      value={splitTargetPlayers}
+                      onChange={(event) =>
+                        setSplitTargetPlayers(
+                          Math.max(
+                            selectedLeague.minPlayersToConfirm || 1,
+                            Math.min(selectedLeague.rosterMaxCap || 11, Number(event.target.value) || 1)
+                          )
+                        )
+                      }
+                      className="w-16 rounded border border-white/15 bg-[#111821] px-2 py-1 text-right font-mono-num text-sm text-white"
+                    />
+                  </label>
+                </div>
+                <div className="text-[11px] text-emerald-300">
+                  Team fee ${formatMoney(effectiveTeamFee)} · estimated player share $
+                  {formatMoney(effectiveTeamFee / Math.max(1, splitTargetPlayers))} each
+                </div>
+                <div className="space-y-2 border-t border-white/10 pt-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-white">Invite players by email</span>
+                    <button
+                      type="button"
+                      disabled={teamInviteDrafts.length >= maxTeamInviteCount}
+                      onClick={() =>
+                        setTeamInviteDrafts((current) => [
+                          ...current,
+                          { name: '', email: '', gender: 'Male', position: 'MID' },
+                        ])
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300 disabled:opacity-40"
+                    >
+                      <UserPlus className="h-3.5 w-3.5" /> Add invite
+                    </button>
+                  </div>
+                  {teamInviteDrafts.length === 0 && (
+                    <p className="text-[11px] text-slate-500">You can invite teammates now or add them later.</p>
+                  )}
+                  {teamInviteDrafts.map((invite, index) => (
+                    <div key={index} className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1.2fr_auto_auto_auto]">
+                      <input
+                        type="text"
+                        aria-label={`Player ${index + 1} name`}
+                        placeholder="Player name"
+                        value={invite.name}
+                        onChange={(event) =>
+                          setTeamInviteDrafts((current) =>
+                            current.map((entry, entryIndex) =>
+                              entryIndex === index ? { ...entry, name: event.target.value } : entry
+                            )
+                          )
+                        }
+                        className="min-w-0 rounded-lg border border-white/15 bg-[#111821] px-2.5 py-2 text-xs text-white"
+                      />
+                      <input
+                        type="email"
+                        aria-label={`Player ${index + 1} email`}
+                        placeholder="Player email"
+                        value={invite.email}
+                        onChange={(event) =>
+                          setTeamInviteDrafts((current) =>
+                            current.map((entry, entryIndex) =>
+                              entryIndex === index ? { ...entry, email: event.target.value } : entry
+                            )
+                          )
+                        }
+                        className="min-w-0 rounded-lg border border-white/15 bg-[#111821] px-2.5 py-2 text-xs text-white"
+                      />
+                      <select
+                        aria-label={`Player ${index + 1} gender`}
+                        value={invite.gender}
+                        onChange={(event) =>
+                          setTeamInviteDrafts((current) =>
+                            current.map((entry, entryIndex) =>
+                              entryIndex === index
+                                ? { ...entry, gender: event.target.value as RosterInviteDraft['gender'] }
+                                : entry
+                            )
+                          )
+                        }
+                        className="rounded-lg border border-white/15 bg-[#111821] px-2 py-2 text-xs text-white"
+                      >
+                        <option value="Male">Male</option>
+                        <option value="Female">Female</option>
+                      </select>
+                      <select
+                        aria-label={`Player ${index + 1} position`}
+                        value={invite.position}
+                        onChange={(event) =>
+                          setTeamInviteDrafts((current) =>
+                            current.map((entry, entryIndex) =>
+                              entryIndex === index
+                                ? { ...entry, position: event.target.value as PlayerPosition }
+                                : entry
+                            )
+                          )
+                        }
+                        className="rounded-lg border border-white/15 bg-[#111821] px-2 py-2 text-xs text-white"
+                      >
+                        {(['GK', 'DEF', 'MID', 'FWD'] as const).map((playerPosition) => (
+                          <option key={playerPosition} value={playerPosition}>{playerPosition}</option>
+                        ))}
+                      </select>
                       <button
                         type="button"
-                        onClick={() => setPaymentMode('split')}
-                        className={`rounded-xl border p-3.5 text-left transition-colors cursor-pointer ${
-                          paymentMode === 'split'
-                            ? 'border-emerald-500 bg-emerald-500/10'
-                            : 'border-white/10 bg-[#090D12]'
-                        }`}
+                        aria-label={`Remove player ${index + 1}`}
+                        onClick={() =>
+                          setTeamInviteDrafts((current) => current.filter((_, entryIndex) => entryIndex !== index))
+                        }
+                        className="rounded-lg border border-rose-500/30 px-2.5 text-xs font-semibold text-rose-300"
                       >
-                        <div className="text-xs font-semibold text-white">
-                          Split Team Fee Evenly Across Players
-                        </div>
-                        <div className="font-mono-num text-lg font-bold text-emerald-400 mt-0.5">
-                          ${formatMoney(effectiveTeamFee / Math.max(1, splitTargetPlayers))}/player
-                        </div>
-                        <div className="text-[11px] text-slate-400 mt-0.5">
-                          ${effectiveTeamFee} total team cost ÷ {splitTargetPlayers} players
-                        </div>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setPaymentMode('full')}
-                        className={`rounded-xl border p-3.5 text-left transition-colors cursor-pointer ${
-                          paymentMode === 'full'
-                            ? 'border-emerald-500 bg-emerald-500/10'
-                            : 'border-white/10 bg-[#090D12]'
-                        }`}
-                      >
-                        <div className="text-xs font-semibold text-white">Pay Full Team Cost Upfront</div>
-                        <div className="font-mono-num text-lg font-bold text-emerald-400 mt-0.5">
-                          ${effectiveTeamFee}
-                        </div>
-                        <div className="text-[11px] text-slate-400 mt-0.5">
-                          Covers all teammates ($0 free join for squad)
-                        </div>
+                        Remove
                       </button>
                     </div>
-
-                    {paymentMode === 'split' && (
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#090D12] px-3 py-2.5">
-                        <span className="text-xs text-slate-300">
-                          Number of players splitting ${effectiveTeamFee} evenly:
-                        </span>
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="number"
-                            min={2}
-                            max={22}
-                            value={splitTargetPlayers}
-                            onChange={(e) =>
-                              setSplitTargetPlayers(Math.max(2, Math.min(22, Number(e.target.value) || 10)))
-                            }
-                            className="w-20 rounded border border-white/15 bg-[#111821] px-2 py-1 text-right font-mono-num text-sm text-white"
-                          />
-                          <span className="text-xs font-mono-num text-emerald-400 font-semibold">
-                            = ${formatMoney(effectiveTeamFee / Math.max(1, splitTargetPlayers))}/ea
-                          </span>
-                        </div>
-                      </div>
+                  ))}
+                </div>
+                {!auth.configured || !auth.isSignedIn || !auth.emailVerified ? (
+                  <div className="flex flex-wrap items-center gap-2 border-t border-white/10 pt-3 text-xs text-amber-200">
+                    <span>Sign in and verify your email to create a team.</span>
+                    {auth.configured && (
+                      <SignInButton mode="modal">
+                        <button type="button" className="rounded-lg bg-emerald-500 px-3 py-1.5 font-semibold text-slate-950">
+                          Sign in
+                        </button>
+                      </SignInButton>
                     )}
+                  </div>
+                ) : (
+                  <p className="border-t border-white/10 pt-3 text-[11px] text-slate-400">
+                    Captain account: <span className="text-emerald-300">{auth.email}</span>
+                  </p>
+                )}
                   </div>
                 )}
               </>
             )}
 
-            {mode !== 'team' && (
+            {mode !== 'team' &&
+              ((mode !== 'solo') || registrationStep === 1) && (
+              <>
+              {(mode === 'split' || mode === 'solo') &&
+                (!auth.configured || !auth.isSignedIn || !auth.emailVerified) && (
+                  <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-400/25 bg-amber-400/5 px-3 py-2 text-xs text-amber-200">
+                    <span>
+                      {!auth.configured
+                        ? 'Secure sign-in is not configured.'
+                        : auth.isSignedIn
+                        ? 'Verify your primary account email to continue.'
+                        : 'Sign in with a verified email to continue registration.'}
+                    </span>
+                    {auth.configured && (
+                      <SignInButton mode="modal">
+                        <button type="button" className="rounded-lg bg-emerald-500 px-3 py-1.5 font-semibold text-slate-950">
+                          Sign in
+                        </button>
+                      </SignInButton>
+                    )}
+                  </div>
+                )}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                   <label className="block text-xs font-medium text-slate-300 mb-1.5">
@@ -1016,6 +1272,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                     required
                     placeholder="player@email.com"
                     value={playerEmail}
+                    readOnly={auth.isSignedIn}
                     onChange={(e) => setPlayerEmail(e.target.value)}
                     className="w-full rounded-lg border border-white/10 bg-[#090D12] px-3 py-2.5 text-sm text-white"
                   />
@@ -1052,9 +1309,10 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                   </div>
                 )}
               </div>
+              </>
             )}
 
-            {mode === 'solo' && selectedLeague && (
+            {mode === 'solo' && registrationStep === 1 && selectedLeague && (
               <div className="rounded-xl border border-amber-400/25 bg-amber-400/5 p-4 space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
@@ -1116,7 +1374,9 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
               </div>
             )}
 
-            {mode !== 'waitlist' && !standbyRegistration && (
+            {mode !== 'waitlist' &&
+              !standbyRegistration &&
+              ((mode !== 'team' && mode !== 'solo') || registrationStep === 2) && (
               <div className="rounded-xl border border-white/10 bg-[#090D12] p-4 space-y-3">
                 <div className="text-xs font-semibold text-white">
                   Digital Liability Waiver &amp; Cash-Prize Rules
@@ -1146,17 +1406,30 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
               </div>
             )}
 
-            {mode !== 'waitlist' && (
+            {mode !== 'waitlist' &&
+              ((mode !== 'team' && mode !== 'solo') || registrationStep === 2) && (
               <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-white">
-                    Payment Checkout (Required to Mark Registration Complete)
-                  </span>
-                  <span className="font-mono-num text-sm font-bold text-emerald-400">
-                    Due Today: ${formatMoney(checkoutAmountDue)}
-                  </span>
-                </div>
-                {checkoutAmountDue > 0 ? (
+                {mode === 'team' ? (
+                  <>
+                    <div className="text-xs font-semibold text-white">Secure card setup</div>
+                    <p className="text-xs text-slate-300">
+                      Stripe securely saves your card without charging it now. At season start, the league administrator can charge only the unpaid team-fee balance after confirmed players’ contributions are applied.
+                    </p>
+                    <div className="text-[11px] text-emerald-300">
+                      Team fee: ${formatMoney(effectiveTeamFee)} · Due today: $0 · Your card is not stored by Ball Out Soccer.
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-white">
+                        Payment Checkout (Required to Mark Registration Complete)
+                      </span>
+                      <span className="font-mono-num text-sm font-bold text-emerald-400">
+                        Due Today: ${formatMoney(checkoutAmountDue)}
+                      </span>
+                    </div>
+                    {checkoutAmountDue > 0 ? (
                   <>
                     <label className="flex items-start gap-3 cursor-pointer">
                       <input
@@ -1177,6 +1450,8 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                   <p className="text-xs text-emerald-300">
                     $0 due today — submitting completes registration immediately.
                   </p>
+                )}
+                  </>
                 )}
               </div>
             )}
@@ -1237,8 +1512,23 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                 {mode === 'waitlist' && (
                   <span>No payment required today — reserves priority pre-season spot.</span>
                 )}
+                {mode === 'team' && registrationStep === 2 && (
+                  <span>Due today: $0. Your team balance is collected at season start.</span>
+                )}
               </div>
               <div className="flex flex-wrap items-center gap-2.5">
+                {(mode === 'team' || mode === 'solo') && registrationStep > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setError('');
+                      setRegistrationStep((step) => Math.max(0, step - 1));
+                    }}
+                    className="min-h-[42px] rounded-lg border border-white/10 px-4 py-2 text-sm font-medium text-slate-300 hover:bg-white/5 cursor-pointer"
+                  >
+                    Back
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onClose}
@@ -1246,7 +1536,11 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                 >
                   Cancel
                 </button>
-                {!standbyRegistration && mode !== 'waitlist' && checkoutAmountDue > 0 && (
+                {!standbyRegistration &&
+                  mode !== 'waitlist' &&
+                  mode !== 'team' &&
+                  checkoutAmountDue > 0 &&
+                  ((mode !== 'solo') || registrationStep === 2) && (
                   <button
                     type="button"
                     disabled={submitting || !genderEligibility.allowed || db.leagues.length === 0}
@@ -1262,13 +1556,22 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                     disabled={
                       submitting ||
                       (mode !== 'waitlist' && !genderEligibility.allowed) ||
-                      (mode !== 'waitlist' && checkoutAmountDue > 0 && !paymentAuthorized) ||
+                      (mode !== 'waitlist' &&
+                        checkoutAmountDue > 0 &&
+                        !paymentAuthorized &&
+                        ((mode !== 'solo' && mode !== 'team') || registrationStep === 2)) ||
                       ((mode === 'team' || mode === 'solo') && db.leagues.length === 0)
                     }
                     className="min-h-[42px] rounded-lg bg-emerald-500 px-5 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
                   >
                     {submitting
                       ? 'Submitting…'
+                      : (mode === 'team' || mode === 'solo') && registrationStep < 2
+                      ? 'Next'
+                      : mode === 'team'
+                      ? effectiveTeamFee > 0
+                        ? 'Save team & set up card'
+                        : 'Create team'
                       : mode === 'waitlist'
                       ? 'Join Early-Bird Waitlist'
                       : checkoutAmountDue > 0

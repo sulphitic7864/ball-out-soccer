@@ -1,9 +1,13 @@
+import dotenv from 'dotenv';
 import express from 'express';
+import { clerkClient, clerkMiddleware, getAuth } from '@clerk/express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { Pool } from 'pg';
 import type { PoolClient } from 'pg';
+import Stripe from 'stripe';
+import { Resend } from 'resend';
 import type {
   BrandConfig,
   ChampionsCupConfig,
@@ -35,6 +39,9 @@ import {
   MATCH_OF_NIGHT_HYPE_THRESHOLD,
 } from './src/utils/leagueHelpers.ts';
 
+dotenv.config({ path: '.env.local' });
+dotenv.config();
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -60,6 +67,19 @@ function daysAgoIso(days: number): string {
 
 function uid(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 8)}${Date.now().toString(36).slice(-4)}`;
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => {
+    const entities: Record<string, string> = {
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;',
+    };
+    return entities[character];
+  });
 }
 
 function markTeamRosterChanged(team: Team, changedAt = new Date().toISOString()): void {
@@ -286,6 +306,14 @@ function loadDatabase(persistToFile = true): LeagueDatabase {
           rest.transferExtensionWeeks === undefined || rest.transferExtensionWeeks === 2
             ? 1
             : rest.transferExtensionWeeks,
+        minPlayersToConfirm: Math.min(
+          Math.max(
+            1,
+            Number(rest.minPlayersToConfirm) ||
+              (rest.format === '5v5' ? 5 : rest.format === '6v6' ? 6 : rest.format === '11v11' ? 11 : 7)
+          ),
+          Math.max(1, rest.rosterMaxCap)
+        ),
         division: 'Co-Ed' as const,
       };
     });
@@ -370,13 +398,30 @@ async function loadPostgresDatabase(
   client: PoolClient,
   initialState: LeagueDatabase
 ): Promise<LeagueDatabase> {
+  const normalizeState = (state: LeagueDatabase): LeagueDatabase => {
+    state.leagues = (state.leagues || []).map((league) => {
+      const defaultMinimum =
+        league.format === '5v5' ? 5 : league.format === '6v6' ? 6 : league.format === '11v11' ? 11 : 7;
+      return {
+        ...league,
+        minPlayersToConfirm: Math.min(
+          Math.max(1, league.rosterMaxCap || 11),
+          Math.max(1, Math.floor(Number(league.minPlayersToConfirm) || defaultMinimum))
+        ),
+      };
+    });
+    state.stripeProcessedEventIds = state.stripeProcessedEventIds || [];
+    return state;
+  };
   const existing = await client.query<{ payload: LeagueDatabase | string }>(
     `SELECT payload FROM ${POSTGRES_TABLE} WHERE id = 1`
   );
   if (existing.rows[0]) {
-    return typeof existing.rows[0].payload === 'string'
-      ? (JSON.parse(existing.rows[0].payload) as LeagueDatabase)
-      : existing.rows[0].payload;
+    return normalizeState(
+      typeof existing.rows[0].payload === 'string'
+        ? (JSON.parse(existing.rows[0].payload) as LeagueDatabase)
+        : existing.rows[0].payload
+    );
   }
 
   await client.query(
@@ -392,7 +437,7 @@ async function loadPostgresDatabase(
   if (!payload) {
     throw new Error('Postgres league state could not be initialized.');
   }
-  return typeof payload === 'string' ? (JSON.parse(payload) as LeagueDatabase) : payload;
+  return normalizeState(typeof payload === 'string' ? (JSON.parse(payload) as LeagueDatabase) : payload);
 }
 
 async function persistPostgresDatabase(
@@ -409,7 +454,7 @@ async function persistPostgresDatabase(
 }
 
 function computeServerStandings(leagueId: string, db: LeagueDatabase) {
-  const leagueTeams = db.teams.filter((t) => t.leagueId === leagueId);
+  const leagueTeams = db.teams.filter((t) => t.leagueId === leagueId && t.isConfirmed !== false);
   const finals = db.matches.filter(
     (m) => m.leagueId === leagueId && (m.stage === 'Regular' || m.stage === 'Group') && m.status === 'Final'
   );
@@ -440,9 +485,112 @@ function computeServerStandings(leagueId: string, db: LeagueDatabase) {
 
 export async function createApp() {
   const app = express();
-  app.use(express.json({ limit: '4mb' }));
-
   let db = loadDatabase(!POSTGRES_CONNECTION_STRING);
+  app.use('/api/webhooks/stripe', express.raw({ type: 'application/json' }));
+  app.use(express.json({ limit: '4mb' }));
+  app.set('json replacer', (key: string, value: unknown) =>
+    [
+      'stripeCustomerId',
+      'stripePaymentMethodId',
+      'captainPaymentIntentId',
+      'captainClerkUserId',
+      'captainSetupSessionId',
+      'stripeProcessedEventIds',
+      'checkoutSessionId',
+      'paymentIntentId',
+    ].includes(key)
+      ? undefined
+      : value
+  );
+  if (process.env.CLERK_SECRET_KEY) {
+    app.use(clerkMiddleware());
+  }
+
+  const stripe = process.env.STRIPE_SECRET_KEY
+    ? new Stripe(process.env.STRIPE_SECRET_KEY)
+    : undefined;
+  const verifiedIdentity = async (
+    req: express.Request,
+    res: express.Response
+  ): Promise<{ userId: string; email: string } | null> => {
+    if (!process.env.CLERK_SECRET_KEY) {
+      res.status(503).json({ error: 'Authentication is not configured on this server.' });
+      return null;
+    }
+    const { userId } = getAuth(req);
+    if (!userId) {
+      res.status(401).json({ error: 'Sign in with a verified email address to continue.' });
+      return null;
+    }
+    try {
+      const user = await clerkClient.users.getUser(userId);
+      const primaryEmail = user.emailAddresses.find(
+        (address) => address.id === user.primaryEmailAddressId
+      );
+      if (!primaryEmail || primaryEmail.verification?.status !== 'verified') {
+        res.status(403).json({ error: 'Verify your primary email address to continue.' });
+        return null;
+      }
+      return { userId, email: primaryEmail.emailAddress.toLowerCase() };
+    } catch (error) {
+      console.error('Unable to verify the signed-in Clerk account.', error);
+      res.status(503).json({ error: 'Could not verify your account right now.' });
+      return null;
+    }
+  };
+  const requireStripe = (res: express.Response): Stripe | null => {
+    if (!stripe) {
+      res.status(503).json({ error: 'Stripe payments are not configured on this server.' });
+      return null;
+    }
+    if (!process.env.STRIPE_WEBHOOK_SECRET) {
+      res.status(503).json({ error: 'Stripe webhook verification is not configured.' });
+      return null;
+    }
+    return stripe;
+  };
+  const setTeamConfirmation = (team: Team, league: League) => {
+    const rosterCount = db.players.filter((player) => player.teamId === team.id).length;
+    team.isConfirmed = rosterCount >= Math.max(1, league.minPlayersToConfirm || 1);
+  };
+  const registrationInvitePlayer = (
+    invite: TeamInvite,
+    team: Team,
+    league: League,
+    nowIso: string
+  ): Player => ({
+    id: uid('pl'),
+    name: invite.invitedName,
+    email: invite.invitedEmail || '',
+    teamId: team.id,
+    leagueId: league.id,
+    position: invite.position,
+    gender: invite.invitedGender,
+    jerseyNumber: db.players.filter((player) => player.teamId === team.id).length + 4,
+    skillRating: league.skillLevel,
+    isCaptain: false,
+    gamesPlayed: 0,
+    goals: 0,
+    assists: 0,
+    cleanSheets: 0,
+    wins: 0,
+    yellowCards: 0,
+    redCards: 0,
+    suspendedNextMatch: false,
+    motmAwards: 0,
+    joinedTeamAt: nowIso,
+    lastMarketActionAt: nowIso,
+    marketListing: null,
+    loansUsedThisSeason: 0,
+    activeLoanId: null,
+    waiverSigned: true,
+    waiverSignedAt: nowIso,
+    waiverSignatureName: invite.invitedName,
+    registrationPaidAmount: invite.feeDue || 0,
+    registrationStatus: 'Complete',
+    registrationCompletedAt: nowIso,
+  });
+  const appBaseUrl = () => (process.env.APP_URL || 'http://localhost:3000').replace(/\/+$/, '');
 
   if (!POSTGRES_CONNECTION_STRING && process.env.VERCEL) {
     app.use('/api', (req, res, next) => {
@@ -542,6 +690,427 @@ export async function createApp() {
       }
     });
   }
+
+  app.post('/api/webhooks/stripe', async (req, res) => {
+    if (!stripe || !process.env.STRIPE_WEBHOOK_SECRET) {
+      return res.status(503).json({ error: 'Stripe webhook verification is not configured.' });
+    }
+    const signature = req.header('stripe-signature');
+    if (!signature || !Buffer.isBuffer(req.body)) {
+      return res.status(400).json({ error: 'Invalid Stripe webhook request.' });
+    }
+
+    let event: Stripe.Event;
+    try {
+      event = stripe.webhooks.constructEvent(req.body, signature, process.env.STRIPE_WEBHOOK_SECRET);
+    } catch (error) {
+      console.error('Rejected Stripe webhook with an invalid signature.', error);
+      return res.status(400).json({ error: 'Invalid Stripe webhook signature.' });
+    }
+
+    db.stripeProcessedEventIds = db.stripeProcessedEventIds || [];
+    if (db.stripeProcessedEventIds.includes(event.id)) {
+      return res.json({ received: true, duplicate: true });
+    }
+
+    try {
+      if (event.type === 'checkout.session.completed') {
+        const session = event.data.object as Stripe.Checkout.Session;
+        const metadata = session.metadata || {};
+        if (metadata.purpose === 'captain_payment_method' && session.mode === 'setup') {
+          const team = db.teams.find((entry) => entry.id === metadata.teamId);
+          const setupIntentId =
+            typeof session.setup_intent === 'string' ? session.setup_intent : session.setup_intent?.id;
+          const sessionCustomerId =
+            typeof session.customer === 'string' ? session.customer : session.customer?.id;
+          if (
+            !team ||
+            !setupIntentId ||
+            team.captainClerkUserId !== metadata.captainUserId ||
+            team.stripeCustomerId !== sessionCustomerId
+          ) {
+            throw new Error('Stripe setup session is missing its team or setup intent.');
+          }
+          const setupIntent = await stripe.setupIntents.retrieve(setupIntentId);
+          const paymentMethodId =
+            typeof setupIntent.payment_method === 'string'
+              ? setupIntent.payment_method
+              : setupIntent.payment_method?.id;
+          if (!paymentMethodId) throw new Error('Stripe setup intent has no saved payment method.');
+          team.stripePaymentMethodId = paymentMethodId;
+        }
+
+        if (
+          metadata.purpose === 'roster_invite_payment' &&
+          session.mode === 'payment' &&
+          session.payment_status === 'paid'
+        ) {
+          const invite = db.teamInvites.find((entry) => entry.id === metadata.teamInviteId);
+          const team = db.teams.find((entry) => entry.id === metadata.teamId);
+          const league = db.leagues.find((entry) => entry.id === invite?.leagueId);
+          if (!invite || !team || !league || invite.teamId !== team.id) {
+            throw new Error('Paid roster invite refers to a missing team, league, or invitation.');
+          }
+          const paidEmail = session.customer_details?.email?.toLowerCase();
+          if (invite.status !== 'Accepted') {
+            const rosterPlayers = db.players.filter((player) => player.teamId === team.id);
+            const evaluation = evaluateTeamRosterAddition(
+              team,
+              league,
+              rosterPlayers,
+              invite.invitedGender
+            );
+            const paymentIntentId =
+              typeof session.payment_intent === 'string'
+                ? session.payment_intent
+                : session.payment_intent?.id;
+            const paidAmount = (session.amount_total || 0) / 100;
+            if (!paymentIntentId || paidAmount <= 0) {
+              throw new Error('Paid roster invite is missing its payment details.');
+            }
+
+            if (invite.checkoutSessionId !== session.id) {
+              await stripe.refunds.create(
+                { payment_intent: paymentIntentId },
+                { idempotencyKey: `refund-stale-roster-checkout-${session.id}` }
+              );
+            } else if (paidEmail !== invite.invitedEmail?.toLowerCase()) {
+              await stripe.refunds.create(
+                { payment_intent: paymentIntentId },
+                { idempotencyKey: `refund-email-mismatch-${invite.id}` }
+              );
+              invite.status = 'Declined';
+              invite.paymentIntentId = paymentIntentId;
+            } else if (!evaluation.allowed || rosterPlayers.length >= team.rosterLimit) {
+              await stripe.refunds.create(
+                { payment_intent: paymentIntentId },
+                { idempotencyKey: `refund-invalid-roster-invite-${invite.id}` }
+              );
+              invite.status = 'Declined';
+              invite.paymentIntentId = paymentIntentId;
+            } else {
+              const nowIso = new Date().toISOString();
+              if (evaluation.shouldAutoFlipTo4M7F) {
+                team.customMaleCap = 4;
+                team.customFemaleCap = 7;
+                team.autoFlippedCoEd = true;
+              }
+              const player = registrationInvitePlayer(invite, team, league, nowIso);
+              db.players.push(player);
+              team.amountPaid += paidAmount;
+              team.registrationStatus =
+                team.amountPaid >= team.totalFee ? 'Complete' : 'Pending Payment';
+              if (team.registrationStatus === 'Complete') team.registrationCompletedAt = nowIso;
+              invite.status = 'Accepted';
+              invite.paymentIntentId = paymentIntentId;
+              markTeamRosterChanged(team, nowIso);
+              setTeamConfirmation(team, league);
+
+              const captainRefund = team.seasonFeeSettled
+                ? Math.min(invite.feeDue || paidAmount, paidAmount)
+                : 0;
+              if (captainRefund > 0 && team.captainPaymentIntentId) {
+                await stripe.refunds.create(
+                  {
+                    payment_intent: team.captainPaymentIntentId,
+                    amount: Math.round(captainRefund * 100),
+                  },
+                  { idempotencyKey: `refund-captain-for-invite-${invite.id}` }
+                );
+                team.amountPaid = Math.max(0, team.amountPaid - captainRefund);
+                team.captainRefundedAmount = (team.captainRefundedAmount || 0) + captainRefund;
+              }
+            }
+          }
+        }
+      }
+
+      db.stripeProcessedEventIds.push(event.id);
+      saveDatabase(db);
+      return res.json({ received: true });
+    } catch (error) {
+      console.error(`Unable to process Stripe event ${event.id}.`, error);
+      return res.status(500).json({ error: 'Stripe event processing failed; it can be retried.' });
+    }
+  });
+
+  app.get('/api/registration-invites', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    res.json(
+      db.teamInvites.filter(
+        (invite) =>
+          invite.source === 'program-registration' &&
+          invite.invitedEmail?.toLowerCase() === identity.email &&
+          (invite.status === 'Pending' || invite.status === 'Payment Pending')
+      )
+    );
+  });
+
+  app.post('/api/teams/:id/captain-payment-setup', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const paymentClient = requireStripe(res);
+    if (!paymentClient) return;
+    const team = db.teams.find((entry) => entry.id === req.params.id);
+    if (!team) return res.status(404).json({ error: 'Team not found.' });
+    if (team.captainClerkUserId !== identity.userId || !team.stripeCustomerId) {
+      return res.status(403).json({ error: 'Only this team’s verified captain can set up its payment method.' });
+    }
+    if (team.seasonFeeSettled || team.totalFee <= team.amountPaid) {
+      return res.status(409).json({ error: 'This team has no outstanding season balance.' });
+    }
+    if (team.stripePaymentMethodId) return res.json({ complete: true });
+
+    try {
+      if (team.captainSetupSessionId) {
+        const previousSession = await paymentClient.checkout.sessions.retrieve(team.captainSetupSessionId);
+        if (previousSession.status === 'complete') {
+          return res.status(409).json({ error: 'Card setup is processing. Refresh the team page shortly.' });
+        }
+        if (previousSession.status === 'open') {
+          await paymentClient.checkout.sessions.expire(previousSession.id);
+        }
+      }
+      const session = await paymentClient.checkout.sessions.create({
+        mode: 'setup',
+        customer: team.stripeCustomerId,
+        allowed_payment_method_types: ['card'],
+        currency: (process.env.STRIPE_CURRENCY || 'cad').toLowerCase(),
+        metadata: {
+          purpose: 'captain_payment_method',
+          teamId: team.id,
+          captainUserId: identity.userId,
+        },
+        setup_intent_data: {
+          metadata: {
+            purpose: 'captain_payment_method',
+            teamId: team.id,
+            captainUserId: identity.userId,
+          },
+        },
+        success_url: `${appBaseUrl()}/programs?teamPaymentSetup=success`,
+        cancel_url: `${appBaseUrl()}/programs?teamPaymentSetup=cancelled`,
+      });
+      if (!session.url) throw new Error('Stripe did not return a card setup URL.');
+      team.captainSetupSessionId = session.id;
+      saveDatabase(db);
+      res.json({ checkoutUrl: session.url });
+    } catch (error) {
+      console.error(`Unable to create payment setup for team ${team.id}.`, error);
+      res.status(502).json({ error: 'Could not start secure card setup. Please try again.' });
+    }
+  });
+
+  app.post('/api/registration-invites/:id/checkout', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const paymentClient = requireStripe(res);
+    if (!paymentClient) return;
+    const invite = db.teamInvites.find(
+      (entry) =>
+        entry.id === req.params.id &&
+        entry.source === 'program-registration' &&
+        entry.invitedEmail?.toLowerCase() === identity.email
+    );
+    if (!invite) return res.status(404).json({ error: 'Invitation not found for this account.' });
+    if (invite.status === 'Accepted') {
+      return res.status(409).json({ error: 'This invitation has already been paid and accepted.' });
+    }
+    if (invite.status === 'Declined') {
+      return res.status(409).json({ error: 'This invitation is no longer available.' });
+    }
+    if (!invite.feeDue || invite.feeDue <= 0) {
+      return res.status(400).json({ error: 'This invitation has no payable balance.' });
+    }
+
+    try {
+      if (invite.checkoutSessionId) {
+        const previousSession = await paymentClient.checkout.sessions.retrieve(invite.checkoutSessionId);
+        if (previousSession.payment_status === 'paid') {
+          return res.status(409).json({ error: 'Payment is complete and awaiting confirmation.' });
+        }
+        if (previousSession.status === 'open') {
+          await paymentClient.checkout.sessions.expire(previousSession.id);
+        }
+      }
+      const session = await paymentClient.checkout.sessions.create({
+        mode: 'payment',
+        customer_email: identity.email,
+        allowed_payment_method_types: ['card'],
+        line_items: [
+          {
+            quantity: 1,
+            price_data: {
+              currency: (process.env.STRIPE_CURRENCY || 'cad').toLowerCase(),
+              unit_amount: Math.round(invite.feeDue * 100),
+              product_data: { name: `${invite.teamName} roster spot` },
+            },
+          },
+        ],
+        metadata: {
+          purpose: 'roster_invite_payment',
+          teamInviteId: invite.id,
+          teamId: invite.teamId,
+        },
+        success_url: `${appBaseUrl()}/programs?invitePayment=success`,
+        cancel_url: `${appBaseUrl()}/programs?invitePayment=cancelled`,
+      });
+      if (!session.url) throw new Error('Stripe did not return a payment URL.');
+      invite.status = 'Payment Pending';
+      invite.checkoutSessionId = session.id;
+      saveDatabase(db);
+      res.json({ checkoutUrl: session.url });
+    } catch (error) {
+      console.error(`Unable to create Stripe checkout for team invite ${invite.id}.`, error);
+      res.status(502).json({ error: 'Could not start secure checkout. Please try again.' });
+    }
+  });
+
+  app.post('/api/registration-invites/:id/decline', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const invite = db.teamInvites.find(
+      (entry) =>
+        entry.id === req.params.id &&
+        entry.source === 'program-registration' &&
+        entry.invitedEmail?.toLowerCase() === identity.email
+    );
+    if (!invite) return res.status(404).json({ error: 'Invitation not found for this account.' });
+    if (invite.status === 'Payment Pending') {
+      return res.status(409).json({ error: 'Finish or cancel the open checkout before declining.' });
+    }
+    if (invite.status !== 'Pending') {
+      return res.status(409).json({ error: 'This invitation can no longer be declined.' });
+    }
+    invite.status = 'Declined';
+    saveDatabase(db);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/registration-invites/:id/accept', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const invite = db.teamInvites.find(
+      (entry) =>
+        entry.id === req.params.id &&
+        entry.source === 'program-registration' &&
+        entry.invitedEmail?.toLowerCase() === identity.email
+    );
+    if (!invite) return res.status(404).json({ error: 'Invitation not found for this account.' });
+    if (invite.status !== 'Pending') {
+      return res.status(409).json({ error: 'This invitation is no longer available.' });
+    }
+    if ((invite.feeDue || 0) > 0) {
+      return res.status(402).json({ error: 'Complete secure checkout to accept this paid invitation.' });
+    }
+    const team = db.teams.find((entry) => entry.id === invite.teamId);
+    const league = db.leagues.find((entry) => entry.id === invite.leagueId);
+    if (!team || !league) return res.status(404).json({ error: 'Team or league not found.' });
+    const roster = db.players.filter((player) => player.teamId === team.id);
+    const evaluation = evaluateTeamRosterAddition(team, league, roster, invite.invitedGender);
+    if (!evaluation.allowed || roster.length >= team.rosterLimit) {
+      return res.status(409).json({ error: evaluation.reason || 'The team roster is full.' });
+    }
+    const nowIso = new Date().toISOString();
+    db.players.push(registrationInvitePlayer(invite, team, league, nowIso));
+    invite.status = 'Accepted';
+    markTeamRosterChanged(team, nowIso);
+    setTeamConfirmation(team, league);
+    saveDatabase(db);
+    res.json({ ok: true, db });
+  });
+
+  app.post('/api/admin/leagues/:id/charge-team-balances', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const adminIds = (process.env.CLERK_ADMIN_USER_IDS || '')
+      .split(',')
+      .map((id) => id.trim())
+      .filter(Boolean);
+    if (!adminIds.includes(identity.userId)) {
+      return res.status(403).json({ error: 'This account is not authorized to start league payments.' });
+    }
+    const paymentClient = requireStripe(res);
+    if (!paymentClient) return;
+    const league = db.leagues.find((entry) => entry.id === req.params.id);
+    if (!league) return res.status(404).json({ error: 'League not found.' });
+
+    const chargeResults: Array<{ teamId: string; teamName: string; status: string; amount?: number; error?: string }> = [];
+    for (const team of db.teams.filter((entry) => entry.leagueId === league.id)) {
+      setTeamConfirmation(team, league);
+      if (!team.isConfirmed) {
+        chargeResults.push({ teamId: team.id, teamName: team.name, status: 'below-minimum-roster' });
+        continue;
+      }
+      if (team.seasonFeeSettled || team.amountPaid >= team.totalFee) {
+        team.seasonFeeSettled = true;
+        chargeResults.push({ teamId: team.id, teamName: team.name, status: 'already-settled' });
+        continue;
+      }
+      const amountDue = Math.round((team.totalFee - team.amountPaid) * 100) / 100;
+      if (!team.stripeCustomerId || !team.stripePaymentMethodId) {
+        chargeResults.push({
+          teamId: team.id,
+          teamName: team.name,
+          status: 'payment-method-missing',
+          amount: amountDue,
+        });
+        continue;
+      }
+      try {
+        const intent = await paymentClient.paymentIntents.create(
+          {
+            amount: Math.round(amountDue * 100),
+            currency: (process.env.STRIPE_CURRENCY || 'cad').toLowerCase(),
+            customer: team.stripeCustomerId,
+            payment_method: team.stripePaymentMethodId,
+            off_session: true,
+            confirm: true,
+            description: `${league.name} team fee — ${team.name}`,
+            metadata: { leagueId: league.id, teamId: team.id },
+          },
+          {
+            idempotencyKey: `season-fee-${league.id}-${team.id}-${league.startDate}-${team.stripePaymentMethodId}`,
+          }
+        );
+        if (intent.status !== 'succeeded') {
+          throw new Error(`Stripe payment status: ${intent.status}`);
+        }
+        team.amountPaid = team.totalFee;
+        team.captainPaymentIntentId = intent.id;
+        team.seasonFeeSettled = true;
+        team.registrationStatus = 'Complete';
+        team.registrationCompletedAt = new Date().toISOString();
+        const captain = db.players.find((player) => player.id === team.captainId);
+        if (captain) {
+          captain.registrationPaidAmount = amountDue;
+          captain.registrationStatus = 'Complete';
+          captain.registrationCompletedAt = team.registrationCompletedAt;
+        }
+        chargeResults.push({ teamId: team.id, teamName: team.name, status: 'charged', amount: amountDue });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Stripe payment failed.';
+        console.error(`Season fee payment failed for team ${team.id}.`, error);
+        chargeResults.push({ teamId: team.id, teamName: team.name, status: 'payment-failed', amount: amountDue, error: message });
+      }
+    }
+    saveDatabase(db);
+    const failed = chargeResults.some((result) =>
+      ['payment-method-missing', 'payment-failed'].includes(result.status)
+    );
+    const confirmedTeams = db.teams.filter(
+      (team) => team.leagueId === league.id && team.isConfirmed
+    );
+    if (
+      confirmedTeams.length >= 2 &&
+      !failed &&
+      confirmedTeams.every((team) => team.seasonFeeSettled || team.amountPaid >= team.totalFee)
+    ) {
+      league.status = 'LIVE';
+    }
+    res.status(failed ? 207 : 200).json({ results: chargeResults });
+  });
 
   app.get('/api/state', (_req, res) => {
     res.json(db);
@@ -737,6 +1306,17 @@ export async function createApp() {
       body.entryFeeSolo !== undefined && Number(body.entryFeeSolo) >= 0
         ? Number(body.entryFeeSolo)
         : 250;
+    const rosterMaxCap = Math.max(5, Number(body.rosterMaxCap) || 11);
+    const minPlayersToConfirm = Math.min(
+      rosterMaxCap,
+      Math.max(
+        1,
+        Math.floor(
+          Number(body.minPlayersToConfirm) ||
+            (body.format === '5v5' ? 5 : body.format === '6v6' ? 6 : body.format === '11v11' ? 11 : 7)
+        )
+      )
+    );
     const transferWindowOpenWeek = Math.min(
       gameWeeks,
       Math.max(1, Math.floor(Number(body.transferWindowOpenWeek) || 1))
@@ -768,7 +1348,8 @@ export async function createApp() {
       entryFeeTeam,
       entryFeeSolo,
       maxTeams: Number(body.maxTeams) || 10,
-      rosterMaxCap: Math.max(5, Number(body.rosterMaxCap) || 11),
+      rosterMaxCap,
+      minPlayersToConfirm,
       coedMaleCap: Number(body.coedMaleCap ?? 7),
       coedFemaleCap: Number(body.coedFemaleCap ?? 4),
       autoFlipEnabled: body.autoFlipEnabled ?? true,
@@ -814,6 +1395,19 @@ export async function createApp() {
       entryFeeDeposit?: number;
     };
     const updatedGameWeeks = Number(body.gameWeeks ?? league.gameWeeks);
+    const updatedRosterMax = Math.max(1, Math.floor(Number(body.rosterMaxCap ?? league.rosterMaxCap) || 11));
+    const requestedMinimum = Math.floor(
+      Number(body.minPlayersToConfirm ?? league.minPlayersToConfirm) ||
+        (league.format === '5v5' ? 5 : league.format === '6v6' ? 6 : league.format === '11v11' ? 11 : 7)
+    );
+    if (
+      body.minPlayersToConfirm !== undefined &&
+      (!Number.isInteger(Number(body.minPlayersToConfirm)) ||
+        Number(body.minPlayersToConfirm) < 1 ||
+        Number(body.minPlayersToConfirm) > updatedRosterMax)
+    ) {
+      return res.status(400).json({ error: `Minimum roster must be between 1 and ${updatedRosterMax} players.` });
+    }
     if (
       body.transferWindowOpenWeek !== undefined ||
       body.transferDeadlineWeek !== undefined ||
@@ -843,7 +1437,11 @@ export async function createApp() {
       ...leagueFields
     } = body;
     void _ignoredDeposit;
-    Object.assign(league, leagueFields, { division: 'Co-Ed' });
+    Object.assign(league, leagueFields, {
+      division: 'Co-Ed',
+      rosterMaxCap: updatedRosterMax,
+      minPlayersToConfirm: Math.min(updatedRosterMax, Math.max(1, requestedMinimum)),
+    });
 
     if (body.city && !db.cities.some((c) => c.toLowerCase() === body.city!.trim().toLowerCase())) {
       db.cities.push(body.city.trim());
@@ -936,6 +1534,23 @@ export async function createApp() {
   app.patch('/api/teams/:id', (req, res) => {
     const team = db.teams.find((t) => t.id === req.params.id);
     if (!team) return res.status(404).json({ error: 'Team not found' });
+    const protectedFields = [
+      'amountPaid',
+      'captainClerkUserId',
+      'captainPaymentIntentId',
+      'captainRefundedAmount',
+      'captainSetupSessionId',
+      'isConfirmed',
+      'registrationCompletedAt',
+      'registrationStatus',
+      'seasonFeeSettled',
+      'stripeCustomerId',
+      'stripePaymentMethodId',
+      'totalFee',
+    ];
+    if (protectedFields.some((field) => Object.prototype.hasOwnProperty.call(req.body, field))) {
+      return res.status(403).json({ error: 'Payment and roster-confirmation fields cannot be edited directly.' });
+    }
     Object.assign(team, req.body);
     saveDatabase(db);
     res.json(db);
@@ -968,7 +1583,7 @@ export async function createApp() {
   app.post('/api/leagues/:id/generate-schedule', (req, res) => {
     const league = db.leagues.find((l) => l.id === req.params.id);
     if (!league) return res.status(404).json({ error: 'League not found' });
-    const leagueTeams = db.teams.filter((t) => t.leagueId === league.id);
+    const leagueTeams = db.teams.filter((t) => t.leagueId === league.id && t.isConfirmed !== false);
     if (leagueTeams.length < 2) {
       return res.status(400).json({ error: 'Need at least 2 teams to generate a schedule' });
     }
@@ -1071,8 +1686,11 @@ export async function createApp() {
     res.json(db);
   });
 
-  // Registration (with Promo Code support)
-  app.post('/api/register/team', (req, res) => {
+  app.post('/api/register/team', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const paymentClient = requireStripe(res);
+    if (!paymentClient) return;
     const {
       leagueId,
       teamName,
@@ -1086,7 +1704,7 @@ export async function createApp() {
       promoCode,
       waiverSigned,
       waiverSignatureName,
-      paymentProcessed,
+      rosterInvites = [],
     } = req.body as {
       leagueId: string;
       teamName: string;
@@ -1100,52 +1718,83 @@ export async function createApp() {
       promoCode?: string;
       waiverSigned: boolean;
       waiverSignatureName: string;
-      paymentProcessed?: boolean;
+      rosterInvites?: Array<{
+        name: string;
+        email: string;
+        gender: Player['gender'];
+        position: Player['position'];
+      }>;
     };
 
-    const league = db.leagues.find((l) => l.id === leagueId);
-    if (!league) return res.status(404).json({ error: 'League not found' });
-    if (!teamName?.trim() || !captainName?.trim() || !captainEmail?.trim() || !captainEmail.includes('@')) {
-      return res.status(400).json({ error: 'All required team & captain registration details are required.' });
+    const league = db.leagues.find((entry) => entry.id === leagueId);
+    if (!league) return res.status(404).json({ error: 'League not found.' });
+    if (!teamName?.trim() || !captainName?.trim() || !captainEmail?.trim()) {
+      return res.status(400).json({ error: 'Team name, captain name, and verified captain email are required.' });
+    }
+    if (captainEmail.trim().toLowerCase() !== identity.email) {
+      return res.status(403).json({ error: 'Captain email must match the verified email on your account.' });
     }
     const divCheck = checkDivisionGenderEligibility(league.division, gender || 'Male');
-    if (!divCheck.allowed) {
-      return res.status(400).json({ error: divCheck.reason });
-    }
+    if (!divCheck.allowed) return res.status(400).json({ error: divCheck.reason });
     if (!waiverSigned || !waiverSignatureName?.trim()) {
-      return res.status(400).json({ error: 'Digital liability waiver signature is required' });
+      return res.status(400).json({ error: 'Digital liability waiver signature is required.' });
     }
-    const existingCount = db.teams.filter((t) => t.leagueId === leagueId).length;
+    if (!Array.isArray(rosterInvites)) {
+      return res.status(400).json({ error: 'Roster invitations must be a list.' });
+    }
+    const maxRoster = Math.max(1, league.rosterMaxCap || 11);
+    const targetPlayers = Math.min(
+      maxRoster,
+      Math.max(1, league.minPlayersToConfirm || 1, Math.floor(Number(splitTargetPlayers) || 10))
+    );
+    if (rosterInvites.length > Math.min(maxRoster - 1, targetPlayers - 1)) {
+      return res.status(400).json({ error: 'Reduce the invite list to fit the selected squad size and league roster cap.' });
+    }
+    const normalizedInvites = rosterInvites.map((invite) => ({
+      name: String(invite.name || '').trim(),
+      email: String(invite.email || '').trim().toLowerCase(),
+      gender: invite.gender === 'Female' ? 'Female' as const : 'Male' as const,
+      position: (['GK', 'DEF', 'MID', 'FWD'].includes(invite.position) ? invite.position : 'MID') as Player['position'],
+    }));
+    if (
+      normalizedInvites.some(
+        (invite) =>
+          !invite.name ||
+          !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(invite.email) ||
+          invite.email === identity.email
+      )
+    ) {
+      return res.status(400).json({ error: 'Each invited player needs a name and a valid email different from the captain.' });
+    }
+    if (new Set(normalizedInvites.map((invite) => invite.email)).size !== normalizedInvites.length) {
+      return res.status(400).json({ error: 'Each invited player must have a unique email address.' });
+    }
+    if (
+      normalizedInvites.some((invite) =>
+        db.players.some((player) => player.email.toLowerCase() === invite.email)
+      )
+    ) {
+      return res.status(409).json({ error: 'An invited email already belongs to a registered player.' });
+    }
+    if (normalizedInvites.length > 0 && (!process.env.RESEND_API_KEY || !process.env.RESEND_FROM_EMAIL)) {
+      return res.status(503).json({ error: 'Invitation email delivery is not configured.' });
+    }
+    const existingCount = db.teams.filter((team) => team.leagueId === leagueId).length;
     if (existingCount >= league.maxTeams) {
-      return res.status(400).json({ error: 'League has reached maximum team capacity' });
+      return res.status(409).json({ error: 'League has reached maximum team capacity.' });
     }
 
     let discount = 0;
     if (promoCode?.trim()) {
       const promo = db.promoCodes.find(
-        (p) => p.active && p.code.toLowerCase() === promoCode.trim().toLowerCase()
+        (entry) => entry.active && entry.code.toLowerCase() === promoCode.trim().toLowerCase()
       );
-      if (promo) {
-        discount = promo.discountAmount;
-        promo.uses += 1;
-      }
+      if (promo) discount = promo.discountAmount;
     }
-
-    const normalizedMode: 'full' | 'split' = paymentMode === 'full' ? 'full' : 'split';
     const totalFee = Math.max(0, league.entryFeeTeam - discount);
     const teamId = uid('tm');
     const captainId = uid('pl');
-    const targetPlayers = Math.max(2, Number(splitTargetPlayers) || 10);
-    const splitShare = Math.round((totalFee / targetPlayers) * 100) / 100;
-    const isPaymentDone = totalFee === 0 || paymentProcessed === true;
-    const amountPaid = isPaymentDone ? (normalizedMode === 'full' ? totalFee : splitShare) : 0;
     const nowIso = new Date().toISOString();
-    const teamComplete = isPaymentDone && amountPaid >= totalFee;
-
-    const splitPayCode =
-      teamName.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 4) +
-      Math.floor(10 + Math.random() * 89);
-
     const newTeam: Team = {
       id: teamId,
       leagueId,
@@ -1159,25 +1808,29 @@ export async function createApp() {
       awayKitColorName: 'Away White',
       badgeStyle: 'Shield',
       bio: `${teamName.trim()} — Competing in ${league.name}`,
-      rosterLimit: league.rosterMaxCap || 11,
+      rosterLimit: maxRoster,
       rosterRevision: 0,
       rosterChemistrySince: nowIso,
       seasonObjectiveTitle: 'Build Momentum',
       seasonObjectiveDescription: 'Earn at least one point with a draw or win.',
       standbyWaitlist: [],
-      splitPayCode,
+      splitPayCode:
+        teamName.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 4) +
+        Math.floor(10 + Math.random() * 89),
       splitTargetPlayers: targetPlayers,
       totalFee,
-      amountPaid,
-      paymentMode: normalizedMode,
-      registrationStatus: teamComplete ? 'Complete' : 'Pending Payment',
-      registrationCompletedAt: teamComplete ? nowIso : undefined,
+      amountPaid: 0,
+      paymentMode: paymentMode === 'full' ? 'full' : 'split',
+      isConfirmed: false,
+      seasonFeeSettled: totalFee === 0,
+      captainClerkUserId: identity.userId,
+      registrationStatus: totalFee === 0 ? 'Complete' : 'Pending Payment',
+      registrationCompletedAt: totalFee === 0 ? nowIso : undefined,
     };
-
     const newCaptain: Player = {
       id: captainId,
       name: captainName.trim(),
-      email: captainEmail.trim(),
+      email: identity.email,
       teamId,
       leagueId,
       position: position || 'MID',
@@ -1202,18 +1855,149 @@ export async function createApp() {
       waiverSigned: true,
       waiverSignedAt: nowIso,
       waiverSignatureName: waiverSignatureName.trim(),
-      registrationPaidAmount: amountPaid,
-      registrationStatus: isPaymentDone ? 'Complete' : 'Pending Payment',
-      registrationCompletedAt: isPaymentDone ? nowIso : undefined,
+      registrationPaidAmount: 0,
+      registrationStatus: totalFee === 0 ? 'Complete' : 'Pending Payment',
+      registrationCompletedAt: totalFee === 0 ? nowIso : undefined,
     };
+    const validationRoster: Player[] = [newCaptain];
+    for (const invite of normalizedInvites) {
+      const evaluation = evaluateTeamRosterAddition(newTeam, league, validationRoster, invite.gender);
+      if (!evaluation.allowed) return res.status(400).json({ error: evaluation.reason });
+      if (evaluation.shouldAutoFlipTo4M7F) {
+        newTeam.customMaleCap = 4;
+        newTeam.customFemaleCap = 7;
+        newTeam.autoFlippedCoEd = true;
+      }
+      validationRoster.push({
+        ...newCaptain,
+        id: uid('pending'),
+        name: invite.name,
+        email: invite.email,
+        gender: invite.gender,
+        position: invite.position,
+      });
+    }
+
+    let stripeCustomerId: string | undefined;
+    let captainSetupSessionId: string | undefined;
+    let checkoutUrl: string | null = null;
+    try {
+      if (totalFee > 0) {
+        const customer = await paymentClient.customers.create({
+          email: identity.email,
+          name: captainName.trim(),
+          metadata: { teamId, leagueId, captainUserId: identity.userId },
+        });
+        stripeCustomerId = customer.id;
+        const setupSession = await paymentClient.checkout.sessions.create({
+          mode: 'setup',
+          customer: customer.id,
+          allowed_payment_method_types: ['card'],
+          currency: (process.env.STRIPE_CURRENCY || 'cad').toLowerCase(),
+          metadata: { purpose: 'captain_payment_method', teamId, captainUserId: identity.userId },
+          setup_intent_data: {
+            metadata: { purpose: 'captain_payment_method', teamId, captainUserId: identity.userId },
+          },
+          success_url: `${appBaseUrl()}/programs?teamPaymentSetup=success`,
+          cancel_url: `${appBaseUrl()}/programs?teamPaymentSetup=cancelled`,
+        });
+        if (!setupSession.url) throw new Error('Stripe did not return a card setup URL.');
+        captainSetupSessionId = setupSession.id;
+        checkoutUrl = setupSession.url;
+      }
+    } catch (error) {
+      console.error(`Unable to create Stripe payment setup for team ${teamId}.`, error);
+      return res.status(502).json({ error: 'Could not start secure card setup. Please try again.' });
+    }
+    newTeam.stripeCustomerId = stripeCustomerId;
+    newTeam.captainSetupSessionId = captainSetupSessionId;
+    setTeamConfirmation(newTeam, league);
+
+    const splitShare = Math.round((totalFee / targetPlayers) * 100) / 100;
+    let unallocatedFee = totalFee;
+    const createdInvites: TeamInvite[] = normalizedInvites.map((invite) => {
+      const feeDue = Math.min(splitShare, unallocatedFee);
+      unallocatedFee = Math.max(0, unallocatedFee - feeDue);
+      return {
+        id: uid('inv'),
+        teamId,
+        teamName: newTeam.name,
+        leagueId,
+        leagueName: league.name,
+        invitedName: invite.name,
+        invitedEmail: invite.email,
+        invitedGender: invite.gender,
+        position: invite.position,
+        isPaidInFullFreeJoin: false,
+        status: 'Pending',
+        createdAt: nowIso,
+        source: 'program-registration',
+        feeDue,
+      };
+    });
 
     db.teams.push(newTeam);
     db.players.push(newCaptain);
+    db.teamInvites.unshift(...createdInvites);
+    if (discount > 0 && promoCode?.trim()) {
+      const promo = db.promoCodes.find(
+        (entry) => entry.active && entry.code.toLowerCase() === promoCode.trim().toLowerCase()
+      );
+      if (promo) promo.uses += 1;
+    }
     saveDatabase(db);
-    res.json({ db, team: newTeam, captain: newCaptain, discountApplied: discount });
+
+    if (createdInvites.length > 0) {
+      const mailer = new Resend(process.env.RESEND_API_KEY);
+      let deliveryResults: boolean[];
+      try {
+        deliveryResults = await Promise.all(
+          createdInvites.map(async (invite) => {
+            const inviteUrl = `${appBaseUrl()}/programs?invite=${encodeURIComponent(invite.id)}`;
+            const result = await mailer.emails.send({
+              from: process.env.RESEND_FROM_EMAIL!,
+              to: invite.invitedEmail!,
+              subject: `Join ${invite.teamName} in ${invite.leagueName}`,
+              html: `<p>Hi ${escapeHtml(invite.invitedName)},</p><p>${escapeHtml(newTeam.captainName)} invited you to join ${escapeHtml(newTeam.name)} in ${escapeHtml(league.name)}.</p><p>Your roster fee is $${(invite.feeDue || 0).toFixed(2)}. Sign in with this email to accept:</p><p><a href="${inviteUrl}">Review team invitation</a></p>`,
+            });
+            if (result.error) {
+              console.error(`Resend failed for team invitation ${invite.id}.`, result.error);
+              return false;
+            }
+            invite.emailSentAt = new Date().toISOString();
+            return true;
+          })
+        );
+      } catch (error) {
+        console.error(`Resend delivery failed for team ${teamId}.`, error);
+        saveDatabase(db);
+        return res.status(502).json({
+          error: 'Team saved, but invitation email delivery failed. Check Resend configuration before retrying.',
+          db,
+          team: newTeam,
+          captain: newCaptain,
+          checkoutUrl,
+          discountApplied: discount,
+        });
+      }
+      saveDatabase(db);
+      if (deliveryResults.some((delivered) => !delivered)) {
+        return res.status(502).json({
+          error: 'Team saved, but one or more invitation emails could not be delivered. Check the email configuration before retrying.',
+          db,
+          team: newTeam,
+          captain: newCaptain,
+          checkoutUrl,
+          discountApplied: discount,
+        });
+      }
+    }
+    res.json({ db, team: newTeam, captain: newCaptain, checkoutUrl, discountApplied: discount });
   });
 
-  app.post('/api/register/split-join', (req, res) => {
+  app.post('/api/register/split-join', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
     const {
       splitPayCode,
       playerName,
@@ -1242,6 +2026,12 @@ export async function createApp() {
     if (!league) return res.status(404).json({ error: 'League not found' });
     if (!playerName?.trim() || !playerEmail?.trim() || !playerEmail.includes('@')) {
       return res.status(400).json({ error: 'Player full name and valid email are required.' });
+    }
+    if (playerEmail.trim().toLowerCase() !== identity.email) {
+      return res.status(403).json({ error: 'Player email must match your verified account email.' });
+    }
+    if (team.stripeCustomerId || team.isConfirmed === false) {
+      return res.status(409).json({ error: 'This team uses paid roster invitations. Join through the emailed invitation instead.' });
     }
     if (!waiverSigned || !waiverSignatureName?.trim()) {
       return res.status(400).json({ error: 'Digital liability waiver signature is required' });
@@ -1318,7 +2108,9 @@ export async function createApp() {
     });
   });
 
-  app.post('/api/register/solo', (req, res) => {
+  app.post('/api/register/solo', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
     const {
       leagueId,
       playerName,
@@ -1356,6 +2148,9 @@ export async function createApp() {
     if (!playerName?.trim() || !playerEmail?.trim() || !playerEmail.includes('@')) {
       return res.status(400).json({ error: 'Player full name and valid email are required.' });
     }
+    if (playerEmail.trim().toLowerCase() !== identity.email) {
+      return res.status(403).json({ error: 'Player email must match your verified account email.' });
+    }
     const incomingGender: 'Male' | 'Female' = gender === 'Female' ? 'Female' : 'Male';
     const divCheck = checkDivisionGenderEligibility(league.division, incomingGender);
     if (!divCheck.allowed) {
@@ -1372,7 +2167,7 @@ export async function createApp() {
     const paidAmount = isPaymentDone ? league.entryFeeSolo : 0;
 
     let houseTeam = db.teams.find((t) => {
-      if (t.leagueId !== leagueId) return false;
+      if (t.leagueId !== leagueId || t.stripeCustomerId) return false;
       const squad = db.players.filter((p) => p.teamId === t.id);
       const ev = evaluateTeamRosterAddition(t, league, squad, incomingGender);
       return ev.allowed && (t.name.toLowerCase().includes('house') || squad.length < (league.rosterMaxCap || 11));
@@ -1697,6 +2492,9 @@ export async function createApp() {
     const player = db.players.find((p) => p.id === req.params.id);
     if (!player) return res.status(404).json({ error: 'Player not found' });
     const team = db.teams.find((t) => t.id === player.teamId);
+    if (team?.stripeCustomerId) {
+      return res.status(403).json({ error: 'Stripe-managed team balances can only be updated by verified payment events.' });
+    }
     const league = db.leagues.find((l) => l.id === player.leagueId);
     if (!team || !league) return res.status(404).json({ error: 'Team or league not found' });
 
@@ -1789,9 +2587,14 @@ export async function createApp() {
   });
 
   // Team Standby Waitlist & Drop Auto-Promote
-  app.post('/api/teams/:id/waitlist', (req, res) => {
+  app.post('/api/teams/:id/waitlist', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
     const team = db.teams.find((t) => t.id === req.params.id);
     if (!team) return res.status(404).json({ error: 'Team not found' });
+    if (team.stripeCustomerId) {
+      return res.status(409).json({ error: 'This team accepts new players through paid email invitations.' });
+    }
     const league = db.leagues.find((entry) => entry.id === team.leagueId);
     if (!league) return res.status(404).json({ error: 'League not found' });
     const { name, email, gender, position, waiverSigned, waiverSignatureName, paymentProcessed } = req.body as {
@@ -1805,6 +2608,9 @@ export async function createApp() {
     };
     if (!name?.trim() || !email?.trim() || !email.includes('@')) {
       return res.status(400).json({ error: 'A valid name and email are required for the Team Standby Waitlist.' });
+    }
+    if (email.trim().toLowerCase() !== identity.email) {
+      return res.status(403).json({ error: 'Standby email must match your verified account email.' });
     }
     if (!waiverSigned || !waiverSignatureName?.trim()) {
       return res.status(400).json({ error: 'A signed waiver is required to join the Team Standby Waitlist.' });
@@ -1874,11 +2680,13 @@ export async function createApp() {
     let opening: TeamRosterOpening | undefined;
     const waitlist = team.standbyWaitlist || [];
     const currentRoster = db.players.filter((p) => p.teamId === team.id);
-    const promoIdx = waitlist.findIndex(
-      (w) =>
-        (w.registrationPaidAmount ?? 0) >= league.entryFeeSolo &&
-        evaluateTeamRosterAddition(team, league, currentRoster, w.gender).allowed
-    );
+    const promoIdx = team.stripeCustomerId
+      ? -1
+      : waitlist.findIndex(
+          (w) =>
+            (w.registrationPaidAmount ?? 0) >= league.entryFeeSolo &&
+            evaluateTeamRosterAddition(team, league, currentRoster, w.gender).allowed
+        );
     if (promoIdx >= 0) {
       const [promoted] = waitlist.splice(promoIdx, 1);
       const nowIso = new Date().toISOString();
@@ -1923,7 +2731,7 @@ export async function createApp() {
         details: `Paid standby player promoted automatically after ${target.name} opened a roster slot. Fee paid: $${promoted.registrationPaidAmount ?? 0}.`,
         timestamp: nowIso,
       });
-    } else if (gamesRemaining >= 6) {
+    } else if (gamesRemaining >= 6 && !team.stripeCustomerId) {
       db.rosterOpenings = db.rosterOpenings || [];
       opening = db.rosterOpenings.find(
         (entry) => entry.teamId === team.id && entry.status === 'Open'
@@ -1945,6 +2753,7 @@ export async function createApp() {
       }
     }
 
+    setTeamConfirmation(team, league);
     saveDatabase(db);
     res.json({ db, promotedName, opening });
   });
@@ -1958,7 +2767,6 @@ export async function createApp() {
     const team = db.teams.find((entry) => entry.id === opening.teamId);
     const league = db.leagues.find((entry) => entry.id === opening.leagueId);
     if (!team || !league) return res.status(404).json({ error: 'Team or league not found.' });
-
     const gamesRemaining = db.matches.filter(
       (match) =>
         match.leagueId === league.id &&
@@ -2038,6 +2846,7 @@ export async function createApp() {
     };
     db.players.push(player);
     markTeamRosterChanged(team, now);
+    setTeamConfirmation(team, league);
     opening.playersJoined = (opening.playersJoined ?? (opening.filledByPlayerId ? 1 : 0)) + 1;
     opening.filledPlayerIds = [...(opening.filledPlayerIds || []), player.id];
     opening.status =
@@ -2220,6 +3029,9 @@ export async function createApp() {
     const team = db.teams.find((t) => t.id === req.params.id);
     const league = db.leagues.find((l) => l.id === team?.leagueId);
     if (!team || !league) return res.status(404).json({ error: 'Team or league not found' });
+    if (team.stripeCustomerId) {
+      return res.status(403).json({ error: 'Use the paid roster invitation flow for this team.' });
+    }
 
     const {
       invitedPlayerId,
@@ -2286,6 +3098,9 @@ export async function createApp() {
   app.post('/api/invites/:id/respond', (req, res) => {
     const invite = db.teamInvites.find((i) => i.id === req.params.id);
     if (!invite) return res.status(404).json({ error: 'Invite not found' });
+    if (invite.source === 'program-registration') {
+      return res.status(403).json({ error: 'Use the verified registration invitation flow.' });
+    }
     if (invite.status !== 'Pending') return res.status(400).json({ error: 'Invite already processed' });
 
     const { decision } = req.body as { decision: 'Accepted' | 'Declined' };
@@ -2381,6 +3196,9 @@ export async function createApp() {
   app.post('/api/teams/:id/record-payment', (req, res) => {
     const team = db.teams.find((t) => t.id === req.params.id);
     if (!team) return res.status(404).json({ error: 'Team not found' });
+    if (team.stripeCustomerId) {
+      return res.status(403).json({ error: 'Stripe-managed team balances can only be updated by verified payment events.' });
+    }
     const { amount } = req.body as { amount?: number };
     team.amountPaid = amount !== undefined ? Math.min(team.totalFee, team.amountPaid + Number(amount)) : team.totalFee;
     const nowIso = new Date().toISOString();

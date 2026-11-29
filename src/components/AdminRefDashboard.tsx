@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { SignInButton } from '@clerk/react';
 import {
   ShieldCheck,
   Lock,
@@ -50,6 +51,7 @@ import {
   computeProfitEstimate,
   getPlayerEligibilityForMatch,
 } from '../utils/leagueHelpers.ts';
+import { useAppAuth } from '../auth/AuthProvider.tsx';
 
 export type AdminSection =
   | 'referee'
@@ -74,6 +76,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   onNavigateSection,
   onDatabaseUpdate,
 }) => {
+  const account = useAppAuth();
   const [authRole, setAuthRole] = useState<'none' | 'referee' | 'admin'>(() => {
     const storedRole = window.sessionStorage.getItem('ball-out-admin-role');
     return storedRole === 'admin' || storedRole === 'referee' ? storedRole : 'none';
@@ -98,6 +101,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   }, [authRole, initialSection]);
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
+  const [chargingLeagueId, setChargingLeagueId] = useState('');
   const navigationGroups = [
     {
       label: 'League Operations',
@@ -177,6 +181,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const [newLeagueFormat, setNewLeagueFormat] = useState<LeagueFormat>('7v7');
   const [newLeagueDivision, setNewLeagueDivision] = useState<LeagueDivision>('Co-Ed');
   const [newLeagueSkill, setNewLeagueSkill] = useState<SkillLevel>('Competitive');
+  const [newLeagueMinPlayers, setNewLeagueMinPlayers] = useState(7);
   const [newLeagueFeeTeam, setNewLeagueFeeTeam] = useState(2500);
   const [newLeagueFeeSolo, setNewLeagueFeeSolo] = useState(250);
   const [newLeagueMaxTeams, setNewLeagueMaxTeams] = useState(10);
@@ -503,6 +508,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
         customPrizeText: lg.customPrizeText,
         imageUrl: lg.imageUrl,
         rosterMaxCap: lg.rosterMaxCap || 11,
+        minPlayersToConfirm: lg.minPlayersToConfirm || 7,
         coedMaleCap: lg.coedMaleCap ?? 7,
         coedFemaleCap: lg.coedFemaleCap ?? 4,
         autoFlipEnabled: lg.autoFlipEnabled ?? false,
@@ -1048,6 +1054,8 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                       status: 'TESTING',
                       dayOfWeek: newLeagueDay,
                       format: newLeagueFormat,
+                      rosterMaxCap: 11,
+                      minPlayersToConfirm: newLeagueMinPlayers,
                       division: newLeagueDivision,
                       skillLevel: newLeagueSkill,
                       entryFeeTeam: newLeagueFeeTeam,
@@ -1206,7 +1214,11 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                     <label className="block text-[10px] text-slate-400 mb-1">Format</label>
                     <select
                       value={newLeagueFormat}
-                      onChange={(e) => setNewLeagueFormat(e.target.value as LeagueFormat)}
+                      onChange={(e) => {
+                        const nextFormat = e.target.value as LeagueFormat;
+                        setNewLeagueFormat(nextFormat);
+                        setNewLeagueMinPlayers(nextFormat === '5v5' ? 5 : nextFormat === '6v6' ? 6 : nextFormat === '11v11' ? 11 : 7);
+                      }}
                       className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs text-white"
                     >
                       {['5v5', '6v6', '7v7', '11v11'].map((f) => <option key={f} value={f}>{f}</option>)}
@@ -1237,7 +1249,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                 </div>
 
                 {/* Pricing Defaults ($250 Free Agent / $2,500 Full Team — Editable Anytime, No Deposits) */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                   <div>
                     <label className="block text-[10px] text-slate-400 mb-1">Full Team Price ($)</label>
                     <input
@@ -1265,6 +1277,17 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                       min={2}
                       value={newLeagueMaxTeams}
                       onChange={(e) => setNewLeagueMaxTeams(Number(e.target.value))}
+                      className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs font-mono-num text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">Players to Confirm</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={11}
+                      value={newLeagueMinPlayers}
+                      onChange={(e) => setNewLeagueMinPlayers(Math.max(1, Number(e.target.value) || 1))}
                       className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs font-mono-num text-white"
                     />
                   </div>
@@ -1536,6 +1559,69 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                           <span>Gen Schedule</span>
                         </button>
 
+                        {account.configured && authRole === 'admin' && !account.isSignedIn && (
+                          <SignInButton mode="modal">
+                            <button
+                              type="button"
+                              className="min-h-[38px] rounded-lg border border-amber-400/40 bg-amber-400/10 px-3 py-1.5 text-xs font-semibold text-amber-200"
+                            >
+                              Sign in to collect balances
+                            </button>
+                          </SignInButton>
+                        )}
+                        {account.configured && authRole === 'admin' && account.isSignedIn && !account.emailVerified && (
+                          <span className="text-xs text-amber-200">Verify your admin account email to collect balances.</span>
+                        )}
+                        {account.configured &&
+                          authRole === 'admin' &&
+                          account.isSignedIn &&
+                          account.emailVerified && (
+                          <button
+                            type="button"
+                            disabled={chargingLeagueId === lg.id}
+                            onClick={async () => {
+                              if (
+                                !window.confirm(
+                                  `Start ${lg.name} and charge the saved payment methods for the remaining balances of teams that meet the roster minimum?`
+                                )
+                              ) {
+                                return;
+                              }
+                              setChargingLeagueId(lg.id);
+                              try {
+                                const token = await account.getToken();
+                                if (!token) throw new Error('Sign in with an authorized admin account first.');
+                                const response = await fetch(`/api/admin/leagues/${lg.id}/charge-team-balances`, {
+                                  method: 'POST',
+                                  headers: { Authorization: `Bearer ${token}` },
+                                });
+                                const result = await response.json();
+                                if (!response.ok) throw new Error(result.error || 'Season payment collection failed.');
+                                const stateResponse = await fetch('/api/state');
+                                if (!stateResponse.ok) throw new Error('Payments ran, but the updated league state could not be loaded.');
+                                onDatabaseUpdate(await stateResponse.json());
+                                const chargedCount = result.results.filter(
+                                  (item: { status: string }) => item.status === 'charged'
+                                ).length;
+                                const failedCount = result.results.filter(
+                                  (item: { status: string }) =>
+                                    item.status === 'payment-failed' || item.status === 'payment-method-missing'
+                                ).length;
+                                setStatusMsg(
+                                  `Season start processed: ${chargedCount} team balance(s) charged; ${failedCount} require attention.`
+                                );
+                              } catch (error) {
+                                setStatusMsg(error instanceof Error ? error.message : 'Season payment collection failed.');
+                              } finally {
+                                setChargingLeagueId('');
+                              }
+                            }}
+                            className="min-h-[38px] rounded-lg border border-amber-400/40 bg-amber-400/10 px-3 py-1.5 text-xs font-semibold text-amber-200 disabled:opacity-50"
+                          >
+                            {chargingLeagueId === lg.id ? 'Processing…' : 'Start Season & Collect Balances'}
+                          </button>
+                        )}
+
                         <button
                           type="button"
                           title="Delete League"
@@ -1617,6 +1703,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                             transferDeadlineWeek: Number(draft.transferDeadlineWeek),
                             transferExtensionWeeks: Math.max(0, Number(draft.transferExtensionWeeks ?? 1)),
                             rosterMaxCap: Number(draft.rosterMaxCap),
+                            minPlayersToConfirm: Number(draft.minPlayersToConfirm),
                             coedMaleCap: Number(draft.coedMaleCap),
                             coedFemaleCap: Number(draft.coedFemaleCap),
                             deadlineHoursRemaining: Number(draft.deadlineHoursRemaining),
@@ -1861,6 +1948,17 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                               min={5}
                               value={Number(draft.rosterMaxCap ?? 11)}
                               onChange={(e) => updateLeagueDraftField(lg.id, 'rosterMaxCap', Number(e.target.value))}
+                              className="w-full rounded-lg border border-white/15 bg-[#111821] px-2.5 py-1.5 font-mono-num text-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-slate-400 mb-1">Players to Confirm</label>
+                            <input
+                              type="number"
+                              min={1}
+                              max={Number(draft.rosterMaxCap ?? 11)}
+                              value={Number(draft.minPlayersToConfirm ?? 7)}
+                              onChange={(e) => updateLeagueDraftField(lg.id, 'minPlayersToConfirm', Number(e.target.value))}
                               className="w-full rounded-lg border border-white/15 bg-[#111821] px-2.5 py-1.5 font-mono-num text-white"
                             />
                           </div>

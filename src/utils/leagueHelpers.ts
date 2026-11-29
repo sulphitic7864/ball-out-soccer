@@ -165,7 +165,7 @@ export function computeStandings(
   teams: Team[],
   matches: Match[]
 ): StandingRow[] {
-  const leagueTeams = teams.filter((t) => t.leagueId === leagueId);
+  const leagueTeams = teams.filter((t) => t.leagueId === leagueId && t.isConfirmed !== false);
   const leagueMatches = matches.filter(
     (m) => m.leagueId === leagueId && (m.stage === 'Regular' || m.stage === 'Group') && m.status === 'Final'
   );

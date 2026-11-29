@@ -61,6 +61,7 @@ export interface League {
   rosterMaxCap: number;
   coedMaleCap: number;
   coedFemaleCap: number;
+  minPlayersToConfirm?: number;
   autoFlipEnabled: boolean;
   deadlineHoursRemaining?: number;
   gameWeeks: number;
@@ -129,6 +130,14 @@ export interface Team {
   totalFee: number;
   amountPaid: number;
   paymentMode: 'full' | 'split';
+  isConfirmed?: boolean;
+  seasonFeeSettled?: boolean;
+  captainClerkUserId?: string;
+  captainSetupSessionId?: string;
+  stripeCustomerId?: string;
+  stripePaymentMethodId?: string;
+  captainPaymentIntentId?: string;
+  captainRefundedAmount?: number;
   registrationStatus?: RegistrationStatus;
   registrationCompletedAt?: string;
   lastReminderAt?: string;
@@ -553,8 +562,13 @@ export interface TeamInvite {
   invitedGender: 'Male' | 'Female';
   position: PlayerPosition;
   isPaidInFullFreeJoin: boolean;
-  status: 'Pending' | 'Accepted' | 'Declined';
+  status: 'Pending' | 'Payment Pending' | 'Accepted' | 'Declined';
   createdAt: string;
+  source?: 'program-registration' | 'clubhouse';
+  feeDue?: number;
+  checkoutSessionId?: string;
+  paymentIntentId?: string;
+  emailSentAt?: string;
 }
 
 export interface FreeAgentFriendInvite {
@@ -608,4 +622,5 @@ export interface LeagueDatabase {
   matchReactions?: MatchReaction[];
   teamAchievements?: TeamAchievement[];
   schemaVersion?: number;
+  stripeProcessedEventIds?: string[];
 }
