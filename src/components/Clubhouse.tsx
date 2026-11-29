@@ -568,7 +568,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 overflow-x-auto pt-2 border-t border-white/10">
+        <div className="scrollbar-hidden flex items-center gap-2 overflow-x-auto pt-2 border-t border-white/10">
           {[
             { id: 'locker' as const, label: 'Locker Room & RSVP', icon: <MessageSquare className="h-4 w-4" /> },
             { id: 'press' as const, label: 'Post-Match Press', icon: <Award className="h-4 w-4" /> },

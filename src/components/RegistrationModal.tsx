@@ -108,6 +108,18 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   }, [isOpen, initialLeagueId, initialMode, initialSplitCode]);
 
   useEffect(() => {
+    if (!isOpen) return;
+    const bodyOverflow = document.body.style.overflow;
+    const rootOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = bodyOverflow;
+      document.documentElement.style.overflow = rootOverflow;
+    };
+  }, [isOpen]);
+
+  useEffect(() => {
     if (isOpen && !initialLeagueId && !leagueId && db.leagues[0]) {
       setLeagueId(db.leagues[0].id);
     }
@@ -499,14 +511,14 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
     : '';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-4">
-      <div className="relative flex max-h-[calc(100vh-1.5rem)] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#111821] p-4 shadow-2xl sm:max-h-[calc(100vh-2rem)] sm:p-6">
-        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-white/10 pb-4">
+    <div className="fixed inset-0 z-50 flex items-stretch justify-center bg-black/75 backdrop-blur-sm sm:items-center sm:p-3 lg:p-4">
+      <div className="relative flex h-[100dvh] max-h-[100dvh] w-full max-w-5xl flex-col overflow-hidden rounded-none border border-white/10 bg-[#111821] p-3 shadow-2xl sm:h-auto sm:max-h-[calc(100dvh-1.5rem)] sm:rounded-2xl sm:p-5 lg:p-6">
+        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-white/10 pb-3 sm:pb-4">
           <div>
-            <h2 className="font-display text-2xl font-bold text-white tracking-tight">
+            <h2 className="font-display text-xl font-bold text-white tracking-tight sm:text-2xl">
               Registration, Split-Pay & Early-Bird Waitlist
             </h2>
-            <p className="text-sm text-slate-400 mt-0.5">
+            <p className="mt-0.5 hidden text-sm text-slate-400 sm:block">
               Enter a full squad, join via split-pay link, sign up solo, or reserve an early-bird waitlist spot.
             </p>
           </div>
@@ -725,7 +737,8 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
             </div>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="mt-4 min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
+          <form onSubmit={handleSubmit} className="mt-3 flex min-h-0 flex-1 flex-col">
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain pr-1">
             {/* Registration Mode Selector */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-xl bg-[#090D12] p-1.5 border border-white/10">
               {[
@@ -1484,7 +1497,8 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+            </div>
+            <div className="mt-3 flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-3 pb-[env(safe-area-inset-bottom)]">
               <div className="text-xs text-slate-400">
                 {mode === 'solo' && selectedLeague && (
                   <span>
