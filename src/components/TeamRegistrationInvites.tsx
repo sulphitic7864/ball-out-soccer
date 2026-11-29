@@ -120,7 +120,7 @@ export const TeamRegistrationInvites: React.FC<TeamRegistrationInvitesProps> = (
                   <div>
                     <div className="font-semibold text-white">{invite.teamName}</div>
                     <div className="text-xs text-slate-400">
-                      {invite.leagueName} · Invited as {invite.position}
+                      {invite.leagueName} · {invite.source === 'open-roster' ? 'Open roster replacement' : 'Team registration'} · {invite.position}
                     </div>
                     <div className="mt-1 text-xs text-emerald-300">
                       {invite.feeDue && invite.feeDue > 0

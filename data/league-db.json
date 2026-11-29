@@ -146,7 +146,13 @@
       "amountPaid": 500,
       "paymentMode": "full",
       "registrationStatus": "Complete",
-      "registrationCompletedAt": "2026-11-23T14:28:01.887Z"
+      "registrationCompletedAt": "2026-11-23T14:28:01.887Z",
+      "teamMarketListing": {
+        "positionNeeded": "FWD",
+        "positionOffered": "DEF",
+        "availabilityNotes": "",
+        "listedAt": "2026-11-29T04:20:51.274Z"
+      }
     },
     {
       "id": "tm_4ho9yb1rzh",
@@ -238,7 +244,18 @@
       "amountPaid": 500,
       "paymentMode": "full",
       "registrationStatus": "Complete",
-      "registrationCompletedAt": "2026-11-23T17:09:58.303Z"
+      "registrationCompletedAt": "2026-11-23T17:09:58.303Z",
+      "badgeUrl": "",
+      "customMaleCap": 6,
+      "customFemaleCap": 5,
+      "autoFlippedCoEd": false,
+      "viceCaptainId": "",
+      "teamMarketListing": {
+        "positionNeeded": "FWD",
+        "positionOffered": "DEF",
+        "availabilityNotes": "Urgent",
+        "listedAt": "2026-11-29T04:21:40.392Z"
+      }
     },
     {
       "id": "tm_fnv6qlu244",
@@ -469,7 +486,8 @@
       "waiverSignatureName": "Taylor Brooks",
       "registrationPaidAmount": 500,
       "registrationStatus": "Complete",
-      "registrationCompletedAt": "2026-11-23T17:09:58.303Z"
+      "registrationCompletedAt": "2026-11-23T17:09:58.303Z",
+      "isViceCaptain": false
     },
     {
       "id": "pl_148gu2u244",
@@ -932,7 +950,26 @@
   "directMessages": [],
   "rsvps": [],
   "polls": [],
-  "opponentMessages": [],
+  "opponentMessages": [
+    {
+      "id": "op_wh6l1rwagj",
+      "matchId": "m_aucyyq1s3v",
+      "senderPlayerId": "pl_fg9rj41rz2",
+      "senderName": "Jordan Lee",
+      "teamName": "Demo Northside FC",
+      "text": "NNN",
+      "timestamp": "2026-11-29T04:17:55.700Z"
+    },
+    {
+      "id": "op_c28z6kwmxz",
+      "matchId": "m_aucyyq1s3v",
+      "senderPlayerId": "pl_fg9rj41rz2",
+      "senderName": "Jordan Lee",
+      "teamName": "Demo Northside FC",
+      "text": "JJ",
+      "timestamp": "2026-11-29T04:18:11.879Z"
+    }
+  ],
   "mutedPlayerIds": [],
   "subRequests": [],
   "motmVotes": [],
@@ -954,5 +991,19 @@
   },
   "teamInvites": [],
   "freeAgentInvites": [],
-  "schemaVersion": 4
+  "schemaVersion": 4,
+  "rosterOpenings": [],
+  "pressConferences": [
+    {
+      "matchId": "m_hv3dv59xpq",
+      "teamId": "tm_a6014w1rz2",
+      "teamName": "Demo Northside FC",
+      "captainId": "pl_fg9rj41rz2",
+      "captainName": "Jordan Lee",
+      "statement": "HHHHH",
+      "createdAt": "2026-11-29T04:16:59.787Z"
+    }
+  ],
+  "matchReactions": [],
+  "teamAchievements": []
 }

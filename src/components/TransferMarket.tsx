@@ -144,7 +144,7 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
               match.status === 'Scheduled' &&
               (match.stage === 'Regular' || match.stage === 'Group') &&
               (match.homeTeamId === opening.teamId || match.awayTeamId === opening.teamId)
-          ).length >= 6
+          ).length >= 4
       ),
     [db.rosterOpenings, db.matches, league, leagueTeams, leaguePlayers]
   );
@@ -830,15 +830,34 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
               </div>
             </div>
           ))}
-          {rosterOpenings.map((opening) => (
+          {rosterOpenings.map((opening) => {
+            const openingTeam = leagueTeams.find((team) => team.id === opening.teamId);
+            const gamesRemaining = db.matches.filter(
+              (match) =>
+                match.leagueId === opening.leagueId &&
+                match.status === 'Scheduled' &&
+                (match.stage === 'Regular' || match.stage === 'Group') &&
+                (match.homeTeamId === opening.teamId || match.awayTeamId === opening.teamId)
+            ).length;
+            return (
             <div key={opening.id} className="rounded-2xl border border-emerald-500/25 bg-[#111821] p-5 space-y-3">
               <div className="text-[11px] font-semibold uppercase tracking-wide text-emerald-300">Open Spot Roster</div>
               <h3 className="font-display text-lg font-bold text-white">{opening.teamName}</h3>
               <p className="text-sm text-slate-300">
                 {Math.max(0, (opening.playersNeeded ?? 1) - (opening.playersJoined ?? (opening.filledByPlayerId ? 1 : 0)))} player spot(s) · {opening.position} · {opening.gender}
               </p>
-              <p className="text-xs text-emerald-300">Posted team fee: ${opening.fee} · {opening.gamesRemaining} games remain</p>
-              {replacementOpeningId === opening.id ? (
+              {openingTeam?.stripeCustomerId ? (
+                <p className="text-xs text-emerald-300">
+                  Captain invitation required · {gamesRemaining} games remain
+                </p>
+              ) : (
+                <p className="text-xs text-emerald-300">Posted roster fee: ${opening.fee} · {gamesRemaining} games remain</p>
+              )}
+              {openingTeam?.stripeCustomerId ? (
+                <p className="rounded-lg border border-white/10 bg-[#090D12] p-3 text-xs text-slate-300">
+                  This team fills open spots through secure email invitations. Ask the captain to invite your email address.
+                </p>
+              ) : replacementOpeningId === opening.id ? (
                 <form onSubmit={handleReplacementJoin} className="space-y-2 border-t border-white/10 pt-3">
                   <input
                     required
@@ -905,7 +924,8 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
                 </button>
               )}
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
       {marketTab === 'board' && (

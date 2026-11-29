@@ -564,7 +564,8 @@ export interface TeamInvite {
   isPaidInFullFreeJoin: boolean;
   status: 'Pending' | 'Payment Pending' | 'Accepted' | 'Declined';
   createdAt: string;
-  source?: 'program-registration' | 'clubhouse';
+  source?: 'program-registration' | 'clubhouse' | 'open-roster';
+  rosterOpeningId?: string;
   feeDue?: number;
   checkoutSessionId?: string;
   paymentIntentId?: string;

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { SignInButton } from '@clerk/react';
 import {
   MessageSquare,
   Car,
@@ -22,6 +23,7 @@ import {
   Trophy,
 } from 'lucide-react';
 import type { LeagueDatabase, Player, RideRequest } from '../types.ts';
+import { useAppAuth } from '../auth/AuthProvider.tsx';
 import {
   checkPlayerMarketCooldown,
   computeMatchClockBreakdown,
@@ -59,12 +61,14 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
   onOpenAdmin,
   onDatabaseUpdate,
 }) => {
+  const auth = useAppAuth();
   const [subTab, setSubTab] = useState<'locker' | 'press' | 'honors' | 'opponent' | 'rides' | 'roster' | 'studio'>('locker');
   const [copied, setCopied] = useState(false);
   const [inviteName, setInviteName] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteGender, setInviteGender] = useState<'Male' | 'Female'>('Male');
   const [invitePos, setInvitePos] = useState<Player['position']>('MID');
+  const [rosterInviteOpeningId, setRosterInviteOpeningId] = useState('');
   const [recruitGenderFilter, setRecruitGenderFilter] = useState<'All' | 'Male' | 'Female'>('All');
   const [recruitPosFilter, setRecruitPosFilter] = useState<'All' | Player['position']>('All');
 
@@ -457,10 +461,14 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
   const splitLink = `${window.location.origin}/?join=${team.splitPayCode}`;
   const perPlayerSplit = Math.round((team.totalFee / Math.max(1, team.splitTargetPlayers)) * 100) / 100;
   const perCurrentRosterSplit = Math.round((team.totalFee / Math.max(1, roster.length)) * 100) / 100;
-  const maxRosterCount = Math.min(
-    getEffectiveTeamCaps(team, league).rosterCap,
-    team.splitTargetPlayers || getEffectiveTeamCaps(team, league).rosterCap
-  );
+  const maxRosterCount = getEffectiveTeamCaps(team, league).rosterCap;
+  const teamGamesRemaining = db.matches.filter(
+    (match) =>
+      match.leagueId === league.id &&
+      match.status === 'Scheduled' &&
+      (match.stage === 'Regular' || match.stage === 'Group') &&
+      (match.homeTeamId === team.id || match.awayTeamId === team.id)
+  ).length;
   const teamRosterOpenings = (db.rosterOpenings || []).filter(
     (opening) => opening.teamId === team.id && opening.status === 'Open'
   );
@@ -475,9 +483,28 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
     0
   );
   const openSlots = Math.max(0, maxRosterCount - roster.length - alreadyPostedSlots);
+  const inviteableRosterOpenings = teamRosterOpenings.filter((opening) => {
+    const pendingInvites = db.teamInvites.filter(
+      (invite) =>
+        invite.source === 'open-roster' &&
+        invite.rosterOpeningId === opening.id &&
+        (invite.status === 'Pending' || invite.status === 'Payment Pending')
+    ).length;
+    return (
+      teamGamesRemaining >= 4 &&
+      (opening.playersJoined ?? 0) + pendingInvites < Math.max(1, opening.playersNeeded ?? 1)
+    );
+  });
+  const selectedRosterOpening =
+    inviteableRosterOpenings.find((opening) => opening.id === rosterInviteOpeningId) ||
+    inviteableRosterOpenings[0];
+  const canCaptainPostRosterRequest =
+    !team.stripeCustomerId || (auth.isSignedIn && auth.emailVerified);
   const incomingTeamInvites = db.teamInvites.filter(
     (invite) =>
       invite.status === 'Pending' &&
+      invite.source !== 'program-registration' &&
+      invite.source !== 'open-roster' &&
       invite.teamId !== team.id &&
       invite.invitedEmail?.trim().toLowerCase() === actingPlayer.email.trim().toLowerCase()
   );
@@ -489,7 +516,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
             <div className="text-xs font-medium text-emerald-400">
-              Team Locker Room, Opponent Match Lobby, Ride Hub & Split-Pay
+              Team Locker Room, Opponent Match Lobby, Ride Hub & Roster Invites
             </div>
             <h1 className="font-display text-3xl sm:text-4xl font-bold text-white mt-0.5">
               {team.name} Clubhouse
@@ -548,7 +575,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
             { id: 'honors' as const, label: 'Board & Badges', icon: <Sparkles className="h-4 w-4" /> },
             { id: 'opponent' as const, label: 'Opponent Match Lobby', icon: <Shield className="h-4 w-4" /> },
             { id: 'rides' as const, label: `Ride Hub (${db.rides.length})`, icon: <Car className="h-4 w-4" /> },
-            { id: 'roster' as const, label: 'Roster, Invites & Split-Pay', icon: <Users className="h-4 w-4" /> },
+            { id: 'roster' as const, label: 'Roster, Invitations & Open Spots', icon: <Users className="h-4 w-4" /> },
             { id: 'studio' as const, label: 'Team Studio & QR', icon: <Palette className="h-4 w-4" /> },
           ].map((tab) => (
             <button
@@ -1715,6 +1742,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                   </div>
                 </div>
 
+                {!team.stripeCustomerId && (
                 <div className="space-y-2">
                   <div className="text-xs text-slate-300">
                     Invite Code: <span className="font-mono-num text-amber-400">{team.splitPayCode}</span>{' '}
@@ -1750,6 +1778,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                       : `Join Team via Split-Pay ($${perPlayerSplit})`}
                   </button>
                 </div>
+                )}
 
                 {actingPlayer.isCaptain && balanceDue > 0 && (
                   <form
@@ -1799,17 +1828,42 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                   </form>
                 )}
 
-                {actingPlayer.isCaptain && balanceDue === 0 && openSlots > 0 && (
+                {actingPlayer.isCaptain && balanceDue === 0 && openSlots > 0 && team.stripeCustomerId && !auth.configured && (
+                  <p className="text-xs text-amber-200">Secure sign-in is not configured for this team.</p>
+                )}
+                {actingPlayer.isCaptain && balanceDue === 0 && openSlots > 0 && team.stripeCustomerId && auth.configured && !auth.isSignedIn && (
+                  <div className="rounded-xl border border-amber-400/20 bg-amber-400/5 p-3 text-xs text-amber-100">
+                    Sign in as the team captain to post a paid roster request.
+                    <SignInButton mode="modal">
+                      <button type="button" className="ml-3 rounded-lg bg-emerald-500 px-3 py-1.5 font-semibold text-slate-950">
+                        Captain sign-in
+                      </button>
+                    </SignInButton>
+                  </div>
+                )}
+                {actingPlayer.isCaptain && balanceDue === 0 && openSlots > 0 && team.stripeCustomerId && auth.isSignedIn && !auth.emailVerified && (
+                  <p className="text-xs text-amber-200">Verify the captain account email before posting roster requests.</p>
+                )}
+                {actingPlayer.isCaptain && balanceDue === 0 && openSlots > 0 && teamGamesRemaining < 4 && (
+                  <p className="text-xs text-amber-200">New roster requests require at least 4 scheduled games to remain.</p>
+                )}
+                {actingPlayer.isCaptain && balanceDue === 0 && openSlots > 0 && canCaptainPostRosterRequest && teamGamesRemaining >= 4 && (
                   <form
                     onSubmit={async (event) => {
                       event.preventDefault();
                       try {
+                        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+                        if (team.stripeCustomerId) {
+                          const token = await auth.getToken();
+                          if (!token) throw new Error('Your sign-in session has expired. Sign in again.');
+                          headers.Authorization = `Bearer ${token}`;
+                        }
                         const response = await fetch(`/api/teams/${team.id}/roster-openings`, {
                           method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
+                          headers,
                           body: JSON.stringify({
                             playerId: actingPlayer.id,
-                            playersNeeded: openingPlayersNeeded,
+                            playersNeeded: Math.min(openingPlayersNeeded, openSlots),
                             fee: Number(openingSlotFee || perPlayerSplit),
                             position: invitePos,
                             gender: inviteGender,
@@ -1818,7 +1872,9 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                         const data = await response.json();
                         if (!response.ok) throw new Error(data.error || 'Could not post roster spots.');
                         onDatabaseUpdate(data.db);
-                        setStatusFeedback('Open Spot Roster request posted to the league market.');
+                        setOpeningPlayersNeeded(1);
+                        setOpeningSlotFee('');
+                        setStatusFeedback('Open roster request posted. You can now send secure email invitations for its open spots.');
                       } catch (error) {
                         setStatusFeedback(error instanceof Error ? error.message : 'Could not post roster spots.');
                       }
@@ -1826,9 +1882,9 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                     className="space-y-3 rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3"
                   >
                     <div>
-                      <div className="text-xs font-semibold text-emerald-200">Open Spot Roster</div>
+                      <div className="text-xs font-semibold text-emerald-200">Open Squad Roster Request</div>
                       <p className="mt-1 text-[11px] text-slate-400">
-                        {openSlots} roster spot(s) available. Set how many players you need and the fee per player.
+                        {openSlots} roster spot(s) available up to the league roster limit. New requests and invitations require at least 4 scheduled games to remain.
                       </p>
                     </div>
                     <div className="grid grid-cols-2 gap-2">
@@ -1844,7 +1900,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                         />
                       </label>
                       <label className="text-[10px] text-slate-400">
-                        Fee per player ($)
+                        Invite fee per player ($)
                         <input
                           type="number"
                           min={0}
@@ -1873,19 +1929,26 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                         <option>Female</option>
                       </select>
                     </div>
-                    <button type="submit" className="w-full rounded-lg bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950">
-                      Post Request
+                    <button type="submit" disabled={teamGamesRemaining < 4} className="w-full rounded-lg bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950 disabled:cursor-not-allowed disabled:opacity-50">
+                      Post Roster Request
                     </button>
+                    {teamGamesRemaining < 4 && (
+                      <p className="text-[11px] text-amber-200">New roster requests close when fewer than 4 scheduled games remain.</p>
+                    )}
                   </form>
                 )}
 
                 <div className="rounded-xl border border-white/10 bg-[#090D12] p-3 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-semibold text-white">Open Spot Roster Requests</span>
-                    <span className="text-emerald-300">League credit: ${team.leagueCreditBalance || 0}</span>
+                    {!team.stripeCustomerId && (
+                      <span className="text-emerald-300">League credit: ${team.leagueCreditBalance || 0}</span>
+                    )}
                   </div>
                   <p className="mt-1 text-[10px] text-slate-400">
-                    Each joined player’s posted fee is recorded as team league credit. This is a demo credit ledger, not a cash payout.
+                    {team.stripeCustomerId
+                      ? 'Fill requested spots by sending secure email invitations. Invitees review the fee and complete payment through Programs.'
+                      : 'Each joined player’s posted fee is recorded as team league credit. This is a demo credit ledger, not a cash payout.'}
                   </p>
                   {teamRosterOpenings.length === 0 ? (
                     <p className="mt-2 text-slate-500">No open requests for this team.</p>
@@ -1894,15 +1957,24 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                       {teamRosterOpenings.map((opening) => (
                         <div key={opening.id} className="flex items-center justify-between gap-2 rounded-lg border border-white/10 px-3 py-2">
                           <span className="text-slate-300">
-                            {Math.max(0, (opening.playersNeeded ?? 1) - (opening.playersJoined ?? 0))} player(s) · ${opening.fee} each · {opening.position}
+                          {Math.max(0, (opening.playersNeeded ?? 1) - (opening.playersJoined ?? 0))} player(s) · ${opening.fee} invite fee · {opening.position}
                           </span>
                           {actingPlayer.isCaptain && (
                             <button
                               type="button"
                               onClick={async () => {
+                                  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+                                  if (team.stripeCustomerId) {
+                                    const token = await auth.getToken();
+                                    if (!token) {
+                                      setStatusFeedback('Your sign-in session has expired. Sign in again.');
+                                      return;
+                                    }
+                                    headers.Authorization = `Bearer ${token}`;
+                                  }
                                 const response = await fetch(`/api/roster-openings/${opening.id}`, {
                                   method: 'DELETE',
-                                  headers: { 'Content-Type': 'application/json' },
+                                    headers,
                                   body: JSON.stringify({ playerId: actingPlayer.id }),
                                 });
                                 const data = await response.json();
@@ -2111,11 +2183,21 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                             title={
                               p.gamesPlayed > 0
                                 ? 'Only players who have not played this season can be released.'
-                                : 'Release inactive player; auto-promote standby or open a replacement spot when 6+ games remain.'
+                                : 'Release inactive player; auto-promote standby or open a replacement spot when 4+ games remain.'
                             }
                             onClick={async () => {
+                              const headers: Record<string, string> = {};
+                              if (team.stripeCustomerId) {
+                                const token = await auth.getToken();
+                                if (!token) {
+                                  setStatusFeedback('Your sign-in session has expired. Sign in again.');
+                                  return;
+                                }
+                                headers.Authorization = `Bearer ${token}`;
+                              }
                               const r = await fetch(`/api/teams/${team.id}/roster/${p.id}`, {
                                 method: 'DELETE',
+                                headers,
                               });
                               const data = await r.json();
                               if (r.ok) {
@@ -2124,7 +2206,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                                   data.promotedName
                                     ? `${p.name} removed. ${data.promotedName} auto-promoted from Standby Waitlist!`
                                     : data.opening
-                                    ? `${p.name} removed. A paid replacement spot is open at the standard $${data.opening.fee} solo fee.`
+                                  ? `${p.name} removed. An open roster request is available at $${data.opening.fee} per invite.`
                                     : `${p.name} removed from roster.`
                                 );
                               } else {
@@ -2193,42 +2275,106 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                   <div className="flex items-center gap-2">
                     <UserPlus className="h-4 w-4 text-emerald-400" />
                     <h3 className="font-display text-xl font-bold text-white">
-                      Invite a Friend or Recruit a Player
+                      {team.stripeCustomerId ? 'Invite a Player to an Open Roster Spot' : 'Invite a Friend or Recruit a Player'}
                     </h3>
                   </div>
-                  {balanceDue === 0 && (
+                  {!team.stripeCustomerId && balanceDue === 0 && (
                     <span className="text-[11px] font-bold text-emerald-400">$0 Paid-in-Full Join</span>
                   )}
                 </div>
 
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    const r = await fetch(`/api/teams/${team.id}/invite`, {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({
-                        invitedName: inviteName,
-                        invitedEmail: inviteEmail,
-                        invitedByPlayerId: actingPlayer.id,
-                        invitedGender: inviteGender,
-                        position: invitePos,
-                      }),
-                    });
-                    const data = await r.json();
-                    if (r.ok) {
-                      onDatabaseUpdate(data.db);
-                      setInviteName('');
-                      setInviteEmail('');
-                      setStatusFeedback(
-                        `Invite for ${data.invite.invitedName} is posted in the app for ${data.invite.invitedEmail}. Outbound email delivery is not configured.`
-                      );
-                    } else {
-                      setStatusFeedback(data.error || 'Invite blocked by roster rules');
-                    }
-                  }}
-                  className="grid grid-cols-1 sm:grid-cols-6 gap-2 rounded-xl border border-white/10 bg-[#090D12] p-3 text-xs"
-                >
+                {team.stripeCustomerId && !auth.configured ? (
+                  <p className="text-xs text-amber-200">Secure sign-in is not configured for this team.</p>
+                ) : team.stripeCustomerId && !auth.isSignedIn ? (
+                  <div className="flex flex-wrap items-center gap-3 text-xs text-slate-300">
+                    <span>Sign in as the team captain to send a secure roster invitation.</span>
+                    <SignInButton mode="modal">
+                      <button type="button" className="rounded-lg bg-emerald-500 px-3 py-2 font-semibold text-slate-950">
+                        Captain sign-in
+                      </button>
+                    </SignInButton>
+                  </div>
+                ) : team.stripeCustomerId && !auth.emailVerified ? (
+                  <p className="text-xs text-amber-200">Verify the captain account email before sending roster invitations.</p>
+                ) : team.stripeCustomerId && inviteableRosterOpenings.length === 0 ? (
+                  <p className="text-xs text-slate-400">
+                    Post an open roster request first. Invitations are available while a request has unfilled spots and at least 4 scheduled games remain.
+                  </p>
+                ) : (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      try {
+                        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+                        let url = `/api/teams/${team.id}/invite`;
+                        let body: Record<string, unknown> = {
+                          invitedName: inviteName,
+                          invitedEmail: inviteEmail,
+                          invitedByPlayerId: actingPlayer.id,
+                          invitedGender: inviteGender,
+                          position: invitePos,
+                        };
+                        if (team.stripeCustomerId) {
+                          const token = await auth.getToken();
+                          if (!token) throw new Error('Your sign-in session has expired. Sign in again.');
+                          if (!selectedRosterOpening) throw new Error('Choose an open roster request first.');
+                          headers.Authorization = `Bearer ${token}`;
+                          url = `/api/teams/${team.id}/roster-openings/${selectedRosterOpening.id}/invites`;
+                        }
+                        const response = await fetch(url, {
+                          method: 'POST',
+                          headers,
+                          body: JSON.stringify(body),
+                        });
+                        const data = await response.json();
+                        if (data.db) onDatabaseUpdate(data.db as LeagueDatabase);
+                        if (!response.ok) throw new Error(data.error || 'Invite blocked by roster rules.');
+                        setInviteName('');
+                        setInviteEmail('');
+                        setStatusFeedback(
+                          team.stripeCustomerId
+                            ? `Secure invitation emailed to ${data.invite.invitedEmail}. They can accept it and pay through Programs.`
+                            : `Invite for ${data.invite.invitedName} is posted in the app for ${data.invite.invitedEmail}.`
+                        );
+                      } catch (error) {
+                        setStatusFeedback(error instanceof Error ? error.message : 'Could not send roster invitation.');
+                      }
+                    }}
+                    className="grid grid-cols-1 sm:grid-cols-6 gap-2 rounded-xl border border-white/10 bg-[#090D12] p-3 text-xs"
+                  >
+                  {team.stripeCustomerId && (
+                    <select
+                      value={selectedRosterOpening?.id || ''}
+                      onChange={(event) => {
+                        const opening = inviteableRosterOpenings.find((entry) => entry.id === event.target.value);
+                        setRosterInviteOpeningId(event.target.value);
+                        if (opening) {
+                          setInviteGender(opening.gender);
+                          setInvitePos(opening.position);
+                        }
+                      }}
+                      className="rounded-lg border border-white/15 bg-[#111821] px-2 py-2 text-white sm:col-span-2"
+                      aria-label="Select open roster request"
+                    >
+                      {inviteableRosterOpenings.map((opening) => {
+                        const pendingInvites = db.teamInvites.filter(
+                          (invite) =>
+                            invite.source === 'open-roster' &&
+                            invite.rosterOpeningId === opening.id &&
+                            (invite.status === 'Pending' || invite.status === 'Payment Pending')
+                        ).length;
+                        const spotsAvailable =
+                          Math.max(1, opening.playersNeeded ?? 1) -
+                          (opening.playersJoined ?? 0) -
+                          pendingInvites;
+                        return (
+                          <option key={opening.id} value={opening.id}>
+                            {spotsAvailable} spot(s) · {opening.position} · {opening.gender}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  )}
                   <input
                     type="text"
                     required
@@ -2247,6 +2393,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                   />
                   <select
                     value={inviteGender}
+                    disabled={Boolean(team.stripeCustomerId && selectedRosterOpening)}
                     onChange={(e) => setInviteGender(e.target.value as 'Male' | 'Female')}
                     className="rounded-lg border border-white/15 bg-[#111821] px-2 py-2 text-white"
                   >
@@ -2266,16 +2413,17 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                     type="submit"
                     className="rounded-lg bg-emerald-500 px-3 py-2 font-semibold text-slate-950 cursor-pointer"
                   >
-                    Send Invite
+                    {team.stripeCustomerId ? 'Send Secure Invitation' : 'Send Invite'}
                   </button>
-                </form>
+                  </form>
+                )}
 
                 {/* Pending Invites */}
-                {db.teamInvites.filter((i) => i.status === 'Pending' && i.teamId === team.id).length > 0 && (
+                {db.teamInvites.filter((i) => (i.status === 'Pending' || i.status === 'Payment Pending') && i.teamId === team.id).length > 0 && (
                   <div className="space-y-2">
                     <div className="text-[11px] font-semibold text-slate-400">Pending Squad Invites</div>
                     {db.teamInvites
-                      .filter((i) => i.status === 'Pending' && i.teamId === team.id)
+                  .filter((i) => (i.status === 'Pending' || i.status === 'Payment Pending') && i.teamId === team.id)
                       .map((inv) => (
                         <div
                           key={inv.id}
@@ -2284,7 +2432,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                           <div>
                             <span className="font-semibold text-white">{inv.invitedName}</span>
                             <span className="text-slate-400 ml-2">
-                              ({inv.invitedGender} · {inv.position}) · Requested by {inv.invitedByName || team.captainName} · {inv.isPaidInFullFreeJoin ? '$0 Fee Covered' : 'Split-Pay'}
+                              ({inv.invitedGender} · {inv.position}) · {inv.source === 'open-roster' ? `Roster invite fee $${inv.feeDue ?? 0}` : inv.isPaidInFullFreeJoin ? 'Fee covered' : 'Split-Pay'}
                             </span>
                           </div>
                           <div className="flex gap-1.5">

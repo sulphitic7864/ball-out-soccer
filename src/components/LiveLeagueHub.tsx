@@ -169,16 +169,20 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
 
   const teamCount = db.teams.filter((t) => t.leagueId === league.id).length;
   const openSquadTeams = leagueTeams.filter((team) => {
-    const rosterCount = db.players.filter((player) => player.teamId === team.id).length;
-    const rosterCap = getEffectiveTeamCaps(team, league).rosterCap;
-    const plannedRosterSize = Math.min(rosterCap, team.splitTargetPlayers || rosterCap);
     const hasOpenRosterRequest = (db.rosterOpenings || []).some(
       (opening) =>
         opening.teamId === team.id &&
         opening.status === 'Open' &&
         (opening.playersNeeded ?? 1) - (opening.playersJoined ?? (opening.filledByPlayerId ? 1 : 0)) > 0
     );
-    return rosterCount < plannedRosterSize || hasOpenRosterRequest;
+    const remainingGames = db.matches.filter(
+      (match) =>
+        match.leagueId === league.id &&
+        match.status === 'Scheduled' &&
+        (match.stage === 'Regular' || match.stage === 'Group') &&
+        (match.homeTeamId === team.id || match.awayTeamId === team.id)
+    ).length;
+    return hasOpenRosterRequest && remainingGames >= 4;
   });
   const prizeInfo = computeDynamicPrizeDisplay(league, teamCount);
   const transferOpen =
@@ -534,12 +538,12 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
                     const maleCnt = teamPlayers.filter((p) => (p.gender || 'Male') === 'Male').length;
                     const femaleCnt = teamPlayers.filter((p) => p.gender === 'Female').length;
                     const balanceDue = Math.max(0, tm.totalFee - tm.amountPaid);
-                    const perSplit = formatMoney(tm.totalFee / Math.max(1, tm.splitTargetPlayers));
-                    const perCurrentRoster = formatMoney(tm.totalFee / Math.max(1, teamPlayers.length || 1));
-                    const isFull = teamPlayers.length >= caps.rosterCap;
-                    const plannedRosterSize = Math.min(caps.rosterCap, tm.splitTargetPlayers || caps.rosterCap);
                     const openRosterRequests = (db.rosterOpenings || []).filter(
-                      (opening) => opening.teamId === tm.id && opening.status === 'Open'
+                      (opening) =>
+                        opening.teamId === tm.id &&
+                        opening.status === 'Open' &&
+                        (opening.playersNeeded ?? 1) -
+                          (opening.playersJoined ?? (opening.filledByPlayerId ? 1 : 0)) > 0
                     );
                     const postedSpotCount = openRosterRequests.reduce(
                       (total, opening) =>
@@ -565,9 +569,6 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
                             <span className="font-display text-lg font-bold text-white">
                               {tm.name}
                             </span>
-                            <span className="font-mono text-xs text-amber-300">
-                              Code: {tm.splitPayCode}
-                            </span>
                             <span
                               className={`text-[11px] font-bold px-2 py-0.5 rounded ${
                                 (tm.registrationStatus === 'Complete' || balanceDue === 0)
@@ -587,15 +588,9 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
                               Roster: {teamPlayers.length}/{caps.rosterCap}
                             </span>
                             <span aria-hidden="true">·</span>
-                            <span>Players Needed: {Math.max(0, plannedRosterSize - teamPlayers.length)}</span>
-                            {postedSpotCount > 0 && (
-                              <>
-                                <span aria-hidden="true">·</span>
-                                <span className="font-semibold text-emerald-300">
-                                  Open Spot Roster · {postedSpotCount} needed
-                                </span>
-                              </>
-                            )}
+                            <span className="font-semibold text-emerald-300">
+                              {postedSpotCount} open roster spot(s) · captain invitation required
+                            </span>
                             {league.division === 'Co-Ed' && (
                               <>
                                 <span aria-hidden="true">·</span>
@@ -604,33 +599,17 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
                                 </span>
                               </>
                             )}
-                            <span aria-hidden="true">·</span>
-                            <span className={balanceDue === 0 ? 'text-emerald-400 font-medium' : 'text-slate-300'}>
-                              {balanceDue === 0
-                                ? '$0 Free Join (Paid in Full)'
-                                : `$${tm.totalFee} ÷ ${tm.splitTargetPlayers} = $${perSplit}/ea (Live ${teamPlayers.length}p = $${perCurrentRoster}/ea)`}
-                            </span>
                           </div>
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          {postedSpotCount > 0 ? (
-                            <button
-                              type="button"
-                              onClick={onOpenMarket}
-                              className="min-h-[38px] rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
-                            >
-                              Open Spot Roster
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => onOpenRegister(league.id, 'split', tm.splitPayCode)}
-                              className="min-h-[38px] rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
-                            >
-                              {isFull ? 'Join Standby Waitlist' : balanceDue === 0 ? 'Join Squad ($0)' : `Join Squad ($${perSplit})`}
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            onClick={onOpenMarket}
+                            className="min-h-[38px] rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
+                          >
+                            View Roster Request
+                          </button>
                           <button
                             type="button"
                             onClick={() => onOpenClubhouse(tm.id, tm.captainId)}
