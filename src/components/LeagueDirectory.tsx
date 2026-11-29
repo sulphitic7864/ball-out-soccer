@@ -75,11 +75,23 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
     return [{ id: 'All', name: 'All Fields & Domes' }, ...list];
   }, [db.venues, cityFilter]);
 
+  const leagueCount = db.leagues.filter((league) => league.leagueType === 'League').length;
+  const tournamentCount = db.leagues.filter((league) => league.leagueType === 'Tournament').length;
+  const showTournamentsInPrograms =
+    leagueCount <= 2 || leagueCount <= tournamentCount;
+
   const filteredLeagues = useMemo(() => {
     return db.leagues.filter((lg) => {
       const venue = db.venues.find((v) => v.id === lg.venueId);
       const lgCity = lg.city || venue?.city || '';
       if (typeFilter !== 'All' && lg.leagueType !== typeFilter) return false;
+      if (
+        typeFilter === 'All' &&
+        !showTournamentsInPrograms &&
+        lg.leagueType === 'Tournament'
+      ) {
+        return false;
+      }
       if (cityFilter !== 'All' && lgCity !== cityFilter) return false;
       if (venueFilter !== 'All' && lg.venueId !== venueFilter) return false;
       if (dayFilter !== 'All' && lg.dayOfWeek !== dayFilter) return false;
@@ -87,7 +99,17 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
       if (skillFilter !== 'All' && lg.skillLevel !== skillFilter) return false;
       return true;
     });
-  }, [db.leagues, db.venues, typeFilter, cityFilter, venueFilter, dayFilter, formatFilter, skillFilter]);
+  }, [
+    db.leagues,
+    db.venues,
+    typeFilter,
+    showTournamentsInPrograms,
+    cityFilter,
+    venueFilter,
+    dayFilter,
+    formatFilter,
+    skillFilter,
+  ]);
 
   const approvedPartners = db.partners.filter((p) => p.status === 'Approved');
   const marketListedCount = db.players.filter((p) => p.marketListing !== null).length;
@@ -602,7 +624,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
                       : 'text-slate-300 hover:text-white'
                   }`}
                 >
-                  {tp === 'All' ? 'All Events' : tp === 'League' ? 'Leagues' : 'Monthly Cups'}
+                  {tp === 'All' ? 'All Events' : tp === 'League' ? 'Leagues' : 'Tournaments'}
                 </button>
               ))}
             </div>
@@ -702,6 +724,13 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
             </select>
           </div>
         </div>
+
+        {typeFilter === 'All' && !showTournamentsInPrograms && tournamentCount > 0 && (
+          <p className="text-xs text-slate-400">
+            Showing leagues here. Browse the {tournamentCount} tournament
+            {tournamentCount === 1 ? '' : 's'} from the Tournaments button.
+          </p>
+        )}
 
         {/* League & Tournament Cards */}
         {db.leagues.length === 0 ? (
