@@ -60,7 +60,6 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
   const [hypeByMatch, setHypeByMatch] = useState<
     Record<string, { hypeCount: number; matchOfNight: boolean }>
   >({});
-  const [quickJoinCode, setQuickJoinCode] = useState('');
 
   const league = db.leagues.find((l) => l.id === selectedLeagueId) || db.leagues[0];
   const leagueTeams = useMemo(
@@ -169,6 +168,18 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
   }
 
   const teamCount = db.teams.filter((t) => t.leagueId === league.id).length;
+  const openSquadTeams = leagueTeams.filter((team) => {
+    const rosterCount = db.players.filter((player) => player.teamId === team.id).length;
+    const rosterCap = getEffectiveTeamCaps(team, league).rosterCap;
+    const plannedRosterSize = Math.min(rosterCap, team.splitTargetPlayers || rosterCap);
+    const hasOpenRosterRequest = (db.rosterOpenings || []).some(
+      (opening) =>
+        opening.teamId === team.id &&
+        opening.status === 'Open' &&
+        (opening.playersNeeded ?? 1) - (opening.playersJoined ?? (opening.filledByPlayerId ? 1 : 0)) > 0
+    );
+    return rosterCount < plannedRosterSize || hasOpenRosterRequest;
+  });
   const prizeInfo = computeDynamicPrizeDisplay(league, teamCount);
   const transferOpen =
     !league.rosterLocked &&
@@ -242,8 +253,8 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
           </div>
         </div>
 
-        {/* Player Hub Quick Team-Formation Actions */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-emerald-500/20 bg-[#090D12] px-4 py-3">
+        {section !== 'teams' && (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-emerald-500/20 bg-[#090D12] px-4 py-3">
           <div className="text-xs text-slate-300">
             <span className="font-semibold text-white">Player-Managed Teams:</span>{' '}
             Register as a Team (${league.entryFeeTeam} split evenly across players) or Free Agent (${league.entryFeeSolo} self / ${league.entryFeeSolo * 2} w/ friend).
@@ -263,7 +274,7 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
               className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#111821] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-white/5 cursor-pointer"
             >
               <Link2 className="h-3.5 w-3.5 text-emerald-400" />
-              <span>Join / Manage Teams ({teamCount})</span>
+              <span>Open Squad Roster ({openSquadTeams.length})</span>
             </button>
             <button
               type="button"
@@ -274,16 +285,17 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
               <span>Free Agent (${league.entryFeeSolo})</span>
             </button>
           </div>
-        </div>
+          </div>
+        )}
 
         {/* Sub-Navigation */}
         <div className="flex items-center gap-2 overflow-x-auto pt-2 border-t border-white/10">
           {[
             { id: 'standings' as const, label: 'Standings', icon: <Trophy className="h-4 w-4" /> },
-            { id: 'teams' as const, label: `Teams & Formation (${teamCount})`, icon: <Users className="h-4 w-4" /> },
             { id: 'schedule' as const, label: 'Schedule & Scores', icon: <Calendar className="h-4 w-4" /> },
             { id: 'bracket' as const, label: 'Playoff Bracket', icon: <GitBranch className="h-4 w-4" /> },
             { id: 'ticker' as const, label: 'Transfer Ticker', icon: <ArrowLeftRight className="h-4 w-4" /> },
+            { id: 'teams' as const, label: `Open Squad Roster (${openSquadTeams.length})`, icon: <Users className="h-4 w-4" /> },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -498,100 +510,25 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
 
       {section === 'teams' && (
         <div className="space-y-6">
-          {/* 3 Self-Service Player Formation Options */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="rounded-2xl border border-emerald-500/30 bg-[#111821] p-5 flex flex-col justify-between gap-4">
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-2 text-xs font-semibold text-emerald-400">
-                  <Users className="h-4 w-4" />
-                  <span>Captain a New Squad</span>
-                </div>
-                <h2 className="font-display text-xl font-bold text-white">Create a Team</h2>
-                <p className="text-xs text-slate-400">
-                  Total team cost in {league.name} is ${league.entryFeeTeam}, divided evenly across players. Team captains can cover any remaining fee, then post paid open roster spots.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => onOpenRegister(league.id, 'team')}
-                className="min-h-[40px] w-full rounded-lg bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
-              >
-                Create &amp; Captain Team (${league.entryFeeTeam} Split)
-              </button>
-            </div>
-
-            <div className="rounded-2xl border border-white/10 bg-[#111821] p-5 flex flex-col justify-between gap-4">
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
-                  <Link2 className="h-4 w-4" />
-                  <span>Join Teammates Online</span>
-                </div>
-                <h2 className="font-display text-xl font-bold text-white">Join via Split-Pay Code</h2>
-                <p className="text-xs text-slate-400">
-                  Enter a captain&apos;s team code below to pay your even share of the ${league.entryFeeTeam} team cost (or $0 if already paid in full).
-                </p>
-              </div>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  placeholder="Team Code (e.g. ABCD12)"
-                  value={quickJoinCode}
-                  onChange={(e) => setQuickJoinCode(e.target.value.toUpperCase())}
-                  className="flex-1 min-w-0 rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs font-mono text-white"
-                />
-                <button
-                  type="button"
-                  onClick={() => onOpenRegister(league.id, 'split', quickJoinCode)}
-                  className="min-h-[40px] rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 shrink-0 cursor-pointer"
-                >
-                  Join Code
-                </button>
-              </div>
-            </div>
-
-            <div className="rounded-2xl border border-white/10 bg-[#111821] p-5 flex flex-col justify-between gap-4">
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-2 text-xs font-semibold text-emerald-400">
-                  <UserPlus className="h-4 w-4" />
-                  <span>Individual + Friend Entry</span>
-                </div>
-                <h2 className="font-display text-xl font-bold text-white">Free Agent</h2>
-                <p className="text-xs text-slate-400">
-                  Register yourself for ${league.entryFeeSolo}. Invite a friend and if they accept, you pay ${league.entryFeeSolo} + ${league.entryFeeSolo} = ${league.entryFeeSolo * 2} total for both.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => onOpenRegister(league.id, 'solo')}
-                className="min-h-[40px] w-full rounded-lg border border-amber-400/35 bg-amber-400/10 px-4 py-2 text-xs font-semibold text-amber-300 hover:bg-amber-400/20 cursor-pointer"
-              >
-                Register as Free Agent (${league.entryFeeSolo})
-              </button>
-            </div>
-          </div>
-
-          {/* Registered Teams Roster & Direct Hub Controls */}
           <div className="rounded-2xl border border-white/10 bg-[#111821] overflow-hidden">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-5 py-4 border-b border-white/10">
               <div>
                 <h3 className="font-display text-xl font-bold text-white">
-                  Player-Formed Teams in {league.name} ({teamCount}/{league.maxTeams})
+                  Open Squad Roster ({openSquadTeams.length})
                 </h3>
                 <p className="text-xs text-slate-400">
-                  Join an open squad or open Team Clubhouse to manage kits, QR recruit posters, invites, lineups, and matchday RSVPs.
+                  Showing only squads that are still looking for players in {league.name}.
                 </p>
               </div>
             </div>
 
-            {teamCount === 0 ? (
+            {openSquadTeams.length === 0 ? (
               <div className="p-8 text-center text-xs text-slate-400">
-                No teams formed yet in {league.name}. Use &quot;Create &amp; Captain Team&quot; or &quot;Register as Solo Free Agent&quot; above — teams are created and managed exclusively by players.
+                No squads need players right now.
               </div>
             ) : (
               <div className="divide-y divide-white/10">
-                {db.teams
-                  .filter((t) => t.leagueId === league.id)
-                  .map((tm) => {
+                {openSquadTeams.map((tm) => {
                     const teamPlayers = db.players.filter((p) => p.teamId === tm.id);
                     const caps = getEffectiveTeamCaps(tm, league);
                     const maleCnt = teamPlayers.filter((p) => (p.gender || 'Male') === 'Male').length;
@@ -710,34 +647,6 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
             )}
           </div>
 
-          <div className="rounded-2xl border border-emerald-500/20 bg-[#111821] p-5">
-            <h3 className="font-display text-xl font-bold text-white">Open Spot Roster Requests</h3>
-            <p className="mt-1 text-xs text-slate-400">
-              Captains can post paid roster spots from their Clubhouse. Joined-player fees are recorded as team league credit.
-            </p>
-            <div className="mt-3 grid gap-3 md:grid-cols-2">
-              {(db.rosterOpenings || [])
-                .filter((opening) => opening.leagueId === league.id && opening.status === 'Open')
-                .map((opening) => (
-                  <div key={opening.id} className="rounded-xl border border-white/10 bg-[#090D12] p-3 text-xs">
-                    <div className="font-semibold text-white">{opening.teamName}</div>
-                    <div className="mt-1 text-slate-300">
-                      {Math.max(0, (opening.playersNeeded ?? 1) - (opening.playersJoined ?? (opening.filledByPlayerId ? 1 : 0)))} player(s) needed · {opening.position} · ${opening.fee} each
-                    </div>
-                    <button
-                      type="button"
-                      onClick={onOpenMarket}
-                      className="mt-2 rounded border border-emerald-500/30 px-2.5 py-1 text-[11px] font-semibold text-emerald-300"
-                    >
-                      View Open Spots
-                    </button>
-                  </div>
-                ))}
-              {(db.rosterOpenings || []).filter((opening) => opening.leagueId === league.id && opening.status === 'Open').length === 0 && (
-                <p className="text-xs text-slate-500">No open roster requests at the moment.</p>
-              )}
-            </div>
-          </div>
         </div>
       )}
 
