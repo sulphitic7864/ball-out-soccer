@@ -55,7 +55,9 @@ export default function App() {
   const [selectedLeagueType, setSelectedLeagueType] = useState(initialRoute.leagueType);
   const [activeAdminSection, setActiveAdminSection] = useState<AdminSection>(initialRoute.adminSection);
   const [currentPath, setCurrentPath] = useState(window.location.pathname);
-  const [marketSubTab, setMarketSubTab] = useState<'board' | 'requests' | 'subs' | 'deals'>('board');
+  const [marketSubTab, setMarketSubTab] = useState<
+    'board' | 'requests' | 'subs' | 'deals' | 'roster'
+  >('board');
   const [selectedLeagueId, setSelectedLeagueId] = useState<string>('');
   const [selectedTeamId, setSelectedTeamId] = useState<string>('');
   const [activePlayerId, setActivePlayerId] = useState<string>('');
@@ -274,8 +276,10 @@ export default function App() {
             db={db}
             selectedLeagueId={selectedLeagueId}
             onSelectLeague={setSelectedLeagueId}
-            onOpenMarket={() => {
-              setMarketSubTab('board');
+            onOpenMarket={(tab = 'board', leagueId, playerId) => {
+              if (leagueId) setSelectedLeagueId(leagueId);
+              if (playerId) setActivePlayerId(playerId);
+              setMarketSubTab(tab);
               navigateToTab('market');
             }}
             onOpenAdmin={() => navigateToTab('admin')}

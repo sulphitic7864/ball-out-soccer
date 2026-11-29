@@ -30,7 +30,7 @@ interface TransferMarketProps {
   onSelectLeague: (id: string) => void;
   activePlayerId: string;
   onSelectActivePlayer: (id: string) => void;
-  initialSubTab?: 'board' | 'requests' | 'subs' | 'deals';
+  initialSubTab?: 'board' | 'requests' | 'subs' | 'deals' | 'roster';
   onOpenAdmin?: () => void;
   onDatabaseUpdate: (db: LeagueDatabase) => void;
 }
@@ -45,7 +45,9 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
   onOpenAdmin,
   onDatabaseUpdate,
 }) => {
-  const [marketTab, setMarketTab] = useState<'board' | 'requests' | 'subs' | 'deals' | 'news'>(initialSubTab);
+  const [marketTab, setMarketTab] = useState<
+    'board' | 'requests' | 'subs' | 'deals' | 'roster' | 'news'
+  >(initialSubTab);
   const [showListForm, setShowListForm] = useState(false);
   const [listMode, setListMode] = useState<MarketMode>('Both');
   const [listPos, setListPos] = useState<PlayerPosition>('MID');
@@ -782,6 +784,7 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
       <div className="flex items-center gap-2 overflow-x-auto">
         {[
           { id: 'board' as const, label: `Market Board (${listedPlayers.length})` },
+          { id: 'roster' as const, label: `Roster Invites (${rosterOpenings.length})` },
           { id: 'requests' as const, label: `Swaps & 4-Game Loans (${leagueTransfers.length})` },
           { id: 'subs' as const, label: `Emergency Sub Board (${leagueSubs.filter((s) => s.status === 'Open').length} Open)` },
           { id: 'deals' as const, label: `Done Deals (${leagueDeals.length})` },
@@ -812,7 +815,7 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
       )}
 
       {/* TAB 1: MARKET BOARD */}
-      {marketTab === 'board' && (teamListings.length > 0 || rosterOpenings.length > 0) && (
+      {marketTab === 'board' && teamListings.length > 0 && (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {teamListings.map((team) => (
             <div key={team.id} className="rounded-2xl border border-amber-400/25 bg-[#111821] p-5 space-y-3">
@@ -830,6 +833,23 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {marketTab === 'roster' && (
+        <div className="space-y-4">
+          <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4">
+            <h2 className="font-display text-lg font-bold text-white">Open Squad Roster</h2>
+            <p className="mt-1 text-xs text-slate-300">
+              Browse teams with available roster spots. Teams that require secure invitations must be contacted by their captain.
+            </p>
+          </div>
+          {rosterOpenings.length === 0 ? (
+            <div className="rounded-2xl border border-white/10 bg-[#111821] p-10 text-center text-sm text-slate-400">
+              No open roster invitations are available in this league right now.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {rosterOpenings.map((opening) => {
             const openingTeam = leagueTeams.find((team) => team.id === opening.teamId);
             const gamesRemaining = db.matches.filter(
@@ -855,7 +875,7 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
               )}
               {openingTeam?.stripeCustomerId ? (
                 <p className="rounded-lg border border-white/10 bg-[#090D12] p-3 text-xs text-slate-300">
-                  This team fills open spots through secure email invitations. Ask the captain to invite your email address.
+                  This team fills open spots through secure email invitations. Contact {openingTeam.captainName} to invite your email address.
                 </p>
               ) : replacementOpeningId === opening.id ? (
                 <form onSubmit={handleReplacementJoin} className="space-y-2 border-t border-white/10 pt-3">
@@ -926,6 +946,8 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
             </div>
             );
           })}
+            </div>
+          )}
         </div>
       )}
       {marketTab === 'board' && (

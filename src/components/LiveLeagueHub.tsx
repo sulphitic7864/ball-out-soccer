@@ -6,7 +6,6 @@ import {
   ArrowLeftRight,
   Users,
   UserPlus,
-  Link2,
   Shield,
 } from 'lucide-react';
 import type { LeagueDatabase } from '../types.ts';
@@ -16,7 +15,6 @@ import {
   computeMatchClockBreakdown,
   computeSquadChemistry,
   computeStandings,
-  getEffectiveTeamCaps,
   MATCH_OF_NIGHT_HYPE_THRESHOLD,
 } from '../utils/leagueHelpers.ts';
 
@@ -24,7 +22,11 @@ interface LiveLeagueHubProps {
   db: LeagueDatabase;
   selectedLeagueId: string;
   onSelectLeague: (id: string) => void;
-  onOpenMarket: () => void;
+  onOpenMarket: (
+    tab?: 'board' | 'requests' | 'subs' | 'deals' | 'roster',
+    leagueId?: string,
+    playerId?: string
+  ) => void;
   onOpenAdmin?: () => void;
   onOpenClubhouse: (teamId: string, playerId?: string) => void;
   onOpenRegister: (
@@ -35,7 +37,7 @@ interface LiveLeagueHubProps {
   onDatabaseUpdate?: (db: LeagueDatabase) => void;
 }
 
-type HubSection = 'standings' | 'teams' | 'schedule' | 'bracket' | 'ticker';
+type HubSection = 'standings' | 'schedule' | 'bracket' | 'ticker';
 
 function formatMoney(amount: number): string {
   const rounded = Math.round(amount * 100) / 100;
@@ -168,22 +170,6 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
   }
 
   const teamCount = db.teams.filter((t) => t.leagueId === league.id).length;
-  const openSquadTeams = leagueTeams.filter((team) => {
-    const hasOpenRosterRequest = (db.rosterOpenings || []).some(
-      (opening) =>
-        opening.teamId === team.id &&
-        opening.status === 'Open' &&
-        (opening.playersNeeded ?? 1) - (opening.playersJoined ?? (opening.filledByPlayerId ? 1 : 0)) > 0
-    );
-    const remainingGames = db.matches.filter(
-      (match) =>
-        match.leagueId === league.id &&
-        match.status === 'Scheduled' &&
-        (match.stage === 'Regular' || match.stage === 'Group') &&
-        (match.homeTeamId === team.id || match.awayTeamId === team.id)
-    ).length;
-    return hasOpenRosterRequest && remainingGames >= 4;
-  });
   const prizeInfo = computeDynamicPrizeDisplay(league, teamCount);
   const transferOpen =
     !league.rosterLocked &&
@@ -257,8 +243,7 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
           </div>
         </div>
 
-        {section !== 'teams' && (
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-emerald-500/20 bg-[#090D12] px-4 py-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-emerald-500/20 bg-[#090D12] px-4 py-3">
           <div className="text-xs text-slate-300">
             <span className="font-semibold text-white">Player-Managed Teams:</span>{' '}
             Register as a Team (${league.entryFeeTeam} split evenly across players) or Free Agent (${league.entryFeeSolo} self / ${league.entryFeeSolo * 2} w/ friend).
@@ -274,11 +259,11 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setSection('teams')}
+              onClick={() => onOpenMarket('roster', league.id)}
               className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#111821] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-white/5 cursor-pointer"
             >
-              <Link2 className="h-3.5 w-3.5 text-emerald-400" />
-              <span>Open Squad Roster ({openSquadTeams.length})</span>
+              <ArrowLeftRight className="h-3.5 w-3.5 text-emerald-400" />
+              <span>Roster Invites in Player Market</span>
             </button>
             <button
               type="button"
@@ -289,8 +274,7 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
               <span>Free Agent (${league.entryFeeSolo})</span>
             </button>
           </div>
-          </div>
-        )}
+        </div>
 
         {/* Sub-Navigation */}
         <div className="flex items-center gap-2 overflow-x-auto pt-2 border-t border-white/10">
@@ -299,7 +283,6 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
             { id: 'schedule' as const, label: 'Schedule & Scores', icon: <Calendar className="h-4 w-4" /> },
             { id: 'bracket' as const, label: 'Playoff Bracket', icon: <GitBranch className="h-4 w-4" /> },
             { id: 'ticker' as const, label: 'Transfer Ticker', icon: <ArrowLeftRight className="h-4 w-4" /> },
-            { id: 'teams' as const, label: `Open Squad Roster (${openSquadTeams.length})`, icon: <Users className="h-4 w-4" /> },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -342,7 +325,7 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
             </div>
             <button
               type="button"
-              onClick={onOpenMarket}
+              onClick={() => onOpenMarket()}
               className="min-h-[38px] rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-1.5 text-xs font-semibold text-amber-300 hover:bg-amber-400/20 cursor-pointer self-start sm:self-auto"
             >
               Open Transfer & Sub Market
@@ -509,123 +492,6 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
               </table>
             </div>
           )}
-        </div>
-      )}
-
-      {section === 'teams' && (
-        <div className="space-y-6">
-          <div className="rounded-2xl border border-white/10 bg-[#111821] overflow-hidden">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-5 py-4 border-b border-white/10">
-              <div>
-                <h3 className="font-display text-xl font-bold text-white">
-                  Open Squad Roster ({openSquadTeams.length})
-                </h3>
-                <p className="text-xs text-slate-400">
-                  Showing only squads that are still looking for players in {league.name}.
-                </p>
-              </div>
-            </div>
-
-            {openSquadTeams.length === 0 ? (
-              <div className="p-8 text-center text-xs text-slate-400">
-                No squads need players right now.
-              </div>
-            ) : (
-              <div className="divide-y divide-white/10">
-                {openSquadTeams.map((tm) => {
-                    const teamPlayers = db.players.filter((p) => p.teamId === tm.id);
-                    const caps = getEffectiveTeamCaps(tm, league);
-                    const maleCnt = teamPlayers.filter((p) => (p.gender || 'Male') === 'Male').length;
-                    const femaleCnt = teamPlayers.filter((p) => p.gender === 'Female').length;
-                    const balanceDue = Math.max(0, tm.totalFee - tm.amountPaid);
-                    const openRosterRequests = (db.rosterOpenings || []).filter(
-                      (opening) =>
-                        opening.teamId === tm.id &&
-                        opening.status === 'Open' &&
-                        (opening.playersNeeded ?? 1) -
-                          (opening.playersJoined ?? (opening.filledByPlayerId ? 1 : 0)) > 0
-                    );
-                    const postedSpotCount = openRosterRequests.reduce(
-                      (total, opening) =>
-                        total +
-                        Math.max(
-                          0,
-                          (opening.playersNeeded ?? 1) -
-                            (opening.playersJoined ?? (opening.filledByPlayerId ? 1 : 0))
-                        ),
-                      0
-                    );
-                    return (
-                      <div
-                        key={tm.id}
-                        className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-white/[0.02]"
-                      >
-                        <div className="space-y-1">
-                          <div className="flex flex-wrap items-center gap-2.5">
-                            <span
-                              className="h-3 w-3 rounded-sm shrink-0"
-                              style={{ backgroundColor: tm.kitColor }}
-                            />
-                            <span className="font-display text-lg font-bold text-white">
-                              {tm.name}
-                            </span>
-                            <span
-                              className={`text-[11px] font-bold px-2 py-0.5 rounded ${
-                                (tm.registrationStatus === 'Complete' || balanceDue === 0)
-                                  ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                                  : 'bg-amber-400/15 text-amber-300 border border-amber-400/30'
-                              }`}
-                            >
-                              {tm.registrationStatus === 'Complete' || balanceDue === 0
-                                ? 'Registration Complete'
-                                : 'Pending Payment'}
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-400">
-                            <span>Captain: {tm.captainName}</span>
-                            <span aria-hidden="true">·</span>
-                            <span className="font-mono-num text-slate-200">
-                              Roster: {teamPlayers.length}/{caps.rosterCap}
-                            </span>
-                            <span aria-hidden="true">·</span>
-                            <span className="font-semibold text-emerald-300">
-                              {postedSpotCount} open roster spot(s) · captain invitation required
-                            </span>
-                            {league.division === 'Co-Ed' && (
-                              <>
-                                <span aria-hidden="true">·</span>
-                                <span className="font-mono-num text-amber-300">
-                                  {maleCnt}/{caps.maleCap}M · {femaleCnt}/{caps.femaleCap}F
-                                </span>
-                              </>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            onClick={onOpenMarket}
-                            className="min-h-[38px] rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
-                          >
-                            View Roster Request
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onOpenClubhouse(tm.id, tm.captainId)}
-                            className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
-                          >
-                            <Shield className="h-3.5 w-3.5" />
-                            <span>Manage Team (Clubhouse)</span>
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-              </div>
-            )}
-          </div>
-
         </div>
       )}
 
@@ -912,7 +778,7 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
             </h2>
             <button
               type="button"
-              onClick={onOpenMarket}
+              onClick={() => onOpenMarket()}
               className="text-xs font-semibold text-emerald-400 hover:text-emerald-300 cursor-pointer"
             >
               Go to Market & Sub Board →
