@@ -132,7 +132,7 @@ export interface Team {
   paymentMode: 'full' | 'split';
   isConfirmed?: boolean;
   seasonFeeSettled?: boolean;
-  captainClerkUserId?: string;
+  captainAccountId?: string;
   captainSetupSessionId?: string;
   stripeCustomerId?: string;
   stripePaymentMethodId?: string;

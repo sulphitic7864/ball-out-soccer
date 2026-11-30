@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { SignInButton } from '@clerk/react';
+import { SignInButton, useAppAuth } from '../auth/AuthProvider.tsx';
 import { Check, Mail, X } from 'lucide-react';
-import { useAppAuth } from '../auth/AuthProvider.tsx';
 import type { LeagueDatabase, TeamInvite } from '../types.ts';
 
 interface TeamRegistrationInvitesProps {

@@ -19,14 +19,18 @@ View your app in AI Studio: https://ai.studio/apps/ee4e09f7-f6df-471f-a30d-9f0ae
 3. Run the app:
    `npm run dev`
 
+## Database and account setup
+
+The app uses MariaDB for persistent league state and user accounts. Create the database and database user in Hosting.com first, then set `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD` in the app's environment. On startup, the server creates `ball_out_state`, `ball_out_users`, and `ball_out_auth_sessions` if they do not exist. The app user needs `SELECT`, `INSERT`, `UPDATE`, `DELETE`, and `CREATE` privileges. League data remains in the existing JSON state format inside `ball_out_state`; accounts and sessions are separate tables.
+
+New users register with an email and password, then verify their email using a code delivered by Resend. Passwords are stored as scrypt hashes and account sessions are stored as hashed random tokens. Set `ADMIN_EMAILS` to a comma-separated list of administrator email addresses; only accounts with those emails can use admin-only season payment actions.
+
 ## Secure Team Registration
 
-Team registration, paid roster invitations, and season-balance collection use Clerk, Resend, Stripe, and persistent PostgreSQL. Copy the placeholders from `.env.example` into your local environment or Vercel project settings; never commit live credentials.
+Team registration, paid roster invitations, and season-balance collection use the database accounts, Resend, and Stripe. Copy the placeholders from `.env.example` into your local environment or Hosting.com app settings; never commit live credentials.
 
-- Set `VITE_CLERK_PUBLISHABLE_KEY` for the frontend and `CLERK_SECRET_KEY` for the server. Configure Clerk’s allowed origins and sign-in options for the deployed app.
 - Set `RESEND_API_KEY` and a verified `RESEND_FROM_EMAIL` to deliver team invitations.
 - Set `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, and `STRIPE_CURRENCY`. Register `https://YOUR_DOMAIN/api/webhooks/stripe` in Stripe and subscribe to `checkout.session.completed`.
-- Set `APP_URL` to the canonical deployed URL and `POSTGRES_URL` to a persistent PostgreSQL connection. Vercel deployments without PostgreSQL remain read-only.
-- Set `CLERK_ADMIN_USER_IDS` to a comma-separated allowlist of Clerk user IDs. Only these users can invoke **Start Season & Collect Balances**; the admin PIN alone cannot authorize charges.
+- Set `APP_URL` to the canonical deployed URL.
 
 The captain’s Stripe Checkout session saves a payment method without charging it. Invited players pay their assigned roster share through Stripe Checkout. At season start, the allowlisted admin action charges only the remaining balance for teams that meet the league’s configured minimum roster size. Stripe webhook signatures are verified before payment state changes are recorded.

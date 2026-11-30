@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { SignInButton } from '@clerk/react';
+import { SignInButton, useAppAuth } from '../auth/AuthProvider.tsx';
 import {
   MessageSquare,
   Car,
@@ -23,7 +23,6 @@ import {
   Trophy,
 } from 'lucide-react';
 import type { LeagueDatabase, Player, RideRequest } from '../types.ts';
-import { useAppAuth } from '../auth/AuthProvider.tsx';
 import {
   checkPlayerMarketCooldown,
   computeMatchClockBreakdown,

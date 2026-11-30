@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { SignInButton } from '@clerk/react';
 import {
   ShieldCheck,
   Lock,
@@ -51,7 +50,7 @@ import {
   computeProfitEstimate,
   getPlayerEligibilityForMatch,
 } from '../utils/leagueHelpers.ts';
-import { useAppAuth } from '../auth/AuthProvider.tsx';
+import { SignInButton, useAppAuth } from '../auth/AuthProvider.tsx';
 
 export type AdminSection =
   | 'referee'

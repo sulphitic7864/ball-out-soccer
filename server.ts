@@ -1,11 +1,11 @@
 import dotenv from 'dotenv';
 import express from 'express';
-import { clerkClient, clerkMiddleware, getAuth } from '@clerk/express';
+import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { Pool } from 'pg';
-import type { PoolClient } from 'pg';
+import mysql from 'mysql2/promise';
+import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
 import Stripe from 'stripe';
 import { Resend } from 'resend';
 import type {
@@ -50,13 +50,15 @@ const DATA_DIR = path.join(APP_DIR, 'data');
 const DB_FILE = path.join(DATA_DIR, 'league-db.json');
 const PORT = Number(process.env.PORT) || 3000;
 const REF_PASSCODE = process.env.REF_PASSCODE || 'REF2026';
-const POSTGRES_CONNECTION_STRING = process.env.POSTGRES_URL || process.env.DATABASE_URL;
-const POSTGRES_TABLE = 'ball_out_state';
-const POSTGRES_LOCK_ID = 85172931;
+const MARIADB_CONFIGURED = Boolean(
+  process.env.DB_HOST && process.env.DB_NAME && process.env.DB_USER && process.env.DB_PASSWORD
+);
+const MARIADB_TABLE = 'ball_out_state';
+const AUTH_COOKIE_NAME = 'ball_out_session';
+const AUTH_SESSION_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
 
-let postgresPool: Pool | undefined;
-let postgresSchemaReady: Promise<void> | undefined;
-let postgresWritePending = false;
+let mariaDbPool: Pool | undefined;
+let mariaDbWritePending = false;
 
 const MARKET_COOLDOWN_MS = 72 * 60 * 60 * 1000;
 const LIFELINE_COOLDOWN_MS = 72 * 60 * 60 * 1000;
@@ -351,8 +353,8 @@ function loadDatabase(persistToFile = true): LeagueDatabase {
 }
 
 function saveDatabase(db: LeagueDatabase): void {
-  if (POSTGRES_CONNECTION_STRING) {
-    postgresWritePending = true;
+  if (MARIADB_CONFIGURED) {
+    mariaDbWritePending = true;
     return;
   }
   if (!fs.existsSync(DATA_DIR)) {
@@ -361,94 +363,126 @@ function saveDatabase(db: LeagueDatabase): void {
   fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2), 'utf-8');
 }
 
-function getPostgresPool(): Pool {
-  if (!POSTGRES_CONNECTION_STRING) {
-    throw new Error('POSTGRES_URL or DATABASE_URL must be configured.');
-  }
-  if (!postgresPool) {
-    postgresPool = new Pool({
-      connectionString: POSTGRES_CONNECTION_STRING,
-      max: 1,
-      connectionTimeoutMillis: 10000,
-    });
-  }
-  return postgresPool;
+interface StateRow extends RowDataPacket {
+  payload: string;
 }
 
-async function ensurePostgresSchema(client: PoolClient): Promise<void> {
-  if (!postgresSchemaReady) {
-    postgresSchemaReady = client
-      .query(
-        `CREATE TABLE IF NOT EXISTS ${POSTGRES_TABLE} (
-          id INTEGER PRIMARY KEY CHECK (id = 1),
-          payload JSONB NOT NULL,
-          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )`
-      )
-      .then(() => undefined)
-      .catch((error: unknown) => {
-        postgresSchemaReady = undefined;
-        throw error;
-      });
+function getMariaDbPool(): Pool {
+  if (!MARIADB_CONFIGURED) {
+    throw new Error('DB_HOST, DB_NAME, DB_USER, and DB_PASSWORD must be configured for MariaDB.');
   }
-  await postgresSchemaReady;
+  if (!mariaDbPool) {
+    mariaDbPool = mysql.createPool({
+      host: process.env.DB_HOST,
+      port: Number(process.env.DB_PORT) || 3306,
+      user: process.env.DB_USER,
+      password: process.env.DB_PASSWORD || '',
+      database: process.env.DB_NAME,
+      waitForConnections: true,
+      connectionLimit: 10,
+      queueLimit: 0,
+      timezone: 'Z',
+      charset: 'utf8mb4',
+    });
+  }
+  return mariaDbPool;
 }
 
-async function loadPostgresDatabase(
-  client: PoolClient,
-  initialState: LeagueDatabase
-): Promise<LeagueDatabase> {
-  const normalizeState = (state: LeagueDatabase): LeagueDatabase => {
-    state.leagues = (state.leagues || []).map((league) => {
-      const defaultMinimum =
-        league.format === '5v5' ? 5 : league.format === '6v6' ? 6 : league.format === '11v11' ? 11 : 7;
-      return {
-        ...league,
-        minPlayersToConfirm: Math.min(
-          Math.max(1, league.rosterMaxCap || 11),
-          Math.max(1, Math.floor(Number(league.minPlayersToConfirm) || defaultMinimum))
-        ),
-      };
-    });
-    state.stripeProcessedEventIds = state.stripeProcessedEventIds || [];
-    return state;
-  };
-  const existing = await client.query<{ payload: LeagueDatabase | string }>(
-    `SELECT payload FROM ${POSTGRES_TABLE} WHERE id = 1`
+function normalizeLeagueDatabase(state: LeagueDatabase): LeagueDatabase {
+  state.leagues = (state.leagues || []).map((league) => {
+    const defaultMinimum =
+      league.format === '5v5' ? 5 : league.format === '6v6' ? 6 : league.format === '11v11' ? 11 : 7;
+    return {
+      ...league,
+      minPlayersToConfirm: Math.min(
+        Math.max(1, league.rosterMaxCap || 11),
+        Math.max(1, Math.floor(Number(league.minPlayersToConfirm) || defaultMinimum))
+      ),
+    };
+  });
+  state.stripeProcessedEventIds = state.stripeProcessedEventIds || [];
+  return state;
+}
+
+async function ensureMariaDbSchema(pool: Pool): Promise<void> {
+  await pool.query(
+    `CREATE TABLE IF NOT EXISTS ${MARIADB_TABLE} (
+      id TINYINT UNSIGNED NOT NULL PRIMARY KEY,
+      payload LONGTEXT NOT NULL,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
   );
-  if (existing.rows[0]) {
-    return normalizeState(
-      typeof existing.rows[0].payload === 'string'
-        ? (JSON.parse(existing.rows[0].payload) as LeagueDatabase)
-        : existing.rows[0].payload
+  await pool.query(
+    `CREATE TABLE IF NOT EXISTS ball_out_users (
+      id CHAR(36) NOT NULL PRIMARY KEY,
+      email VARCHAR(254) NOT NULL UNIQUE,
+      password_hash VARCHAR(255) NOT NULL,
+      email_verified_at DATETIME NULL,
+      verification_code_hash CHAR(64) NULL,
+      verification_expires_at DATETIME NULL,
+      verification_sent_at DATETIME NULL,
+      verification_attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+      login_failed_attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+      login_locked_until DATETIME NULL,
+      role VARCHAR(16) NOT NULL DEFAULT 'user',
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
+  );
+  await pool.query(
+    `CREATE TABLE IF NOT EXISTS ball_out_auth_sessions (
+      token_hash CHAR(64) NOT NULL PRIMARY KEY,
+      user_id CHAR(36) NOT NULL,
+      expires_at DATETIME NOT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_auth_sessions_user_id (user_id),
+      INDEX idx_auth_sessions_expires_at (expires_at),
+      CONSTRAINT fk_ball_out_auth_sessions_user
+        FOREIGN KEY (user_id) REFERENCES ball_out_users(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
+  );
+  const adminEmails = (process.env.ADMIN_EMAILS || '')
+    .split(',')
+    .map((email) => email.trim().toLowerCase())
+    .filter(Boolean);
+  if (adminEmails.length > 0) {
+    const placeholders = adminEmails.map(() => '?').join(', ');
+    await pool.execute(
+      `UPDATE ball_out_users
+       SET role = CASE WHEN LOWER(email) IN (${placeholders}) THEN 'admin' ELSE 'user' END`,
+      adminEmails
     );
+  } else {
+    await pool.query("UPDATE ball_out_users SET role = 'user'");
   }
-
-  await client.query(
-    `INSERT INTO ${POSTGRES_TABLE} (id, payload)
-     VALUES (1, $1::jsonb)
-     ON CONFLICT (id) DO NOTHING`,
-    [JSON.stringify(initialState)]
-  );
-  const initialized = await client.query<{ payload: LeagueDatabase | string }>(
-    `SELECT payload FROM ${POSTGRES_TABLE} WHERE id = 1`
-  );
-  const payload = initialized.rows[0]?.payload;
-  if (!payload) {
-    throw new Error('Postgres league state could not be initialized.');
-  }
-  return normalizeState(typeof payload === 'string' ? (JSON.parse(payload) as LeagueDatabase) : payload);
+  await pool.query('DELETE FROM ball_out_auth_sessions WHERE expires_at <= UTC_TIMESTAMP()');
 }
 
-async function persistPostgresDatabase(
-  client: PoolClient,
-  db: LeagueDatabase
-): Promise<void> {
-  await client.query(
-    `INSERT INTO ${POSTGRES_TABLE} (id, payload, updated_at)
-     VALUES (1, $1::jsonb, NOW())
-     ON CONFLICT (id)
-     DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()`,
+async function initializeMariaDbState(pool: Pool): Promise<LeagueDatabase> {
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    await connection.execute(
+      `INSERT IGNORE INTO ${MARIADB_TABLE} (id, payload) VALUES (1, ?)`,
+      [JSON.stringify(createSeedDatabase())]
+    );
+    const [rows] = await connection.query<StateRow[]>(
+      `SELECT payload FROM ${MARIADB_TABLE} WHERE id = 1 FOR UPDATE`
+    );
+    const payload = rows[0]?.payload;
+    if (!payload) throw new Error('MariaDB league state could not be initialized.');
+    await connection.commit();
+    return normalizeLeagueDatabase(JSON.parse(payload) as LeagueDatabase);
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+async function persistMariaDbState(connection: PoolConnection, db: LeagueDatabase): Promise<void> {
+  await connection.execute(
+    `UPDATE ${MARIADB_TABLE} SET payload = ?, updated_at = CURRENT_TIMESTAMP WHERE id = 1`,
     [JSON.stringify(db)]
   );
 }
@@ -483,9 +517,153 @@ function computeServerStandings(leagueId: string, db: LeagueDatabase) {
     .map((s, idx) => ({ ...s, rank: idx + 1 }));
 }
 
+interface AuthIdentity {
+  userId: string;
+  email: string;
+  role: 'user' | 'admin';
+}
+
+interface AuthIdentityRow extends RowDataPacket {
+  userId: string;
+  email: string;
+  role: 'user' | 'admin';
+}
+
+function hashAuthValue(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+function hashPassword(password: string): Promise<string> {
+  const salt = randomBytes(16).toString('hex');
+  return new Promise((resolve, reject) => {
+    scrypt(password, salt, 64, (error, derivedKey) => {
+      if (error) {
+        reject(error);
+        return;
+      }
+      resolve(`scrypt:${salt}:${derivedKey.toString('hex')}`);
+    });
+  });
+}
+
+function verifyPassword(password: string, storedHash: string): Promise<boolean> {
+  const [algorithm, salt, expectedHex] = storedHash.split(':');
+  if (algorithm !== 'scrypt' || !salt || !expectedHex || !/^[a-f0-9]{128}$/i.test(expectedHex)) {
+    return Promise.resolve(false);
+  }
+  return new Promise((resolve, reject) => {
+    scrypt(password, salt, 64, (error, derivedKey) => {
+      if (error) {
+        reject(error);
+        return;
+      }
+      const expected = Buffer.from(expectedHex, 'hex');
+      resolve(expected.length === derivedKey.length && timingSafeEqual(expected, derivedKey));
+    });
+  });
+}
+
+function getSessionTokenFromRequest(req: express.Request, allowCookie = false): string | null {
+  const authorization = req.header('authorization');
+  if (authorization?.startsWith('Bearer ')) {
+    return authorization.slice('Bearer '.length).trim() || null;
+  }
+  if (!allowCookie) return null;
+  const cookie = req.header('cookie')
+    ?.split(';')
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(`${AUTH_COOKIE_NAME}=`));
+  return cookie ? decodeURIComponent(cookie.slice(AUTH_COOKIE_NAME.length + 1)) : null;
+}
+
+function setSessionCookie(res: express.Response, token: string): void {
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  res.setHeader(
+    'Set-Cookie',
+    `${AUTH_COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${AUTH_SESSION_DURATION_MS / 1000}${secure}`
+  );
+}
+
+function clearSessionCookie(res: express.Response): void {
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  res.setHeader(
+    'Set-Cookie',
+    `${AUTH_COOKIE_NAME}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0${secure}`
+  );
+}
+
+function isAdminEmail(email: string): boolean {
+  const allowedEmails = (process.env.ADMIN_EMAILS || '')
+    .split(',')
+    .map((entry) => entry.trim().toLowerCase())
+    .filter(Boolean);
+  return allowedEmails.includes(email.toLowerCase());
+}
+
+async function findSessionIdentity(token: string): Promise<AuthIdentity | null> {
+  const pool = getMariaDbPool();
+  const [rows] = await pool.execute<AuthIdentityRow[]>(
+    `SELECT users.id AS userId, users.email, users.role
+     FROM ball_out_auth_sessions
+     INNER JOIN ball_out_users AS users ON users.id = ball_out_auth_sessions.user_id
+     WHERE ball_out_auth_sessions.token_hash = ?
+       AND ball_out_auth_sessions.expires_at > UTC_TIMESTAMP()
+       AND users.email_verified_at IS NOT NULL
+     LIMIT 1`,
+    [hashAuthValue(token)]
+  );
+  const identity = rows[0];
+  if (!identity) return null;
+  return {
+    userId: identity.userId,
+    email: identity.email.toLowerCase(),
+    role: identity.role === 'admin' ? 'admin' : 'user',
+  };
+}
+
+async function createAuthSession(userId: string): Promise<string> {
+  const token = randomBytes(32).toString('base64url');
+  const expiresAt = new Date(Date.now() + AUTH_SESSION_DURATION_MS)
+    .toISOString()
+    .slice(0, 19)
+    .replace('T', ' ');
+  await getMariaDbPool().execute(
+    'INSERT INTO ball_out_auth_sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)',
+    [hashAuthValue(token), userId, expiresAt]
+  );
+  return token;
+}
+
+async function sendEmailVerification(email: string, code: string): Promise<void> {
+  if (!process.env.RESEND_API_KEY || !process.env.RESEND_FROM_EMAIL) {
+    throw new Error('Email verification is not configured. Set RESEND_API_KEY and RESEND_FROM_EMAIL.');
+  }
+  const result = await new Resend(process.env.RESEND_API_KEY).emails.send({
+    from: process.env.RESEND_FROM_EMAIL,
+    to: email,
+    subject: 'Verify your Ball Out Soccer account',
+    html: `<p>Your Ball Out Soccer verification code is:</p><p style="font-size:24px;font-weight:bold;letter-spacing:6px">${code}</p><p>This code expires in 15 minutes. If you did not request it, you can ignore this email.</p>`,
+  });
+  if (result.error) {
+    console.error('Resend failed to deliver an account verification code.', result.error);
+    throw new Error('The verification email could not be sent. Please try again later.');
+  }
+}
+
 export async function createApp() {
   const app = express();
-  let db = loadDatabase(!POSTGRES_CONNECTION_STRING);
+  if (!MARIADB_CONFIGURED && process.env.NODE_ENV === 'production' && !process.env.VERCEL) {
+    throw new Error('Configure DB_HOST, DB_NAME, DB_USER, and DB_PASSWORD for MariaDB before starting production.');
+  }
+  let db: LeagueDatabase;
+  if (MARIADB_CONFIGURED) {
+    const pool = getMariaDbPool();
+    await ensureMariaDbSchema(pool);
+    db = await initializeMariaDbState(pool);
+    console.info('MariaDB tables are ready.');
+  } else {
+    db = loadDatabase(true);
+  }
   app.use('/api/webhooks/stripe', express.raw({ type: 'application/json' }));
   app.use(express.json({ limit: '4mb' }));
   app.set('json replacer', (key: string, value: unknown) =>
@@ -493,6 +671,7 @@ export async function createApp() {
       'stripeCustomerId',
       'stripePaymentMethodId',
       'captainPaymentIntentId',
+      'captainAccountId',
       'captainClerkUserId',
       'captainSetupSessionId',
       'stripeProcessedEventIds',
@@ -502,9 +681,6 @@ export async function createApp() {
       ? undefined
       : value
   );
-  if (process.env.CLERK_SECRET_KEY) {
-    app.use(clerkMiddleware());
-  }
 
   const stripe = process.env.STRIPE_SECRET_KEY
     ? new Stripe(process.env.STRIPE_SECRET_KEY)
@@ -512,28 +688,25 @@ export async function createApp() {
   const verifiedIdentity = async (
     req: express.Request,
     res: express.Response
-  ): Promise<{ userId: string; email: string } | null> => {
-    if (!process.env.CLERK_SECRET_KEY) {
+  ): Promise<AuthIdentity | null> => {
+    if (!MARIADB_CONFIGURED) {
       res.status(503).json({ error: 'Authentication is not configured on this server.' });
       return null;
     }
-    const { userId } = getAuth(req);
-    if (!userId) {
+    const token = getSessionTokenFromRequest(req);
+    if (!token) {
       res.status(401).json({ error: 'Sign in with a verified email address to continue.' });
       return null;
     }
     try {
-      const user = await clerkClient.users.getUser(userId);
-      const primaryEmail = user.emailAddresses.find(
-        (address) => address.id === user.primaryEmailAddressId
-      );
-      if (!primaryEmail || primaryEmail.verification?.status !== 'verified') {
-        res.status(403).json({ error: 'Verify your primary email address to continue.' });
+      const identity = await findSessionIdentity(token);
+      if (!identity) {
+        res.status(401).json({ error: 'Your sign-in session has expired. Sign in again.' });
         return null;
       }
-      return { userId, email: primaryEmail.emailAddress.toLowerCase() };
+      return identity;
     } catch (error) {
-      console.error('Unable to verify the signed-in Clerk account.', error);
+      console.error('Unable to verify the database account session.', error);
       res.status(503).json({ error: 'Could not verify your account right now.' });
       return null;
     }
@@ -617,37 +790,320 @@ export async function createApp() {
   });
   const appBaseUrl = () => (process.env.APP_URL || 'http://localhost:3000').replace(/\/+$/, '');
 
-  if (!POSTGRES_CONNECTION_STRING && process.env.VERCEL) {
-    app.use('/api', (req, res, next) => {
-      if (req.method === 'GET' || req.method === 'HEAD') {
-        next();
-        return;
+  app.post('/api/auth/register', async (req, res) => {
+    if (!MARIADB_CONFIGURED) {
+      return res.status(503).json({ error: 'Database authentication is not configured.' });
+    }
+    const { email, password } = req.body as { email?: string; password?: string };
+    const normalizedEmail = email?.trim().toLowerCase();
+    if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      return res.status(400).json({ error: 'Enter a valid email address.' });
+    }
+    if (!password || password.length < 12 || password.length > 128) {
+      return res.status(400).json({ error: 'Use a password between 12 and 128 characters.' });
+    }
+    if (!process.env.RESEND_API_KEY || !process.env.RESEND_FROM_EMAIL) {
+      return res.status(503).json({ error: 'Email verification is not configured on this server.' });
+    }
+
+    try {
+      const pool = getMariaDbPool();
+      const [existingUsers] = await pool.execute<RowDataPacket[]>(
+        'SELECT id FROM ball_out_users WHERE email = ? LIMIT 1',
+        [normalizedEmail]
+      );
+      if (existingUsers.length > 0) {
+        return res.status(409).json({ error: 'An account with this email already exists. Sign in or request another verification code.' });
       }
-      if (req.method === 'POST' && req.path === '/auth/verify') {
+
+      const userId = randomBytes(16).toString('hex');
+      const code = String(randomInt(100000, 1000000));
+      const passwordHash = await hashPassword(password);
+      await pool.execute(
+        `INSERT INTO ball_out_users
+          (id, email, password_hash, verification_code_hash, verification_expires_at, verification_sent_at, role)
+         VALUES (?, ?, ?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 15 MINUTE), UTC_TIMESTAMP(), ?)`,
+        [
+          userId,
+          normalizedEmail,
+          passwordHash,
+          hashAuthValue(code),
+          isAdminEmail(normalizedEmail) ? 'admin' : 'user',
+        ]
+      );
+      try {
+        await sendEmailVerification(normalizedEmail, code);
+      } catch (error) {
+        console.error('Unable to deliver the account verification email.', error);
+        return res.status(502).json({
+          error: error instanceof Error ? error.message : 'The verification email could not be sent.',
+        });
+      }
+      return res.status(201).json({
+        ok: true,
+        email: normalizedEmail,
+        message: 'Enter the verification code sent to your email.',
+      });
+    } catch (error) {
+      console.error('Unable to create a database account.', error);
+      return res.status(503).json({ error: 'Unable to create your account right now. Please try again.' });
+    }
+  });
+
+  app.post('/api/auth/resend-verification', async (req, res) => {
+    if (!MARIADB_CONFIGURED) {
+      return res.status(503).json({ error: 'Database authentication is not configured.' });
+    }
+    const normalizedEmail = String(req.body?.email || '').trim().toLowerCase();
+    if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      return res.status(400).json({ error: 'Enter a valid email address.' });
+    }
+    try {
+      const pool = getMariaDbPool();
+      const [rows] = await pool.execute<RowDataPacket[]>(
+        `SELECT id, email_verified_at,
+                verification_sent_at > DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 MINUTE) AS recently_sent
+         FROM ball_out_users WHERE email = ? LIMIT 1`,
+        [normalizedEmail]
+      );
+      const account = rows[0] as
+        | (RowDataPacket & { id: string; email_verified_at: Date | null; recently_sent: number })
+        | undefined;
+      if (!account || account.email_verified_at) {
+        return res.json({ ok: true, message: 'If that account needs verification, a code has been sent.' });
+      }
+      if (account.recently_sent) {
+        return res.status(429).json({ error: 'Wait one minute before requesting another verification code.' });
+      }
+
+      const code = String(randomInt(100000, 1000000));
+      await pool.execute(
+        `UPDATE ball_out_users
+         SET verification_code_hash = ?,
+             verification_expires_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 15 MINUTE),
+             verification_sent_at = UTC_TIMESTAMP(),
+             verification_attempts = 0
+         WHERE id = ?`,
+        [hashAuthValue(code), account.id]
+      );
+      await sendEmailVerification(normalizedEmail, code);
+      return res.json({ ok: true, message: 'If that account needs verification, a code has been sent.' });
+    } catch (error) {
+      console.error('Unable to resend the account verification email.', error);
+      return res.status(503).json({ error: 'Unable to send a verification code right now. Please try again.' });
+    }
+  });
+
+  app.post('/api/auth/verify-email', async (req, res) => {
+    if (!MARIADB_CONFIGURED) {
+      return res.status(503).json({ error: 'Database authentication is not configured.' });
+    }
+    const normalizedEmail = String(req.body?.email || '').trim().toLowerCase();
+    const code = String(req.body?.code || '').trim();
+    if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) || !/^\d{6}$/.test(code)) {
+      return res.status(400).json({ error: 'Enter the email address and six-digit verification code.' });
+    }
+    try {
+      const pool = getMariaDbPool();
+      const [rows] = await pool.execute<RowDataPacket[]>(
+        `SELECT id, email, verification_code_hash, verification_attempts,
+                verification_expires_at > UTC_TIMESTAMP() AS code_is_valid
+         FROM ball_out_users
+         WHERE email = ? AND email_verified_at IS NULL
+         LIMIT 1`,
+        [normalizedEmail]
+      );
+      const account = rows[0] as
+        | (RowDataPacket & {
+            id: string;
+            email: string;
+            verification_code_hash: string | null;
+            verification_attempts: number;
+            code_is_valid: number;
+          })
+        | undefined;
+      if (!account || !account.verification_code_hash || Number(account.verification_attempts) >= 5) {
+        return res.status(400).json({ error: 'That code is invalid or expired. Request a new one and try again.' });
+      }
+      const providedHash = Buffer.from(hashAuthValue(code), 'hex');
+      const savedHash = account.verification_code_hash
+        ? Buffer.from(account.verification_code_hash, 'hex')
+        : Buffer.alloc(0);
+      if (
+        !account.code_is_valid ||
+        providedHash.length !== savedHash.length ||
+        !timingSafeEqual(providedHash, savedHash)
+      ) {
+        await pool.execute(
+          'UPDATE ball_out_users SET verification_attempts = verification_attempts + 1 WHERE id = ?',
+          [account.id]
+        );
+        return res.status(400).json({ error: 'That code is invalid or expired. Request a new one and try again.' });
+      }
+
+      await pool.execute(
+        `UPDATE ball_out_users
+         SET email_verified_at = UTC_TIMESTAMP(),
+             verification_code_hash = NULL,
+             verification_expires_at = NULL,
+             verification_attempts = 0
+         WHERE id = ? AND email_verified_at IS NULL`,
+        [account.id]
+      );
+      const token = await createAuthSession(account.id);
+      setSessionCookie(res, token);
+      return res.json({
+        ok: true,
+        token,
+        user: { id: account.id, email: account.email, emailVerified: true },
+      });
+    } catch (error) {
+      console.error('Unable to verify the database account email.', error);
+      return res.status(503).json({ error: 'Unable to verify your account right now. Please try again.' });
+    }
+  });
+
+  app.post('/api/auth/sign-in', async (req, res) => {
+    if (!MARIADB_CONFIGURED) {
+      return res.status(503).json({ error: 'Database authentication is not configured.' });
+    }
+    const normalizedEmail = String(req.body?.email || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
+    if (!normalizedEmail || !password || password.length > 128) {
+      return res.status(400).json({ error: 'Enter your email and password.' });
+    }
+    try {
+      const [rows] = await getMariaDbPool().execute<RowDataPacket[]>(
+        `SELECT id, email, password_hash, email_verified_at, role,
+                login_failed_attempts,
+                login_locked_until > UTC_TIMESTAMP() AS is_locked,
+                login_locked_until IS NOT NULL AND login_locked_until <= UTC_TIMESTAMP() AS lock_expired
+         FROM ball_out_users WHERE email = ? LIMIT 1`,
+        [normalizedEmail]
+      );
+      const account = rows[0] as
+        | (RowDataPacket & {
+            id: string;
+            email: string;
+            password_hash: string;
+            email_verified_at: Date | null;
+            role: string;
+            login_failed_attempts: number;
+            is_locked: number;
+            lock_expired: number;
+          })
+        | undefined;
+      if (account && Number(account.is_locked)) {
+        return res.status(429).json({ error: 'Too many unsuccessful attempts. Try again in 15 minutes.' });
+      }
+      const passwordMatches = account
+        ? await verifyPassword(password, account.password_hash)
+        : await verifyPassword(password, 'scrypt:invalid:'.padEnd(143, '0'));
+      if (!account || !passwordMatches) {
+        if (account) {
+          const attempts = Number(account.lock_expired) ? 1 : Number(account.login_failed_attempts) + 1;
+          await getMariaDbPool().execute(
+            `UPDATE ball_out_users
+             SET login_failed_attempts = ?,
+                 login_locked_until = IF(? >= 10, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 15 MINUTE), NULL)
+             WHERE id = ?`,
+            [attempts, attempts, account.id]
+          );
+        }
+        return res.status(401).json({ error: 'Email or password is incorrect.' });
+      }
+      if (!account.email_verified_at) {
+        return res.status(403).json({
+          error: 'Verify your email address before signing in.',
+          verificationRequired: true,
+          email: account.email,
+        });
+      }
+
+      await getMariaDbPool().execute(
+        'UPDATE ball_out_users SET login_failed_attempts = 0, login_locked_until = NULL WHERE id = ?',
+        [account.id]
+      );
+      const token = await createAuthSession(account.id);
+      setSessionCookie(res, token);
+      return res.json({
+        ok: true,
+        token,
+        user: { id: account.id, email: account.email, emailVerified: true },
+      });
+    } catch (error) {
+      console.error('Unable to sign in to the database account.', error);
+      return res.status(503).json({ error: 'Unable to sign in right now. Please try again.' });
+    }
+  });
+
+  app.get('/api/auth/session', async (req, res) => {
+    if (!MARIADB_CONFIGURED) {
+      return res.status(503).json({ configured: false, error: 'Database authentication is not configured.' });
+    }
+    const token = getSessionTokenFromRequest(req, true);
+    if (!token) return res.json({ configured: true, user: null });
+    try {
+      const identity = await findSessionIdentity(token);
+      if (!identity) {
+        clearSessionCookie(res);
+        return res.json({ configured: true, user: null });
+      }
+      return res.json({
+        configured: true,
+        token,
+        user: { id: identity.userId, email: identity.email, emailVerified: true },
+      });
+    } catch (error) {
+      console.error('Unable to restore the database account session.', error);
+      return res.status(503).json({ configured: false, error: 'Unable to load your account right now.' });
+    }
+  });
+
+  app.post('/api/auth/sign-out', async (req, res) => {
+    const token = getSessionTokenFromRequest(req, true);
+    try {
+      if (MARIADB_CONFIGURED && token) {
+        await getMariaDbPool().execute('DELETE FROM ball_out_auth_sessions WHERE token_hash = ?', [hashAuthValue(token)]);
+      }
+      clearSessionCookie(res);
+      return res.json({ ok: true });
+    } catch (error) {
+      console.error('Unable to sign out of the database account.', error);
+      return res.status(503).json({ error: 'Unable to sign out right now. Please try again.' });
+    }
+  });
+
+  if (!MARIADB_CONFIGURED && process.env.VERCEL) {
+    app.use('/api', (req, res, next) => {
+      if (req.method === 'GET' || req.method === 'HEAD' || req.path.startsWith('/auth/')) {
         next();
         return;
       }
       res.status(503).json({
-        error: 'This demo deployment is read-only. Connect Postgres to save changes.',
+        error: 'This demo deployment is read-only. Connect MariaDB to save changes.',
       });
     });
   }
 
-  if (POSTGRES_CONNECTION_STRING) {
+  if (MARIADB_CONFIGURED) {
     app.use('/api', async (_req, res, next) => {
-      let client: PoolClient | undefined;
+      let client: PoolConnection | undefined;
       let transactionOpen = false;
       let released = false;
       const finishTransaction = async (commit: boolean) => {
         if (!client || released) return;
         try {
           if (transactionOpen) {
-            await client.query(commit ? 'COMMIT' : 'ROLLBACK');
+            if (commit && mariaDbWritePending) {
+              await persistMariaDbState(client, db);
+            }
+            await (commit ? client.commit() : client.rollback());
             transactionOpen = false;
           }
         } catch (error) {
           released = true;
-          client.release(true);
+          client.destroy();
           throw error;
         }
         released = true;
@@ -655,46 +1111,44 @@ export async function createApp() {
       };
 
       try {
-        client = await getPostgresPool().connect();
-        await ensurePostgresSchema(client);
-        await client.query('BEGIN');
+        client = await getMariaDbPool().getConnection();
+        await client.beginTransaction();
         transactionOpen = true;
-        await client.query('SELECT pg_advisory_xact_lock($1::bigint)', [POSTGRES_LOCK_ID]);
-        db = await loadPostgresDatabase(client, db);
-        postgresWritePending = false;
+        const [rows] = await client.query<StateRow[]>(
+          `SELECT payload FROM ${MARIADB_TABLE} WHERE id = 1 FOR UPDATE`
+        );
+        if (!rows[0]?.payload) throw new Error('MariaDB league state is missing.');
+        db = normalizeLeagueDatabase(JSON.parse(rows[0].payload) as LeagueDatabase);
+        mariaDbWritePending = false;
 
-        const activeClient = client;
         const sendJson = res.json.bind(res);
         let responseStarted = false;
         res.once('finish', () => {
           void finishTransaction(false).catch((error: unknown) =>
-            console.error('Failed to close the Postgres request transaction.', error)
+            console.error('Failed to close the MariaDB request transaction.', error)
           );
         });
         res.once('close', () => {
           if (!res.writableEnded) {
             void finishTransaction(false).catch((error: unknown) =>
-              console.error('Failed to roll back the disconnected Postgres request.', error)
+              console.error('Failed to roll back the disconnected MariaDB request.', error)
             );
           }
         });
         res.json = (body: unknown) => {
           if (responseStarted) return res;
           responseStarted = true;
-          const shouldPersist = postgresWritePending;
-          postgresWritePending = false;
           void (async () => {
-            if (shouldPersist) {
-              await persistPostgresDatabase(activeClient, db);
-            }
             await finishTransaction(true);
+            mariaDbWritePending = false;
             sendJson(body);
           })().catch(async (error: unknown) => {
-            console.error('Failed to persist league state to Postgres.', error);
+            console.error('Failed to persist league state to MariaDB.', error);
+            mariaDbWritePending = false;
             try {
               await finishTransaction(false);
             } catch (rollbackError) {
-              console.error('Failed to roll back the Postgres request transaction.', rollbackError);
+              console.error('Failed to roll back the MariaDB request transaction.', rollbackError);
             }
             if (!res.headersSent) {
               res.status(500);
@@ -705,11 +1159,12 @@ export async function createApp() {
         };
         next();
       } catch (error) {
-        console.error('Unable to connect to the Postgres league database.', error);
+        mariaDbWritePending = false;
+        console.error('Unable to connect to the MariaDB league database.', error);
         try {
           await finishTransaction(false);
         } catch (rollbackError) {
-          console.error('Failed to roll back the Postgres request transaction.', rollbackError);
+          console.error('Failed to roll back the MariaDB request transaction.', rollbackError);
         }
         res.status(503).json({ error: 'League database is unavailable.' });
       }
@@ -751,7 +1206,7 @@ export async function createApp() {
           if (
             !team ||
             !setupIntentId ||
-            team.captainClerkUserId !== metadata.captainUserId ||
+            team.captainAccountId !== metadata.captainAccountId ||
             team.stripeCustomerId !== sessionCustomerId
           ) {
             throw new Error('Stripe setup session is missing its team or setup intent.');
@@ -906,7 +1361,7 @@ export async function createApp() {
     );
     const league = db.leagues.find((entry) => entry.id === team?.leagueId);
     if (!team || !opening || !league) return res.status(404).json({ error: 'Team, league, or roster request not found.' });
-    if (team.captainClerkUserId !== identity.userId || !team.stripeCustomerId) {
+    if (team.captainAccountId !== identity.userId || !team.stripeCustomerId) {
       return res.status(403).json({ error: 'Only this team’s verified captain can invite players to its paid roster.' });
     }
     if (team.amountPaid < team.totalFee) {
@@ -1060,7 +1515,7 @@ export async function createApp() {
     if (!paymentClient) return;
     const team = db.teams.find((entry) => entry.id === req.params.id);
     if (!team) return res.status(404).json({ error: 'Team not found.' });
-    if (team.captainClerkUserId !== identity.userId || !team.stripeCustomerId) {
+    if (team.captainAccountId !== identity.userId || !team.stripeCustomerId) {
       return res.status(403).json({ error: 'Only this team’s verified captain can set up its payment method.' });
     }
     if (team.seasonFeeSettled || team.totalFee <= team.amountPaid) {
@@ -1086,13 +1541,13 @@ export async function createApp() {
         metadata: {
           purpose: 'captain_payment_method',
           teamId: team.id,
-          captainUserId: identity.userId,
+          captainAccountId: identity.userId,
         },
         setup_intent_data: {
           metadata: {
             purpose: 'captain_payment_method',
             teamId: team.id,
-            captainUserId: identity.userId,
+            captainAccountId: identity.userId,
           },
         },
         success_url: `${appBaseUrl()}/programs?teamPaymentSetup=success`,
@@ -1261,11 +1716,7 @@ export async function createApp() {
   app.post('/api/admin/leagues/:id/charge-team-balances', async (req, res) => {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
-    const adminIds = (process.env.CLERK_ADMIN_USER_IDS || '')
-      .split(',')
-      .map((id) => id.trim())
-      .filter(Boolean);
-    if (!adminIds.includes(identity.userId)) {
+    if (identity.role !== 'admin') {
       return res.status(403).json({ error: 'This account is not authorized to start league payments.' });
     }
     const paymentClient = requireStripe(res);
@@ -1773,7 +2224,7 @@ export async function createApp() {
     if (!team) return res.status(404).json({ error: 'Team not found' });
     const protectedFields = [
       'amountPaid',
-      'captainClerkUserId',
+      'captainAccountId',
       'captainPaymentIntentId',
       'captainRefundedAmount',
       'captainSetupSessionId',
@@ -2060,7 +2511,7 @@ export async function createApp() {
       paymentMode: paymentMode === 'full' ? 'full' : 'split',
       isConfirmed: false,
       seasonFeeSettled: totalFee === 0,
-      captainClerkUserId: identity.userId,
+      captainAccountId: identity.userId,
       registrationStatus: totalFee === 0 ? 'Complete' : 'Pending Payment',
       registrationCompletedAt: totalFee === 0 ? nowIso : undefined,
     };
@@ -2123,7 +2574,7 @@ export async function createApp() {
         const customer = await paymentClient.customers.create({
           email: identity.email,
           name: captainName.trim(),
-          metadata: { teamId, leagueId, captainUserId: identity.userId },
+          metadata: { teamId, leagueId, captainAccountId: identity.userId },
         });
         stripeCustomerId = customer.id;
         const setupSession = await paymentClient.checkout.sessions.create({
@@ -2131,9 +2582,9 @@ export async function createApp() {
           customer: customer.id,
           allowed_payment_method_types: ['card'],
           currency: (process.env.STRIPE_CURRENCY || 'cad').toLowerCase(),
-          metadata: { purpose: 'captain_payment_method', teamId, captainUserId: identity.userId },
+          metadata: { purpose: 'captain_payment_method', teamId, captainAccountId: identity.userId },
           setup_intent_data: {
-            metadata: { purpose: 'captain_payment_method', teamId, captainUserId: identity.userId },
+            metadata: { purpose: 'captain_payment_method', teamId, captainAccountId: identity.userId },
           },
           success_url: `${appBaseUrl()}/programs?teamPaymentSetup=success`,
           cancel_url: `${appBaseUrl()}/programs?teamPaymentSetup=cancelled`,
@@ -2896,7 +3347,7 @@ export async function createApp() {
     if (team.stripeCustomerId) {
       const identity = await verifiedIdentity(req, res);
       if (!identity) return;
-      if (team.captainClerkUserId !== identity.userId) {
+      if (team.captainAccountId !== identity.userId) {
         return res.status(403).json({ error: 'Only this team’s verified captain can release roster players.' });
       }
     }
@@ -3166,7 +3617,7 @@ export async function createApp() {
     if (team.stripeCustomerId) {
       const identity = await verifiedIdentity(req, res);
       if (!identity) return;
-      if (team.captainClerkUserId !== identity.userId) {
+      if (team.captainAccountId !== identity.userId) {
         return res.status(403).json({ error: 'Only this team’s verified captain can post roster requests.' });
       }
       if (!requireStripe(res)) return;
@@ -3272,7 +3723,7 @@ export async function createApp() {
     if (team.stripeCustomerId) {
       const identity = await verifiedIdentity(req, res);
       if (!identity) return;
-      if (team.captainClerkUserId !== identity.userId) {
+      if (team.captainAccountId !== identity.userId) {
         return res.status(403).json({ error: 'Only this team’s verified captain can remove roster requests.' });
       }
     }

@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { X, Check, Copy, Users, UserPlus, Link2, BookmarkCheck, ShieldAlert, MapPin, Clock } from 'lucide-react';
-import { SignInButton } from '@clerk/react';
-import { useAppAuth } from '../auth/AuthProvider.tsx';
+import { SignInButton, useAppAuth } from '../auth/AuthProvider.tsx';
 import type { FreeAgentFriendInvite, League, LeagueDatabase, PlayerPosition, Team } from '../types.ts';
 import {
   checkDivisionGenderEligibility,
