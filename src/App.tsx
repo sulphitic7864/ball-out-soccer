@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { ShieldCheck } from 'lucide-react';
 import type { LeagueDatabase } from './types.ts';
 import { TopBar, MobileBottomBar, type AppTab } from './components/TopBar.tsx';
 import { LeagueDirectory } from './components/LeagueDirectory.tsx';
@@ -7,6 +8,7 @@ import { TransferMarket } from './components/TransferMarket.tsx';
 import { Clubhouse } from './components/Clubhouse.tsx';
 import { AdminRefDashboard, type AdminSection } from './components/AdminRefDashboard.tsx';
 import { RegistrationModal } from './components/RegistrationModal.tsx';
+import { useAppAuth } from './auth/AuthProvider.tsx';
 
 function getRouteState(): {
   tab: AppTab;
@@ -47,6 +49,7 @@ function getRouteState(): {
 }
 
 export default function App() {
+  const auth = useAppAuth();
   const initialRoute = getRouteState();
   const [db, setDb] = useState<LeagueDatabase | null>(null);
   const [loading, setLoading] = useState(true);
@@ -212,6 +215,14 @@ export default function App() {
     );
   }
 
+  if (activeTab !== 'admin' && !auth.isLoaded) {
+    return (
+      <div className="min-h-screen bg-[#090D12] text-slate-100 flex items-center justify-center">
+        <div className="text-sm text-slate-400">Checking your account…</div>
+      </div>
+    );
+  }
+
   if (loadError || !db) {
     return (
       <div className="min-h-screen bg-[#090D12] text-slate-100 flex items-center justify-center p-6">
@@ -228,6 +239,31 @@ export default function App() {
             Retry Connection
           </button>
         </div>
+      </div>
+    );
+  }
+
+  if (activeTab !== 'admin' && (!auth.isSignedIn || !auth.emailVerified)) {
+    return (
+      <div className="min-h-screen bg-[#090D12] text-slate-100 flex items-center justify-center p-6">
+        <section className="w-full max-w-md rounded-2xl border border-white/10 bg-[#111821] p-7 text-center">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-300">
+            <ShieldCheck className="h-6 w-6" />
+          </div>
+          <h1 className="mt-5 font-display text-2xl font-bold text-white">
+            Create an account to continue
+          </h1>
+          <p className="mt-2 text-sm leading-relaxed text-slate-400">
+            A verified Ball Out Soccer account is required to browse and use the website. Sign in if you already have an account, or create one to get started.
+          </p>
+          <button
+            type="button"
+            onClick={auth.openSignIn}
+            className="mt-6 min-h-11 w-full rounded-lg bg-emerald-500 px-5 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400 cursor-pointer"
+          >
+            Sign in or create account
+          </button>
+        </section>
       </div>
     );
   }
