@@ -1274,7 +1274,9 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                       onChange={(e) => setNewLeagueDivision(e.target.value as LeagueDivision)}
                       className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs text-emerald-300 font-semibold"
                     >
-                      <option value="Co-Ed">Co-Ed (Strictly Co-Ed)</option>
+                      <option value="Male">Male</option>
+                      <option value="Female">Female</option>
+                      <option value="Co-Ed">Co-Ed</option>
                     </select>
                   </div>
                   <div>
@@ -1956,11 +1958,13 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                           <div>
                             <label className="block text-[10px] text-slate-400 mb-1">Division</label>
                             <select
-                              value="Co-Ed"
-                              onChange={() => updateLeagueDraftField(lg.id, 'division', 'Co-Ed')}
+                              value={String(draft.division ?? 'Co-Ed')}
+                              onChange={(e) => updateLeagueDraftField(lg.id, 'division', e.target.value)}
                               className="w-full rounded-lg border border-white/15 bg-[#111821] px-3 py-1.5 text-emerald-300 font-semibold"
                             >
-                              <option value="Co-Ed">Co-Ed (Co-Ed Only)</option>
+                              <option value="Male">Male</option>
+                              <option value="Female">Female</option>
+                              <option value="Co-Ed">Co-Ed</option>
                             </select>
                           </div>
                           <div>
@@ -2074,26 +2078,30 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                               className="w-full rounded-lg border border-white/15 bg-[#111821] px-2.5 py-1.5 font-mono-num text-white"
                             />
                           </div>
-                          <div>
-                            <label className="block text-[10px] text-slate-400 mb-1">Co-Ed M Cap</label>
-                            <input
-                              type="number"
-                              min={0}
-                              value={Number(draft.coedMaleCap ?? 7)}
-                              onChange={(e) => updateLeagueDraftField(lg.id, 'coedMaleCap', Number(e.target.value))}
-                              className="w-full rounded-lg border border-white/15 bg-[#111821] px-2.5 py-1.5 font-mono-num text-white"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[10px] text-slate-400 mb-1">Co-Ed F Cap</label>
-                            <input
-                              type="number"
-                              min={0}
-                              value={Number(draft.coedFemaleCap ?? 4)}
-                              onChange={(e) => updateLeagueDraftField(lg.id, 'coedFemaleCap', Number(e.target.value))}
-                              className="w-full rounded-lg border border-white/15 bg-[#111821] px-2.5 py-1.5 font-mono-num text-white"
-                            />
-                          </div>
+                          {String(draft.division ?? 'Co-Ed') === 'Co-Ed' && (
+                            <>
+                              <div>
+                                <label className="block text-[10px] text-slate-400 mb-1">Co-Ed M Cap</label>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  value={Number(draft.coedMaleCap ?? 7)}
+                                  onChange={(e) => updateLeagueDraftField(lg.id, 'coedMaleCap', Number(e.target.value))}
+                                  className="w-full rounded-lg border border-white/15 bg-[#111821] px-2.5 py-1.5 font-mono-num text-white"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] text-slate-400 mb-1">Co-Ed F Cap</label>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  value={Number(draft.coedFemaleCap ?? 4)}
+                                  onChange={(e) => updateLeagueDraftField(lg.id, 'coedFemaleCap', Number(e.target.value))}
+                                  className="w-full rounded-lg border border-white/15 bg-[#111821] px-2.5 py-1.5 font-mono-num text-white"
+                                />
+                              </div>
+                            </>
+                          )}
                           <div>
                             <label className="block text-[10px] text-slate-400 mb-1">Flip Hrs Left</label>
                             <input
@@ -2456,7 +2464,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {db.leagues.map((lg) => {
+                  {db.leagues.filter((league) => league.division === 'Co-Ed').map((lg) => {
                     const linked = db.championsCup.linkedLeagueIds.includes(lg.id);
                     return (
                       <label

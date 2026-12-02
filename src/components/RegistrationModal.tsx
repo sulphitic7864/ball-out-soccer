@@ -785,14 +785,20 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
               </div>
             )}
 
-            {/* Gender Account Selector (Co-Ed 7M/4F & Auto-Flip 4M/7F Roster Caps) */}
+            {/* Account gender selects eligible single-gender programs and Co-Ed roster slots. */}
             {mode !== 'waitlist' &&
               ((mode !== 'team' && mode !== 'solo') || registrationStep === 0) && (
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#090D12] px-4 py-3">
                 <div>
                   <div className="text-xs font-semibold text-white">Player Account Gender</div>
                   <div className="text-[11px] text-slate-400">
-                    All leagues are strictly Co-Ed — enforces 7M/4F (and auto-flip 4M/7F) roster caps.
+                    {activeTargetLeague?.division === 'Male'
+                      ? 'Male division — only Male players may register.'
+                      : activeTargetLeague?.division === 'Female'
+                        ? 'Female division — only Female players may register.'
+                        : activeTargetLeague?.division === 'Co-Ed'
+                          ? 'Co-Ed division — mixed-gender rosters follow the league caps.'
+                          : 'Choose your gender to see eligible leagues.'}
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5">

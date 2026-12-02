@@ -645,7 +645,7 @@ export function computeChampionsCupSeeds(
 
   for (const lid of linkedLeagueIds) {
     const lg = leagues.find((l) => l.id === lid);
-    if (!lg) continue;
+    if (!lg || lg.division !== 'Co-Ed') continue;
     const table = computeStandings(lid, teams, matches);
     const leader = table[0];
     if (!leader) continue;
@@ -939,9 +939,15 @@ export function checkCoEdTeamCompliance(
 }
 
 export function checkDivisionGenderEligibility(
-  _division: League['division'],
-  _gender?: 'Male' | 'Female' | 'Non-Binary'
+  division: League['division'],
+  gender?: 'Male' | 'Female' | 'Non-Binary'
 ): { allowed: boolean; reason: string } {
+  if (division === 'Male' && gender !== 'Male') {
+    return { allowed: false, reason: 'Only Male players can register for this division.' };
+  }
+  if (division === 'Female' && gender !== 'Female') {
+    return { allowed: false, reason: 'Only Female players can register for this division.' };
+  }
   return { allowed: true, reason: '' };
 }
 

@@ -15,6 +15,7 @@ import type {
   FreeAgentFriendInvite,
   League,
   LeagueDatabase,
+  LeagueDivision,
   Match,
   MatchEvent,
   MatchScoreProposal,
@@ -318,7 +319,10 @@ function loadDatabase(persistToFile = true): LeagueDatabase {
           ),
           Math.max(1, rest.rosterMaxCap)
         ),
-        division: 'Co-Ed' as const,
+        division:
+          rest.division === 'Male' || rest.division === 'Female' || rest.division === 'Co-Ed'
+            ? rest.division
+            : 'Co-Ed',
       };
     });
     dbLoaded.teams = (dbLoaded.teams || []).map((t) => {
@@ -1965,6 +1969,9 @@ export async function createApp() {
     if (!body.name?.trim()) {
       return res.status(400).json({ error: 'League title is required' });
     }
+    if (body.division !== undefined && !['Male', 'Female', 'Co-Ed'].includes(body.division)) {
+      return res.status(400).json({ error: 'Choose a valid league division.' });
+    }
     if (body.competitionStructure !== undefined && !isCompetitionStructure(body.competitionStructure)) {
       return res.status(400).json({ error: 'Choose a valid competition structure.' });
     }
@@ -2058,7 +2065,7 @@ export async function createApp() {
       locationName: `${cityName}${body.region ? `, ${String(body.region).trim()}` : ''} · ${venue.name}`,
       dayOfWeek: body.dayOfWeek || 'Sunday',
       format: body.format || '7v7',
-      division: 'Co-Ed',
+      division: body.division || 'Co-Ed',
       skillLevel: body.skillLevel || 'Competitive',
       entryFeeTeam,
       entryFeeSolo,
@@ -2090,8 +2097,7 @@ export async function createApp() {
     };
     db.leagues.push(newLeague);
     if (
-      newLeague.division === 'Co-Ed' &&
-      !db.championsCup.linkedLeagueIds.includes(newLeague.id)
+      newLeague.division === 'Co-Ed' && !db.championsCup.linkedLeagueIds.includes(newLeague.id)
     ) {
       db.championsCup.linkedLeagueIds.push(newLeague.id);
     }
@@ -2102,6 +2108,7 @@ export async function createApp() {
   app.patch('/api/leagues/:id', (req, res) => {
     const league = db.leagues.find((l) => l.id === req.params.id);
     if (!league) return res.status(404).json({ error: 'League not found' });
+    const previousDivision = league.division;
     const body = req.body as Partial<League> & {
       venueName?: string;
       venueAddress?: string;
@@ -2110,6 +2117,22 @@ export async function createApp() {
       entryFeeDeposit?: number;
     };
     const updatedGameWeeks = Number(body.gameWeeks ?? league.gameWeeks);
+    if (body.division !== undefined && !['Male', 'Female', 'Co-Ed'].includes(body.division)) {
+      return res.status(400).json({ error: 'Choose a valid league division.' });
+    }
+    const updatedDivision: LeagueDivision = body.division ?? league.division;
+    if (body.division !== undefined && body.division !== league.division) {
+      const incompatiblePlayer = db.players.find(
+        (player) =>
+          player.leagueId === league.id &&
+          !checkDivisionGenderEligibility(updatedDivision, player.gender || 'Male').allowed
+      );
+      if (incompatiblePlayer) {
+        return res.status(409).json({
+          error: `Cannot change this league to ${updatedDivision} while ${incompatiblePlayer.name} is registered with an incompatible gender.`,
+        });
+      }
+    }
     const existingCompetitionStructure = league.competitionStructure ?? (league.leagueType === 'Tournament' ? 'knockout-only' : 'league-only');
     const updatedCompetitionStructure = body.competitionStructure ?? existingCompetitionStructure;
     const updatedKnockoutTeamCount = Number(body.knockoutTeamCount ?? league.knockoutTeamCount ?? 4);
@@ -2170,7 +2193,7 @@ export async function createApp() {
     } = body;
     void _ignoredDeposit;
     Object.assign(league, leagueFields, {
-      division: 'Co-Ed',
+      division: updatedDivision,
       competitionStructure: updatedCompetitionStructure,
       knockoutTeamCount: updatedKnockoutTeamCount as 2 | 4 | 8,
       rosterMaxCap: updatedRosterMax,
@@ -2243,6 +2266,15 @@ export async function createApp() {
     }
     if (league.division === 'Co-Ed' && !db.championsCup.linkedLeagueIds.includes(league.id)) {
       db.championsCup.linkedLeagueIds.push(league.id);
+    } else if (previousDivision === 'Co-Ed' && league.division !== 'Co-Ed') {
+      db.championsCup.linkedLeagueIds = db.championsCup.linkedLeagueIds.filter((id) => id !== league.id);
+      const seeds = computeChampionsCupSeeds(
+        db.championsCup.linkedLeagueIds,
+        db.leagues,
+        db.teams,
+        db.matches
+      );
+      db.championsCup.matches = generateAutoScaledCupMatches(seeds);
     }
     saveDatabase(db);
     res.json(db);
@@ -5648,7 +5680,18 @@ export async function createApp() {
   app.patch('/api/super-cup', (req, res) => {
     const body = req.body as Partial<ChampionsCupConfig>;
     const prevLinked = JSON.stringify(db.championsCup.linkedLeagueIds);
-    Object.assign(db.championsCup, body);
+    Object.assign(db.championsCup, {
+      ...body,
+      ...(Array.isArray(body.linkedLeagueIds)
+        ? {
+            linkedLeagueIds: [...new Set(
+              body.linkedLeagueIds.filter((id) =>
+                db.leagues.some((league) => league.id === id && league.division === 'Co-Ed')
+              )
+            )],
+          }
+        : {}),
+    });
     if (body.linkedLeagueIds && JSON.stringify(body.linkedLeagueIds) !== prevLinked) {
       const seeds = computeChampionsCupSeeds(
         db.championsCup.linkedLeagueIds,

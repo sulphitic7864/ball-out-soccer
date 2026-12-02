@@ -42,3 +42,7 @@ Any verified account whose email is on a player roster for either side can repor
 ## Competition phases
 
 When creating or editing a league or tournament, choose league phase only, knockout only, or league phase followed by knockouts. Knockout brackets support 2, 4, or 8 qualifying teams. For a combined competition, the highest-ranked confirmed teams qualify after every configured league-phase fixture is finalized; for a knockout-only competition, confirmed teams are seeded by name. Generate league-phase fixtures one week at a time, then use **Generate Bracket** when the league phase is complete. Knockout winners advance automatically through quarter-finals and semi-finals. Knockout scores must identify a winner; enter the shootout-adjusted score if the match is tied after play.
+
+## League divisions
+
+Administrators can create Male, Female, or Co-Ed leagues. Male and Female divisions accept registrations only from players matching that division; Co-Ed leagues retain their configured roster caps and auto-flip behavior. The Co-Ed Champions Cup only includes Co-Ed leagues.

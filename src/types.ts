@@ -1,5 +1,5 @@
 export type LeagueFormat = '5v5' | '6v6' | '7v7' | '11v11';
-export type LeagueDivision = 'Co-Ed';
+export type LeagueDivision = 'Male' | 'Female' | 'Co-Ed';
 export type SkillLevel = 'Recreational' | 'Intermediate' | 'Competitive' | 'Premier';
 export type PlayerPosition = 'GK' | 'DEF' | 'MID' | 'FWD';
 export type MarketMode = 'Swap Transfer' | '4-Game Loan' | 'Both';
