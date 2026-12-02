@@ -49,8 +49,16 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const REF_PASSCODE = process.env.REF_PASSCODE || 'REF2026';
+const LOCAL_EMAIL_VERIFICATION_FALLBACK = process.env.npm_lifecycle_event === 'dev';
+const configuredDatabaseHost = (process.env.DB_HOST || '').trim().toLowerCase();
+const allowsPasswordlessLocalDatabase =
+  process.env.NODE_ENV !== 'production' &&
+  ['localhost', '127.0.0.1', '::1'].includes(configuredDatabaseHost);
 const MARIADB_CONFIGURED = Boolean(
-  process.env.DB_HOST && process.env.DB_NAME && process.env.DB_USER && process.env.DB_PASSWORD
+  process.env.DB_HOST?.trim() &&
+    process.env.DB_NAME?.trim() &&
+    process.env.DB_USER?.trim() &&
+    (process.env.DB_PASSWORD || allowsPasswordlessLocalDatabase)
 );
 const MARIADB_TABLE = 'ball_out_state';
 const AUTH_COOKIE_NAME = 'ball_out_session';
@@ -524,26 +532,63 @@ async function createAuthSession(userId: string): Promise<string> {
   return token;
 }
 
-async function sendEmailVerification(email: string, code: string): Promise<void> {
+class VerificationEmailDeliveryError extends Error {}
+
+type VerificationDeliveryMethod = 'email' | 'local-console';
+
+function logLocalVerificationCode(email: string, code: string): VerificationDeliveryMethod {
+  console.warn('Email was not delivered. Using the local-development verification code below instead.');
+  console.info(`[LOCAL VERIFICATION CODE] ${email}: ${code}`);
+  return 'local-console';
+}
+
+async function sendEmailVerification(
+  email: string,
+  code: string
+): Promise<VerificationDeliveryMethod> {
   if (!process.env.RESEND_API_KEY || !process.env.RESEND_FROM_EMAIL) {
-    throw new Error('Email verification is not configured. Set RESEND_API_KEY and RESEND_FROM_EMAIL.');
+    if (LOCAL_EMAIL_VERIFICATION_FALLBACK) {
+      return logLocalVerificationCode(email, code);
+    }
+    throw new VerificationEmailDeliveryError(
+      'Email verification is not configured. Set RESEND_API_KEY and RESEND_FROM_EMAIL.'
+    );
   }
-  const result = await new Resend(process.env.RESEND_API_KEY).emails.send({
-    from: process.env.RESEND_FROM_EMAIL,
-    to: email,
-    subject: 'Verify your Ball Out Soccer account',
-    html: `<p>Your Ball Out Soccer verification code is:</p><p style="font-size:24px;font-weight:bold;letter-spacing:6px">${code}</p><p>This code expires in 15 minutes. If you did not request it, you can ignore this email.</p>`,
-  });
-  if (result.error) {
+  try {
+    const result = await new Resend(process.env.RESEND_API_KEY).emails.send({
+      from: process.env.RESEND_FROM_EMAIL,
+      to: email,
+      subject: 'Verify your Ball Out Soccer account',
+      html: `<p>Your Ball Out Soccer verification code is:</p><p style="font-size:24px;font-weight:bold;letter-spacing:6px">${code}</p><p>This code expires in 15 minutes. If you did not request it, you can ignore this email.</p>`,
+    });
+    if (!result.error) return 'email';
     console.error('Resend failed to deliver an account verification code.', result.error);
-    throw new Error('The verification email could not be sent. Please try again later.');
+    if (LOCAL_EMAIL_VERIFICATION_FALLBACK) {
+      return logLocalVerificationCode(email, code);
+    }
+    throw new VerificationEmailDeliveryError(
+      `The verification email could not be sent: ${result.error.message}`
+    );
+  } catch (error) {
+    if (error instanceof VerificationEmailDeliveryError) throw error;
+    console.error('Resend request failed while delivering an account verification code.', error);
+    if (LOCAL_EMAIL_VERIFICATION_FALLBACK) {
+      return logLocalVerificationCode(email, code);
+    }
+    throw new VerificationEmailDeliveryError(
+      error instanceof Error
+        ? `The verification email could not be sent: ${error.message}`
+        : 'The verification email could not be sent. Check the Resend configuration and try again.'
+    );
   }
 }
 
 export async function createApp() {
   const app = express();
   if (!MARIADB_CONFIGURED) {
-    throw new Error('Configure DB_HOST, DB_NAME, DB_USER, and DB_PASSWORD for MariaDB before starting the app.');
+    throw new Error(
+      'Configure DB_HOST, DB_NAME, and DB_USER for MariaDB. DB_PASSWORD is required except for passwordless localhost development.'
+    );
   }
   let db: LeagueDatabase;
   const pool = getMariaDbPool();
@@ -688,18 +733,37 @@ export async function createApp() {
     if (!password || password.length < 12 || password.length > 128) {
       return res.status(400).json({ error: 'Use a password between 12 and 128 characters.' });
     }
-    if (!process.env.RESEND_API_KEY || !process.env.RESEND_FROM_EMAIL) {
-      return res.status(503).json({ error: 'Email verification is not configured on this server.' });
-    }
-
     try {
       const pool = getMariaDbPool();
       const [existingUsers] = await pool.execute<RowDataPacket[]>(
-        'SELECT id FROM ball_out_users WHERE email = ? LIMIT 1',
+        'SELECT id, email_verified_at FROM ball_out_users WHERE email = ? LIMIT 1',
         [normalizedEmail]
       );
       if (existingUsers.length > 0) {
-        return res.status(409).json({ error: 'An account with this email already exists. Sign in or request another verification code.' });
+        const existingUser = existingUsers[0] as RowDataPacket & {
+          email_verified_at: Date | string | null;
+        };
+        if (!existingUser.email_verified_at) {
+          return res.status(409).json({
+            error: 'An account exists but its email is not verified. Check your inbox or resend the verification code.',
+            verificationRequired: true,
+            email: normalizedEmail,
+          });
+        }
+        return res.status(409).json({
+          error: 'An account with this email already exists. Sign in instead.',
+          signInRequired: true,
+          email: normalizedEmail,
+        });
+      }
+
+      if (
+        !LOCAL_EMAIL_VERIFICATION_FALLBACK &&
+        (!process.env.RESEND_API_KEY || !process.env.RESEND_FROM_EMAIL)
+      ) {
+        return res.status(503).json({
+          error: 'Email verification is not configured. Set RESEND_API_KEY and RESEND_FROM_EMAIL.',
+        });
       }
 
       const userId = randomBytes(16).toString('hex');
@@ -708,7 +772,7 @@ export async function createApp() {
       await pool.execute(
         `INSERT INTO ball_out_users
           (id, email, password_hash, verification_code_hash, verification_expires_at, verification_sent_at, role)
-         VALUES (?, ?, ?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 15 MINUTE), UTC_TIMESTAMP(), ?)`,
+         VALUES (?, ?, ?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 15 MINUTE), NULL, ?)`,
         [
           userId,
           normalizedEmail,
@@ -717,18 +781,28 @@ export async function createApp() {
           isAdminEmail(normalizedEmail) ? 'admin' : 'user',
         ]
       );
+      let deliveryMethod: VerificationDeliveryMethod;
       try {
-        await sendEmailVerification(normalizedEmail, code);
+        deliveryMethod = await sendEmailVerification(normalizedEmail, code);
       } catch (error) {
         console.error('Unable to deliver the account verification email.', error);
         return res.status(502).json({
           error: error instanceof Error ? error.message : 'The verification email could not be sent.',
+          verificationRequired: true,
+          email: normalizedEmail,
         });
       }
+      await pool.execute(
+        'UPDATE ball_out_users SET verification_sent_at = UTC_TIMESTAMP() WHERE id = ? AND email_verified_at IS NULL',
+        [userId]
+      );
       return res.status(201).json({
         ok: true,
         email: normalizedEmail,
-        message: 'Enter the verification code sent to your email.',
+        message:
+          deliveryMethod === 'local-console'
+            ? 'Local development: email was not sent. Enter the verification code printed in the server terminal.'
+            : 'Enter the verification code sent to your email.',
       });
     } catch (error) {
       console.error('Unable to create a database account.', error);
@@ -767,16 +841,33 @@ export async function createApp() {
         `UPDATE ball_out_users
          SET verification_code_hash = ?,
              verification_expires_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 15 MINUTE),
-             verification_sent_at = UTC_TIMESTAMP(),
              verification_attempts = 0
          WHERE id = ?`,
         [hashAuthValue(code), account.id]
       );
-      await sendEmailVerification(normalizedEmail, code);
-      return res.json({ ok: true, message: 'If that account needs verification, a code has been sent.' });
+      let deliveryMethod: VerificationDeliveryMethod;
+      try {
+        deliveryMethod = await sendEmailVerification(normalizedEmail, code);
+      } catch (error) {
+        console.error('Unable to resend the account verification email.', error);
+        return res.status(502).json({
+          error: error instanceof Error ? error.message : 'Unable to send a verification code right now. Please try again.',
+        });
+      }
+      await pool.execute(
+        'UPDATE ball_out_users SET verification_sent_at = UTC_TIMESTAMP() WHERE id = ? AND email_verified_at IS NULL',
+        [account.id]
+      );
+      return res.json({
+        ok: true,
+        message:
+          deliveryMethod === 'local-console'
+            ? 'Local development: check the server terminal for the verification code.'
+            : 'If that account needs verification, a code has been sent.',
+      });
     } catch (error) {
       console.error('Unable to resend the account verification email.', error);
-      return res.status(503).json({ error: 'Unable to send a verification code right now. Please try again.' });
+      return res.status(503).json({ error: 'Unable to resend a verification code right now. Please try again.' });
     }
   });
 

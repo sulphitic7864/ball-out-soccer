@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { Eye, EyeOff } from 'lucide-react';
 
 interface AuthState {
   configured: boolean;
@@ -9,6 +10,7 @@ interface AuthState {
   emailVerified: boolean;
   getToken: () => Promise<string | null>;
   openSignIn: () => void;
+  openRegister: () => void;
 }
 
 interface AuthUser {
@@ -24,6 +26,8 @@ interface AuthResponse {
   email?: string;
   message?: string;
   error?: string;
+  verificationRequired?: boolean;
+  signInRequired?: boolean;
 }
 
 const AuthContext = createContext<AuthState>({
@@ -33,24 +37,39 @@ const AuthContext = createContext<AuthState>({
   emailVerified: false,
   getToken: async () => null,
   openSignIn: () => undefined,
+  openRegister: () => undefined,
 });
 
 type AuthDialogMode = 'sign-in' | 'register' | 'verify';
 
 async function postAuthRequest(path: string, body: Record<string, string>): Promise<AuthResponse> {
-  const response = await fetch(path, {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  const result = (await response.json()) as AuthResponse;
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new Error('Could not reach the account service. Check that the application server is running.');
+  }
+  let result: AuthResponse;
+  try {
+    result = (await response.json()) as AuthResponse;
+  } catch {
+    throw new Error(
+      `The account service returned an invalid response (HTTP ${response.status}). Check the server logs.`
+    );
+  }
   if (!response.ok) {
     const error = new Error(result.error || 'Account request failed.') as Error & {
       verificationRequired?: boolean;
+      signInRequired?: boolean;
       email?: string;
     };
-    error.verificationRequired = (result as AuthResponse & { verificationRequired?: boolean }).verificationRequired;
+    error.verificationRequired = result.verificationRequired;
+    error.signInRequired = result.signInRequired;
     error.email = result.email;
     throw error;
   }
@@ -66,6 +85,7 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
   const [dialogMode, setDialogMode] = useState<AuthDialogMode>('sign-in');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const [verificationCode, setVerificationCode] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -97,6 +117,15 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
 
   const openSignIn = useCallback(() => {
     setDialogMode('sign-in');
+    setPasswordVisible(false);
+    setMessage('');
+    setError('');
+    setDialogOpen(true);
+  }, []);
+
+  const openRegister = useCallback(() => {
+    setDialogMode('register');
+    setPasswordVisible(false);
     setMessage('');
     setError('');
     setDialogOpen(true);
@@ -105,6 +134,7 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
   const getToken = useCallback(async () => token, [token]);
   const closeDialog = () => {
     setDialogOpen(false);
+    setPasswordVisible(false);
     setError('');
     setMessage('');
     setPassword('');
@@ -121,6 +151,7 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
         const result = await postAuthRequest('/api/auth/register', { email, password });
         setEmail(result.email || email.trim().toLowerCase());
         setPassword('');
+        setPasswordVisible(false);
         setDialogMode('verify');
         setMessage(result.message || 'Enter the verification code sent to your email.');
       } else if (dialogMode === 'verify') {
@@ -128,27 +159,45 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
           email: email.trim().toLowerCase(),
           code: verificationCode.trim(),
         });
+        if (!result.user || !result.token) {
+          throw new Error('Email verified, but your sign-in could not be completed. Please sign in.');
+        }
         setConfigured(true);
-        setUser(result.user || null);
-        setToken(result.token || null);
-        setMessage('Your email is verified and you are signed in.');
+        setUser(result.user);
+        setToken(result.token);
+        setDialogOpen(false);
+        setPassword('');
+        setVerificationCode('');
       } else {
         const result = await postAuthRequest('/api/auth/sign-in', { email, password });
+        if (!result.user || !result.token) {
+          throw new Error('Your account could not be signed in. Please try again.');
+        }
         setConfigured(true);
-        setUser(result.user || null);
-        setToken(result.token || null);
+        setUser(result.user);
+        setToken(result.token);
+        setDialogOpen(false);
         setPassword('');
-        setMessage('You are signed in.');
       }
     } catch (requestError) {
       const errorWithDetails = requestError as Error & {
         verificationRequired?: boolean;
+        signInRequired?: boolean;
         email?: string;
       };
       setError(errorWithDetails.message);
       if (errorWithDetails.verificationRequired) {
         setEmail(errorWithDetails.email || email);
+        setPassword('');
+        setPasswordVisible(false);
+        setVerificationCode('');
         setDialogMode('verify');
+      } else if (errorWithDetails.signInRequired) {
+        setEmail(errorWithDetails.email || email);
+        setPassword('');
+        setDialogMode('sign-in');
+        setError('');
+        setMessage('An account already exists with this email. Sign in to continue.');
       }
     } finally {
       setBusy(false);
@@ -202,6 +251,7 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
     emailVerified: Boolean(user?.emailVerified),
     getToken,
     openSignIn,
+    openRegister,
   };
 
   return (
@@ -252,10 +302,6 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
                   {busy ? 'Please wait…' : 'Sign out'}
                 </button>
               </div>
-            ) : !configured && isLoaded ? (
-              <p role="alert" className="text-sm text-amber-200">
-                Account sign-in is unavailable. The server needs MariaDB and email verification configured.
-              </p>
             ) : (
               <>
                 <form onSubmit={handleSubmit} className="space-y-4">
@@ -274,15 +320,30 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
                   {dialogMode !== 'verify' && (
                     <label className="block text-sm text-slate-300">
                       Password
-                      <input
-                        type="password"
-                        autoComplete={dialogMode === 'register' ? 'new-password' : 'current-password'}
-                        required
-                        minLength={dialogMode === 'register' ? 12 : undefined}
-                        value={password}
-                        onChange={(event) => setPassword(event.target.value)}
-                        className="mt-1.5 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2.5 text-white outline-none focus:border-emerald-400"
-                      />
+                      <div className="relative mt-1.5">
+                        <input
+                          type={passwordVisible ? 'text' : 'password'}
+                          autoComplete={dialogMode === 'register' ? 'new-password' : 'current-password'}
+                          required
+                          minLength={dialogMode === 'register' ? 12 : undefined}
+                          value={password}
+                          onChange={(event) => setPassword(event.target.value)}
+                          className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2.5 pr-11 text-white outline-none focus:border-emerald-400"
+                        />
+                        <button
+                          type="button"
+                          aria-label={passwordVisible ? 'Hide password' : 'Show password'}
+                          aria-pressed={passwordVisible}
+                          onClick={() => setPasswordVisible((visible) => !visible)}
+                          className="absolute inset-y-0 right-0 inline-flex w-10 items-center justify-center rounded-r-lg text-slate-400 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400"
+                        >
+                          {passwordVisible ? (
+                            <EyeOff className="h-4 w-4" aria-hidden="true" />
+                          ) : (
+                            <Eye className="h-4 w-4" aria-hidden="true" />
+                          )}
+                        </button>
+                      </div>
                       {dialogMode === 'register' && (
                         <span className="mt-1 block text-xs text-slate-500">Use at least 12 characters.</span>
                       )}
@@ -330,6 +391,7 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
                         type="button"
                         onClick={() => {
                           setDialogMode('sign-in');
+                          setPasswordVisible(false);
                           setError('');
                           setMessage('');
                         }}
@@ -343,6 +405,7 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
                       type="button"
                       onClick={() => {
                         setDialogMode(dialogMode === 'register' ? 'sign-in' : 'register');
+                        setPasswordVisible(false);
                         setError('');
                         setMessage('');
                       }}

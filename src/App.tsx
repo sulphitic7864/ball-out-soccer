@@ -250,19 +250,26 @@ export default function App() {
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-300">
             <ShieldCheck className="h-6 w-6" />
           </div>
-          <h1 className="mt-5 font-display text-2xl font-bold text-white">
-            Create an account to continue
-          </h1>
+          <h1 className="mt-5 font-display text-2xl font-bold text-white">Welcome to Ball Out Soccer</h1>
           <p className="mt-2 text-sm leading-relaxed text-slate-400">
-            A verified Ball Out Soccer account is required to browse and use the website. Sign in if you already have an account, or create one to get started.
+            Create an account to continue, or sign in if you already have one. After signing in, you can register for a league or tournament.
           </p>
-          <button
-            type="button"
-            onClick={auth.openSignIn}
-            className="mt-6 min-h-11 w-full rounded-lg bg-emerald-500 px-5 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400 cursor-pointer"
-          >
-            Sign in or create account
-          </button>
+          <div className="mt-6 grid gap-3 sm:grid-cols-2">
+            <button
+              type="button"
+              onClick={auth.openRegister}
+              className="min-h-11 rounded-lg bg-emerald-500 px-5 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400 cursor-pointer"
+            >
+              Create account
+            </button>
+            <button
+              type="button"
+              onClick={auth.openSignIn}
+              className="min-h-11 rounded-lg border border-white/15 px-5 py-2 text-sm font-semibold text-white hover:bg-white/5 cursor-pointer"
+            >
+              Sign in
+            </button>
+          </div>
         </section>
       </div>
     );
