@@ -950,7 +950,16 @@
       "uses": 0
     }
   ],
-  "waitlist": [],
+  "waitlist": [
+    {
+      "id": "wl_xoxt1gd05d",
+      "leagueId": "lg_7cp55t1rx7",
+      "name": "WQ",
+      "email": "wqasimg@gmail.com",
+      "entryType": "Team Captain",
+      "createdAt": "2026-12-02T06:13:54.817Z"
+    }
+  ],
   "rides": [],
   "teamMessages": [
     {
@@ -1040,5 +1049,43 @@
   ],
   "matchReactions": [],
   "teamAchievements": [],
-  "newsPosts": []
+  "newsPosts": [
+    {
+      "id": "news_7kbug1edid",
+      "leagueId": "lg_ut1527u0z9",
+      "week": 1,
+      "teamId": "tm_fn9coau17j",
+      "teamName": "Demo West End Athletic",
+      "authorPlayerId": "pl_iczwn3u17j",
+      "authorName": "Taylor Brooks",
+      "kind": "message",
+      "text": "hh",
+      "comments": [
+        {
+          "id": "comment_xpj9i1elgn",
+          "playerId": "pl_iczwn3u17j",
+          "playerName": "Taylor Brooks",
+          "text": "hjjj",
+          "createdAt": "2026-12-02T06:15:09.095Z"
+        }
+      ],
+      "reactions": [
+        {
+          "emoji": "👎",
+          "playerIds": []
+        },
+        {
+          "emoji": "👍",
+          "playerIds": []
+        },
+        {
+          "emoji": "⚽",
+          "playerIds": [
+            "pl_iczwn3u17j"
+          ]
+        }
+      ],
+      "createdAt": "2026-12-02T06:14:58.789Z"
+    }
+  ]
 }

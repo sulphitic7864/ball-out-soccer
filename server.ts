@@ -374,11 +374,37 @@ function isCompetitionStructure(value: unknown): value is CompetitionStructure {
 function competitionTotalWeeks(
   structure: CompetitionStructure,
   gameWeeks: number,
-  knockoutTeamCount: 2 | 4 | 8
+  knockoutTeamCount: number
 ): number {
   const leagueWeeks = structure === 'knockout-only' ? 0 : gameWeeks;
-  const knockoutWeeks = structure === 'league-only' ? 0 : Math.log2(knockoutTeamCount);
+  const knockoutWeeks = structure === 'league-only' ? 0 : Math.ceil(Math.log2(knockoutTeamCount));
   return leagueWeeks + knockoutWeeks;
+}
+
+function isValidTournamentEventDates(value: unknown): value is string[] {
+  if (!Array.isArray(value) || value.length > 64) return false;
+  let previousDate = '';
+  for (const date of value) {
+    if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+    const parsedDate = new Date(`${date}T00:00:00.000Z`);
+    if (!Number.isFinite(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== date) return false;
+    if (previousDate && date < previousDate) return false;
+    previousDate = date;
+  }
+  return true;
+}
+
+function getTournamentEventDate(league: League, week: number): string | undefined {
+  const dates = league.tournamentEventDates;
+  return dates?.length ? dates[Math.min(Math.max(week - 1, 0), dates.length - 1)] : undefined;
+}
+
+function addDaysToIsoDate(date: string, days: number): string | undefined {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return undefined;
+  const parsedDate = new Date(`${date}T00:00:00.000Z`);
+  if (!Number.isFinite(parsedDate.getTime())) return undefined;
+  parsedDate.setUTCDate(parsedDate.getUTCDate() + days);
+  return parsedDate.toISOString().slice(0, 10);
 }
 
 interface AuthIdentity {
@@ -1798,11 +1824,23 @@ export async function createApp() {
       return res.status(400).json({ error: 'Choose a valid competition structure.' });
     }
     const competitionStructure = body.competitionStructure ?? (body.leagueType === 'Tournament' ? 'knockout-only' : 'league-only');
-    const requestedKnockoutTeamCount = Number(body.knockoutTeamCount ?? 4);
-    if (![2, 4, 8].includes(requestedKnockoutTeamCount)) {
-      return res.status(400).json({ error: 'Knockout brackets must have 2, 4, or 8 qualifying teams.' });
+    const maxTeams = Number(body.maxTeams ?? 10);
+    if (!Number.isInteger(maxTeams) || maxTeams < 2 || maxTeams > 128) {
+      return res.status(400).json({ error: 'Tournament and league capacity must be between 2 and 128 teams.' });
     }
-    const knockoutTeamCount = requestedKnockoutTeamCount as 2 | 4 | 8;
+    const requestedKnockoutTeamCount = Number(body.knockoutTeamCount ?? 4);
+    if (
+      !Number.isInteger(requestedKnockoutTeamCount) ||
+      requestedKnockoutTeamCount < 2 ||
+      requestedKnockoutTeamCount > 128 ||
+      (competitionStructure !== 'league-only' && requestedKnockoutTeamCount > maxTeams)
+    ) {
+      return res.status(400).json({ error: 'Knockout qualifiers must be a whole number between 2 and the competition capacity.' });
+    }
+    if (body.tournamentEventDates !== undefined && !isValidTournamentEventDates(body.tournamentEventDates)) {
+      return res.status(400).json({ error: 'Tournament event dates must be valid, chronological dates in YYYY-MM-DD format.' });
+    }
+    const knockoutTeamCount = requestedKnockoutTeamCount;
     const existingVenue = body.venueId ? db.venues.find((v) => v.id === body.venueId) : undefined;
     const typedVenueName = (body.venueName || existingVenue?.name || '').trim();
     if (!typedVenueName) {
@@ -1891,7 +1929,7 @@ export async function createApp() {
       skillLevel: body.skillLevel || 'Competitive',
       entryFeeTeam,
       entryFeeSolo,
-      maxTeams: Number(body.maxTeams) || 10,
+      maxTeams,
       rosterMaxCap,
       minPlayersToConfirm,
       coedMaleCap: Number(body.coedMaleCap ?? 7),
@@ -1914,8 +1952,9 @@ export async function createApp() {
       dynamicPrizeScaling: Boolean(body.dynamicPrizeScaling),
       prizeTiers: body.prizeTiers || [],
       imageUrl: body.imageUrl || '/src/assets/images/league_turf_downtown_1795345163078.jpg',
-      startDate: body.startDate || 'Kickoff Date TBD',
+      startDate: body.tournamentEventDates?.[0] || body.startDate || 'Kickoff Date TBD',
       matchTimeWindow: body.matchTimeWindow || '3:00 PM – 9:00 PM',
+      tournamentEventDates: body.tournamentEventDates || [],
     };
     db.leagues.push(newLeague);
     if (
@@ -1939,6 +1978,22 @@ export async function createApp() {
       entryFeeDeposit?: number;
     };
     const updatedGameWeeks = Number(body.gameWeeks ?? league.gameWeeks);
+    const updatedMaxTeams = Number(body.maxTeams ?? league.maxTeams);
+    if (
+      body.maxTeams !== undefined &&
+      (!Number.isInteger(updatedMaxTeams) || updatedMaxTeams < 2 || updatedMaxTeams > 128)
+    ) {
+      return res.status(400).json({ error: 'Tournament and league capacity must be between 2 and 128 teams.' });
+    }
+    if (
+      body.maxTeams !== undefined &&
+      db.teams.filter((team) => team.leagueId === league.id).length > updatedMaxTeams
+    ) {
+      return res.status(409).json({ error: 'Capacity cannot be lower than the number of registered teams.' });
+    }
+    if (body.tournamentEventDates !== undefined && !isValidTournamentEventDates(body.tournamentEventDates)) {
+      return res.status(400).json({ error: 'Tournament event dates must be valid, chronological dates in YYYY-MM-DD format.' });
+    }
     if (body.division !== undefined && !['Male', 'Female', 'Co-Ed'].includes(body.division)) {
       return res.status(400).json({ error: 'Choose a valid league division.' });
     }
@@ -1958,11 +2013,21 @@ export async function createApp() {
     const existingCompetitionStructure = league.competitionStructure ?? (league.leagueType === 'Tournament' ? 'knockout-only' : 'league-only');
     const updatedCompetitionStructure = body.competitionStructure ?? existingCompetitionStructure;
     const updatedKnockoutTeamCount = Number(body.knockoutTeamCount ?? league.knockoutTeamCount ?? 4);
+    const hasKnockoutConfigurationChange =
+      body.competitionStructure !== undefined ||
+      body.knockoutTeamCount !== undefined ||
+      body.maxTeams !== undefined;
     if (body.competitionStructure !== undefined && !isCompetitionStructure(body.competitionStructure)) {
       return res.status(400).json({ error: 'Choose a valid competition structure.' });
     }
-    if (![2, 4, 8].includes(updatedKnockoutTeamCount)) {
-      return res.status(400).json({ error: 'Knockout brackets must have 2, 4, or 8 qualifying teams.' });
+    if (
+      hasKnockoutConfigurationChange &&
+      (!Number.isInteger(updatedKnockoutTeamCount) ||
+        updatedKnockoutTeamCount < 2 ||
+        updatedKnockoutTeamCount > 128 ||
+        (updatedCompetitionStructure !== 'league-only' && updatedKnockoutTeamCount > updatedMaxTeams))
+    ) {
+      return res.status(400).json({ error: 'Knockout qualifiers must be a whole number between 2 and the competition capacity.' });
     }
     const hasGeneratedMatches = db.matches.some((match) => match.leagueId === league.id);
     if (
@@ -2017,10 +2082,29 @@ export async function createApp() {
     Object.assign(league, leagueFields, {
       division: updatedDivision,
       competitionStructure: updatedCompetitionStructure,
-      knockoutTeamCount: updatedKnockoutTeamCount as 2 | 4 | 8,
+      knockoutTeamCount: updatedKnockoutTeamCount,
       rosterMaxCap: updatedRosterMax,
       minPlayersToConfirm: Math.min(updatedRosterMax, Math.max(1, requestedMinimum)),
     });
+    if (body.tournamentEventDates !== undefined && league.leagueType === 'Tournament') {
+      if (body.tournamentEventDates[0]) league.startDate = body.tournamentEventDates[0];
+      for (const match of db.matches) {
+        if (
+          match.leagueId === league.id &&
+          match.status === 'Scheduled' &&
+          (match.stage === 'Group' ||
+            match.stage === 'Preliminary' ||
+            match.stage === 'RoundOf64' ||
+            match.stage === 'RoundOf32' ||
+            match.stage === 'RoundOf16' ||
+            match.stage === 'Quarterfinal' ||
+            match.stage === 'Semifinal' ||
+            match.stage === 'Final')
+        ) {
+          match.scheduledDate = getTournamentEventDate(league, match.week) || match.scheduledDate;
+        }
+      }
+    }
 
     if (body.city && !db.cities.some((c) => c.toLowerCase() === body.city!.trim().toLowerCase())) {
       db.cities.push(body.city.trim());
@@ -2079,7 +2163,7 @@ export async function createApp() {
     league.totalWeeks = competitionTotalWeeks(
       updatedCompetitionStructure,
       updatedGameWeeks,
-      updatedKnockoutTeamCount as 2 | 4 | 8
+      updatedKnockoutTeamCount
     );
     if (body.rosterMaxCap) {
       db.teams.forEach((t) => {
@@ -2218,21 +2302,58 @@ export async function createApp() {
     const baseStartMins = parseWindowStartMins(league.matchTimeWindow);
     const fieldSlotCounter: Record<string, number> = {};
 
+    const tournamentDate = league.leagueType === 'Tournament'
+      ? getTournamentEventDate(league, nextWeek) ||
+        addDaysToIsoDate(league.startDate, (nextWeek - 1) * 7)
+      : undefined;
     const dateStr =
-      league.status === 'TESTING'
+      tournamentDate ||
+      (league.status === 'TESTING'
         ? 'Kickoff Date TBD'
-        : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+        : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10));
+    const repeatedTournamentSessions = league.leagueType === 'Tournament'
+      ? Array.from({ length: Math.max(0, nextWeek - 1) }, (_, index) =>
+          getTournamentEventDate(league, index + 1)
+        )
+          .filter((date) => date === dateStr).length
+      : 0;
+    const tournamentSessionOffset =
+      repeatedTournamentSessions * Math.ceil(Math.floor(leagueTeams.length / 2) / fieldPool.length) * 60;
 
-    for (let i = 0; i + 1 < leagueTeams.length; i += 2) {
-      const home = leagueTeams[i];
-      const away = leagueTeams[i + 1];
-      // Randomly pick a field from this venue's available fields for each game
-      const chosenField = fieldPool[Math.floor(Math.random() * fieldPool.length)] || 'Turf 1';
+    let pairings: Array<[Team, Team]> = [];
+    if (league.leagueType === 'Tournament') {
+      const rotation: Array<Team | null> = [...leagueTeams];
+      if (rotation.length % 2 !== 0) rotation.push(null);
+      const roundCount = rotation.length - 1;
+      const targetRound = (nextWeek - 1) % roundCount;
+      for (let round = 0; round <= targetRound; round += 1) {
+        pairings = [];
+        for (let index = 0; index < rotation.length / 2; index += 1) {
+          const first = rotation[index];
+          const second = rotation[rotation.length - 1 - index];
+          if (first && second) {
+            pairings.push(round % 2 === 0 ? [first, second] : [second, first]);
+          }
+        }
+        const lastTeam = rotation.pop();
+        if (lastTeam !== undefined) rotation.splice(1, 0, lastTeam);
+      }
+    } else {
+      for (let i = 0; i + 1 < leagueTeams.length; i += 2) {
+        pairings.push([leagueTeams[i], leagueTeams[i + 1]]);
+      }
+    }
+
+    for (const [pairingIndex, [home, away]] of pairings.entries()) {
+      // Assign fields and sequence kickoff slots independently on each field.
+      const chosenField = league.leagueType === 'Tournament'
+        ? fieldPool[pairingIndex % fieldPool.length] || 'Turf 1'
+        : fieldPool[Math.floor(Math.random() * fieldPool.length)] || 'Turf 1';
       const slotIdx = fieldSlotCounter[chosenField] ?? 0;
       fieldSlotCounter[chosenField] = slotIdx + 1;
 
       // Space games on the same field by 60 mins (55m game + 5m transition)
-      const kickoffMins = baseStartMins + slotIdx * 60;
+      const kickoffMins = baseStartMins + tournamentSessionOffset + slotIdx * 60;
       const endMins = kickoffMins + totalMatchMins;
 
       db.matches.push({
@@ -2274,6 +2395,9 @@ export async function createApp() {
     }
 
     const teamCount = league.knockoutTeamCount ?? 4;
+    if (!Number.isInteger(teamCount) || teamCount < 2 || teamCount > 128 || teamCount > league.maxTeams) {
+      return res.status(400).json({ error: 'Configure a valid knockout team count within the competition capacity first.' });
+    }
     const leaguePhaseMatches = db.matches.filter(
       (match) =>
         match.leagueId === league.id &&
@@ -2308,20 +2432,37 @@ export async function createApp() {
       4: [1, 4, 2, 3],
       8: [1, 8, 4, 5, 3, 6, 2, 7],
     };
-    const firstRoundTeams = seedOrderBySize[teamCount].map((seed) => rankedTeams[seed - 1]);
-    const stageRounds: Array<'Quarterfinal' | 'Semifinal' | 'Final'> =
-      teamCount === 2
-        ? ['Final']
-        : teamCount === 4
-          ? ['Semifinal', 'Final']
-          : ['Quarterfinal', 'Semifinal', 'Final'];
-    const roundLabels: Record<string, string> = {
+    const seedOrderForSize = (size: number): number[] => {
+      if (seedOrderBySize[size]) return seedOrderBySize[size];
+      let seeds = [1, 2];
+      while (seeds.length < size) {
+        const nextSize = seeds.length * 2;
+        seeds = seeds.flatMap((seed) => [seed, nextSize + 1 - seed]);
+      }
+      return seeds;
+    };
+    const stageForMatchCount = (matchCount: number): Match['stage'] => {
+      if (matchCount === 1) return 'Final';
+      if (matchCount === 2) return 'Semifinal';
+      if (matchCount === 4) return 'Quarterfinal';
+      if (matchCount === 8) return 'RoundOf16';
+      if (matchCount === 16) return 'RoundOf32';
+      if (matchCount === 32) return 'RoundOf64';
+      return 'RoundOf128';
+    };
+    const roundLabels: Partial<Record<Match['stage'], string>> = {
+      Preliminary: 'PR',
+      RoundOf128: 'R128',
+      RoundOf64: 'R64',
+      RoundOf32: 'R32',
+      RoundOf16: 'R16',
       Quarterfinal: 'QF',
       Semifinal: 'SF',
-      Final: 'Final',
+      Final: 'FINAL',
     };
     const venue = db.venues.find((entry) => entry.id === league.venueId) || db.venues[0];
     const fieldPool = venue?.fields?.length ? venue.fields : ['Turf 1'];
+    const fieldSlotCounter: Record<string, number> = {};
     const timeMatch = (league.matchTimeWindow || '').match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
     let startMinutes = timeMatch ? Number(timeMatch[1]) * 60 + Number(timeMatch[2]) : 15 * 60;
     if (timeMatch?.[3]?.toUpperCase() === 'PM' && Number(timeMatch[1]) < 12) startMinutes += 12 * 60;
@@ -2333,54 +2474,108 @@ export async function createApp() {
     };
     const rounds: Match[][] = [];
     const firstKnockoutWeek = structure === 'league-and-knockout' ? league.gameWeeks + 1 : 1;
-
-    stageRounds.forEach((stage, roundIndex) => {
-      const matchCount = teamCount / (2 ** (roundIndex + 1));
+    type BracketEntry = { team?: Team; sourceMatch?: Match };
+    const createRound = (
+      entries: BracketEntry[],
+      stage: Match['stage'],
+      week: number
+    ): Match[] => {
       const matches: Match[] = [];
-      for (let matchIndex = 0; matchIndex < matchCount; matchIndex += 1) {
+      for (let matchIndex = 0; matchIndex < entries.length; matchIndex += 2) {
         const id = uid('m');
-        const bracketSlot = stage === 'Final' ? 'FINAL' : `${roundLabels[stage]}${matchIndex + 1}`;
-        const previousRound = rounds[roundIndex - 1] || [];
-        const home = roundIndex === 0 ? firstRoundTeams[matchIndex * 2] : undefined;
-        const away = roundIndex === 0 ? firstRoundTeams[matchIndex * 2 + 1] : undefined;
-        const week = firstKnockoutWeek + roundIndex;
-        const fieldNumber = fieldPool[matchIndex % fieldPool.length] || 'Turf 1';
+        const homeEntry = entries[matchIndex];
+        const awayEntry = entries[matchIndex + 1];
+        const bracketSlot = stage === 'Final' ? 'FINAL' : `${roundLabels[stage] || 'R'}${Math.floor(matchIndex / 2) + 1}`;
+        const fieldNumber = fieldPool[matches.length % fieldPool.length] || 'Turf 1';
+        const slotIdx = fieldSlotCounter[fieldNumber] ?? 0;
+        fieldSlotCounter[fieldNumber] = slotIdx + 1;
+        const kickoffMins = startMinutes + slotIdx * 60;
+        const tournamentDate =
+          league.leagueType === 'Tournament'
+            ? getTournamentEventDate(league, week) ||
+              addDaysToIsoDate(league.startDate, (week - 1) * 7)
+            : undefined;
+        const scheduledDate =
+          tournamentDate ||
+          (league.status === 'TESTING'
+            ? 'Kickoff Date TBD'
+            : new Date(Date.now() + (week - 1) * 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10));
         const match: Match = {
           id,
           leagueId: league.id,
           week,
           stage,
           bracketSlot,
-          homeTeamId: home?.id ?? `pending:${id}:home`,
-          awayTeamId: away?.id ?? `pending:${id}:away`,
-          homeTeamName: home?.name ?? `Winner ${previousRound[matchIndex * 2]?.bracketSlot ?? 'TBD'}`,
-          awayTeamName: away?.name ?? `Winner ${previousRound[matchIndex * 2 + 1]?.bracketSlot ?? 'TBD'}`,
+          homeTeamId: homeEntry.team?.id ?? `pending:${id}:home`,
+          awayTeamId: awayEntry.team?.id ?? `pending:${id}:away`,
+          homeTeamName:
+            homeEntry.team?.name ??
+            (homeEntry.sourceMatch ? `Winner ${homeEntry.sourceMatch.bracketSlot}` : 'TBD'),
+          awayTeamName:
+            awayEntry.team?.name ??
+            (awayEntry.sourceMatch ? `Winner ${awayEntry.sourceMatch.bracketSlot}` : 'TBD'),
           fieldNumber,
-          scheduledDate: league.status === 'TESTING'
-            ? 'Kickoff Date TBD'
-            : new Date(Date.now() + week * 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
-          scheduledTime: formatTime(startMinutes + matchIndex * 60),
+          scheduledDate,
+          scheduledTime: formatTime(kickoffMins),
           firstHalfMins: 25,
           halftimeMins: 5,
           secondHalfMins: 25,
-          endTime: formatTime(startMinutes + matchIndex * 60 + 55),
+          endTime: formatTime(kickoffMins + 55),
           status: 'Scheduled',
           homeScore: null,
           awayScore: null,
           events: [],
           loanAppearancePlayerIds: [],
         };
+        if (homeEntry.sourceMatch) {
+          homeEntry.sourceMatch.winnerAdvancesToMatchId = id;
+          homeEntry.sourceMatch.winnerAdvancesToSide = 'home';
+        }
+        if (awayEntry.sourceMatch) {
+          awayEntry.sourceMatch.winnerAdvancesToMatchId = id;
+          awayEntry.sourceMatch.winnerAdvancesToSide = 'away';
+        }
         matches.push(match);
       }
-      rounds.push(matches);
-    });
+      return matches;
+    };
 
-    rounds.slice(0, -1).forEach((round, roundIndex) => {
-      round.forEach((match, matchIndex) => {
-        match.winnerAdvancesToMatchId = rounds[roundIndex + 1][Math.floor(matchIndex / 2)].id;
-        match.winnerAdvancesToSide = matchIndex % 2 === 0 ? 'home' : 'away';
-      });
+    const bracketBaseSize = 2 ** Math.floor(Math.log2(teamCount));
+    const preliminaryMatchCount = teamCount - bracketBaseSize;
+    const byeTeamCount = teamCount - preliminaryMatchCount * 2;
+    const preliminaryTeams = preliminaryMatchCount > 0
+      ? rankedTeams.slice(byeTeamCount)
+      : [];
+    if (preliminaryMatchCount > 0) {
+      const preliminaryTeamOrder = Array.from({ length: preliminaryMatchCount }, (_, index) => [
+        preliminaryTeams[index],
+        preliminaryTeams[preliminaryTeams.length - index - 1],
+      ]).flat();
+      const preliminaryMatches = createRound(
+        preliminaryTeamOrder.map((team) => ({ team })),
+        'Preliminary',
+        firstKnockoutWeek
+      );
+      rounds.push(preliminaryMatches);
+    }
+    const preliminaryMatches = rounds[0] || [];
+    const bracketEntriesBySeed: BracketEntry[] = Array.from({ length: bracketBaseSize }, (_, index) => {
+      const seed = index + 1;
+      if (seed <= byeTeamCount) return { team: rankedTeams[seed - 1] };
+      return { sourceMatch: preliminaryMatches[seed - byeTeamCount - 1] };
     });
+    const openingEntries = seedOrderForSize(bracketBaseSize)
+      .map((seed) => bracketEntriesBySeed[seed - 1]);
+
+    let week = firstKnockoutWeek + (preliminaryMatchCount > 0 ? 1 : 0);
+    let currentRound = createRound(openingEntries, stageForMatchCount(bracketBaseSize / 2), week);
+    rounds.push(currentRound);
+    while (currentRound.length > 1) {
+      const nextEntries = currentRound.map((sourceMatch) => ({ sourceMatch }));
+      week += 1;
+      currentRound = createRound(nextEntries, stageForMatchCount(Math.ceil(nextEntries.length / 2)), week);
+      rounds.push(currentRound);
+    }
     db.matches.push(...rounds.flat());
     league.totalWeeks = competitionTotalWeeks(
       structure,

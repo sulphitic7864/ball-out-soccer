@@ -25,6 +25,10 @@ The app requires MariaDB for all league state and user accounts in development a
 
 New users register with an email and password, then verify their email using a code delivered by Resend. Passwords are stored as scrypt hashes and account sessions are stored as hashed random tokens. Set `ADMIN_EMAILS` to a comma-separated list of administrator email addresses; only accounts with those emails can use admin-only season payment actions.
 
+## Tournament configuration
+
+Administrators can set tournament capacity, entry prices, phases, and any knockout qualifier count from 2 to 128 teams. Non-power-of-two brackets automatically assign byes. For custom scheduling, enter chronological `YYYY-MM-DD` dates in the Tournament Event Dates field, one per line. A single date schedules all rounds on the same day; multiple dates support consecutive event days or weekly sessions. League/group sessions use dates first, followed by knockout rounds, with the last date reused for remaining sessions or rounds.
+
 ## Secure Team Registration
 
 Team registration, paid roster invitations, and season-balance collection use the database accounts, Resend, and Stripe. Copy the placeholders from `.env.example` into your local environment or Hosting.com app settings; never commit live credentials.

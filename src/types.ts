@@ -50,7 +50,8 @@ export interface League {
   rulesSummary?: string;
   leagueType: LeagueType;
   competitionStructure?: CompetitionStructure;
-  knockoutTeamCount?: 2 | 4 | 8;
+  knockoutTeamCount?: number;
+  tournamentEventDates?: string[];
   status: LeagueStatus;
   venueId: string;
   locationName: string;
@@ -222,7 +223,17 @@ export interface Match {
   id: string;
   leagueId: string;
   week: number;
-  stage: 'Regular' | 'Group' | 'Quarterfinal' | 'Semifinal' | 'Final';
+  stage:
+    | 'Regular'
+    | 'Group'
+    | 'Preliminary'
+    | 'RoundOf128'
+    | 'RoundOf64'
+    | 'RoundOf32'
+    | 'RoundOf16'
+    | 'Quarterfinal'
+    | 'Semifinal'
+    | 'Final';
   bracketSlot?: string;
   winnerAdvancesToMatchId?: string;
   winnerAdvancesToSide?: 'home' | 'away';

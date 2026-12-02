@@ -785,7 +785,8 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
               league.gamesPerWeek,
               league.leagueType,
               league.competitionStructure,
-              league.knockoutTeamCount ?? 4
+              league.knockoutTeamCount ?? 4,
+              league.tournamentEventDates
             );
             const fillPercent = Math.min(100, Math.round((registeredTeams / league.maxTeams) * 100));
 

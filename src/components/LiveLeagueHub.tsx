@@ -220,7 +220,8 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
                   league.gamesPerWeek,
                   league.leagueType,
                   league.competitionStructure,
-                  league.knockoutTeamCount ?? 4
+                  league.knockoutTeamCount ?? 4,
+                  league.tournamentEventDates
                 )}
               </span>
               <span aria-hidden="true">·</span>
@@ -888,20 +889,33 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
             </div>
           ) : (
             <div className="space-y-6">
-              {(['Quarterfinal', 'Semifinal', 'Final'] as const).map((stage) => {
-                const roundMatches = bracketMatches.filter((match) => match.stage === stage);
-                if (roundMatches.length === 0) return null;
+              {Array.from(new Set(bracketMatches.map((match) => match.week)))
+                .sort((a, b) => a - b)
+                .map((week) => {
+                const roundMatches = bracketMatches.filter((match) => match.week === week);
+                const stage = roundMatches[0]?.stage;
+                const titleByStage: Record<string, string> = {
+                  Preliminary: 'Preliminary Round',
+                  RoundOf128: 'Round of 128',
+                  RoundOf64: 'Round of 64',
+                  RoundOf32: 'Round of 32',
+                  RoundOf16: 'Round of 16',
+                  Quarterfinal: 'Quarter-finals',
+                  Semifinal: 'Semi-finals',
+                  Final: 'Championship Final',
+                };
+                const title = stage ? titleByStage[stage] || `Round ${week}` : `Round ${week}`;
                 return (
-                  <section key={stage} className="space-y-3">
+                  <section key={week} className="space-y-3">
                     <h3 className="font-display text-lg font-bold text-amber-300">
-                      {stage === 'Final' ? 'Championship Final' : `${stage}s`}
+                      {title}
                     </h3>
                     <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
                       {roundMatches.map((match) => (
                         <div
                           key={match.id}
                           className={`rounded-xl border p-4 space-y-2 ${
-                            stage === 'Final'
+                            match.stage === 'Final'
                               ? 'border-amber-400/35 bg-amber-400/5'
                               : 'border-white/10 bg-[#090D12]'
                           }`}
