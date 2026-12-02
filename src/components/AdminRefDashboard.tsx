@@ -8,7 +8,6 @@ import {
   Calendar,
   Send,
   DollarSign,
-  RotateCcw,
   FastForward,
   LogOut,
   Copy,
@@ -584,20 +583,6 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
               >
                 <FastForward className="h-3.5 w-3.5 text-amber-400" />
                 <span>Unlock Cooldowns</span>
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  const res = await fetch('/api/reset-demo', { method: 'POST' });
-                  if (res.ok) {
-                    onDatabaseUpdate(await res.json());
-                    setStatusMsg('Database reset to clean seed.');
-                  }
-                }}
-                className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 cursor-pointer"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>Reset Seed</span>
               </button>
             </>
           )}

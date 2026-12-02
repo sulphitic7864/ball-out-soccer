@@ -1,7 +1,6 @@
 import dotenv from 'dotenv';
 import express from 'express';
 import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from 'crypto';
-import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import mysql from 'mysql2/promise';
@@ -48,9 +47,6 @@ dotenv.config();
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const APP_DIR = process.env.VERCEL ? process.cwd() : __dirname;
-const DATA_DIR = path.join(APP_DIR, 'data');
-const DB_FILE = path.join(DATA_DIR, 'league-db.json');
 const PORT = Number(process.env.PORT) || 3000;
 const REF_PASSCODE = process.env.REF_PASSCODE || 'REF2026';
 const MARIADB_CONFIGURED = Boolean(
@@ -114,7 +110,7 @@ function getBoardObjective(rank: number): { title: string; description: string; 
   };
 }
 
-function createSeedDatabase(): LeagueDatabase {
+function createEmptyDatabase(): LeagueDatabase {
   const brand: BrandConfig = {
     siteName: 'Ball Out Soccer',
     tagline: 'Find your team. Play your game. Ball out.',
@@ -138,40 +134,10 @@ function createSeedDatabase(): LeagueDatabase {
   const transfers: TransferOrLoanRequest[] = [];
   const doneDeals: LeagueDatabase['doneDeals'] = [];
 
-  const staff: StaffMember[] = [
-    {
-      id: 'st_founder',
-      name: 'Founder / Super Admin',
-      email: 'founder@pitchpot.io',
-      role: 'Founder / Super Admin',
-      permissions: ['All Access', 'Finance & Payouts', 'Edit Site Brand', 'Manage Staff'],
-      inviteCode: 'FOUNDER1',
-      status: 'Active',
-      createdAt: daysAgoIso(1),
-    },
-    {
-      id: 'st_ref',
-      name: 'Head Referee',
-      email: 'ref@pitchpot.io',
-      role: 'Referee / Scorekeeper',
-      permissions: ['Roster Check-In', 'Submit Match Scores', 'Issue Cards'],
-      inviteCode: 'REF2026',
-      status: 'Active',
-      createdAt: daysAgoIso(1),
-    },
-  ];
+  const staff: StaffMember[] = [];
 
   const partners: Partner[] = [];
-  const promoCodes: PromoCode[] = [
-    {
-      id: 'pr_early50',
-      code: 'EARLY50',
-      discountAmount: 50,
-      description: 'Early-Bird Pre-Season Team Discount ($50 off)',
-      active: true,
-      uses: 0,
-    },
-  ];
+  const promoCodes: PromoCode[] = [];
 
   const waitlist: LeagueDatabase['waitlist'] = [];
   const rides: RideRequest[] = [];
@@ -240,133 +206,11 @@ function createSeedDatabase(): LeagueDatabase {
   };
 }
 
-function loadDatabase(persistToFile = true): LeagueDatabase {
-  if (persistToFile && !fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  if (!fs.existsSync(DB_FILE)) {
-    const seed = createSeedDatabase();
-    if (persistToFile) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-      fs.writeFileSync(DB_FILE, JSON.stringify(seed, null, 2), 'utf-8');
-    }
-    return seed;
-  }
-  try {
-    const raw = fs.readFileSync(DB_FILE, 'utf-8');
-    const parsed = JSON.parse(raw) as Partial<LeagueDatabase>;
-    // Upgrade older pre-seeded DBs cleanly to Blank Launch schema v4
-    if (
-      parsed.schemaVersion !== 4 ||
-      !parsed.brand ||
-      !parsed.rides ||
-      !parsed.staff ||
-      !parsed.subRequests ||
-      !parsed.championsCup ||
-      !parsed.cities ||
-      !parsed.teamInvites
-    ) {
-      const seed = createSeedDatabase();
-      if (persistToFile) {
-        fs.writeFileSync(DB_FILE, JSON.stringify(seed, null, 2), 'utf-8');
-      }
-      return seed;
-    }
-    const dbLoaded = parsed as LeagueDatabase;
-    dbLoaded.freeAgentInvites = dbLoaded.freeAgentInvites || [];
-    dbLoaded.newsPosts = dbLoaded.newsPosts || [];
-    dbLoaded.polls = (dbLoaded.polls || []).map((poll) => {
-      const team = dbLoaded.teams?.find((entry) => entry.id === poll.teamId);
-      const league = dbLoaded.leagues?.find((entry) => entry.id === (poll.leagueId || team?.leagueId));
-      return {
-        ...poll,
-        leagueId: poll.leagueId || team?.leagueId,
-        week: poll.week ?? league?.currentWeek ?? 1,
-      };
-    });
-    dbLoaded.rosterOpenings = dbLoaded.rosterOpenings || [];
-    dbLoaded.pressConferences = dbLoaded.pressConferences || [];
-    dbLoaded.matchReactions = dbLoaded.matchReactions || [];
-    dbLoaded.teamAchievements = dbLoaded.teamAchievements || [];
-    dbLoaded.leagues = (dbLoaded.leagues || []).map((l) => {
-      const rest = { ...l } as League & { entryFeeDeposit?: number };
-      delete rest.entryFeeDeposit;
-      const openingWeek = Math.min(
-        Math.max(1, Number(rest.transferWindowOpenWeek) || 1),
-        Math.max(1, rest.gameWeeks || 1)
-      );
-      const legacyDefaultDeadline = Math.max(1, Math.floor((rest.gameWeeks || 1) * 0.7));
-      const configuredDeadline =
-        rest.transferDeadlineWeek === legacyDefaultDeadline
-          ? openingWeek
-          : rest.transferDeadlineWeek || openingWeek;
-      return {
-        ...rest,
-        transferWindowOpenWeek: openingWeek,
-        transferDeadlineWeek: Math.min(
-          Math.max(openingWeek, configuredDeadline),
-          Math.max(1, rest.gameWeeks || 1)
-        ),
-        transferExtensionWeeks:
-          rest.transferExtensionWeeks === undefined || rest.transferExtensionWeeks === 2
-            ? 1
-            : rest.transferExtensionWeeks,
-        minPlayersToConfirm: Math.min(
-          Math.max(
-            1,
-            Number(rest.minPlayersToConfirm) ||
-              (rest.format === '5v5' ? 5 : rest.format === '6v6' ? 6 : rest.format === '11v11' ? 11 : 7)
-          ),
-          Math.max(1, rest.rosterMaxCap)
-        ),
-        division:
-          rest.division === 'Male' || rest.division === 'Female' || rest.division === 'Co-Ed'
-            ? rest.division
-            : 'Co-Ed',
-      };
-    });
-    dbLoaded.teams = (dbLoaded.teams || []).map((t) => {
-      const league = dbLoaded.leagues.find((entry) => entry.id === t.leagueId);
-      const openingWeek = league?.transferWindowOpenWeek ?? 1;
-      return {
-        ...t,
-        paymentMode: t.paymentMode === 'full' ? 'full' : 'split',
-        registrationStatus:
-          t.amountPaid >= t.totalFee ? 'Complete' : t.registrationStatus || 'Pending Payment',
-        objectiveUpdatedForTransferWeek:
-          league && league.currentWeek > openingWeek
-            ? openingWeek
-            : t.objectiveUpdatedForTransferWeek,
-      };
-    });
-    dbLoaded.players = (dbLoaded.players || []).map((p) => ({
-      ...p,
-      registrationStatus:
-        p.registrationStatus ||
-        (p.waiverSigned && ((p.registrationPaidAmount ?? 0) > 0 || Boolean(p.paidByPlayerId))
-          ? 'Complete'
-          : 'Pending Payment'),
-    }));
-    return dbLoaded;
-  } catch {
-    const seed = createSeedDatabase();
-    if (persistToFile) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-      fs.writeFileSync(DB_FILE, JSON.stringify(seed, null, 2), 'utf-8');
-    }
-    return seed;
-  }
-}
-
 function saveDatabase(db: LeagueDatabase): void {
-  if (MARIADB_CONFIGURED) {
-    mariaDbWritePending = true;
-    return;
+  if (!MARIADB_CONFIGURED) {
+    throw new Error('MariaDB is required to save application data.');
   }
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2), 'utf-8');
+  mariaDbWritePending = true;
 }
 
 interface StateRow extends RowDataPacket {
@@ -469,7 +313,7 @@ async function initializeMariaDbState(pool: Pool): Promise<LeagueDatabase> {
     await connection.beginTransaction();
     await connection.execute(
       `INSERT IGNORE INTO ${MARIADB_TABLE} (id, payload) VALUES (1, ?)`,
-      [JSON.stringify(createSeedDatabase())]
+      [JSON.stringify(createEmptyDatabase())]
     );
     const [rows] = await connection.query<StateRow[]>(
       `SELECT payload FROM ${MARIADB_TABLE} WHERE id = 1 FOR UPDATE`
@@ -672,18 +516,14 @@ async function sendEmailVerification(email: string, code: string): Promise<void>
 
 export async function createApp() {
   const app = express();
-  if (!MARIADB_CONFIGURED && process.env.NODE_ENV === 'production' && !process.env.VERCEL) {
-    throw new Error('Configure DB_HOST, DB_NAME, DB_USER, and DB_PASSWORD for MariaDB before starting production.');
+  if (!MARIADB_CONFIGURED) {
+    throw new Error('Configure DB_HOST, DB_NAME, DB_USER, and DB_PASSWORD for MariaDB before starting the app.');
   }
   let db: LeagueDatabase;
-  if (MARIADB_CONFIGURED) {
-    const pool = getMariaDbPool();
-    await ensureMariaDbSchema(pool);
-    db = await initializeMariaDbState(pool);
-    console.info('MariaDB tables are ready.');
-  } else {
-    db = loadDatabase(true);
-  }
+  const pool = getMariaDbPool();
+  await ensureMariaDbSchema(pool);
+  db = await initializeMariaDbState(pool);
+  console.info('MariaDB tables are ready.');
   app.use('/api/webhooks/stripe', express.raw({ type: 'application/json' }));
   app.use(express.json({ limit: '4mb' }));
   app.set('json replacer', (key: string, value: unknown) =>
@@ -1093,18 +933,6 @@ export async function createApp() {
       return res.status(503).json({ error: 'Unable to sign out right now. Please try again.' });
     }
   });
-
-  if (!MARIADB_CONFIGURED && process.env.VERCEL) {
-    app.use('/api', (req, res, next) => {
-      if (req.method === 'GET' || req.method === 'HEAD' || req.path.startsWith('/auth/')) {
-        next();
-        return;
-      }
-      res.status(503).json({
-        error: 'This demo deployment is read-only. Connect MariaDB to save changes.',
-      });
-    });
-  }
 
   if (MARIADB_CONFIGURED) {
     app.use('/api', async (_req, res, next) => {
@@ -1821,12 +1649,6 @@ export async function createApp() {
   });
 
   app.get('/api/state', (_req, res) => {
-    res.json(db);
-  });
-
-  app.post('/api/reset-demo', (_req, res) => {
-    db = createSeedDatabase();
-    saveDatabase(db);
     res.json(db);
   });
 

@@ -15,13 +15,13 @@ View your app in AI Studio: https://ai.studio/apps/ee4e09f7-f6df-471f-a30d-9f0ae
 
 1. Install dependencies:
    `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
+2. Configure the MariaDB settings from [.env.example](.env.example) in your local environment. A MariaDB connection is required to start the app. Set `GEMINI_API_KEY` if you use the AI features.
 3. Run the app:
    `npm run dev`
 
 ## Database and account setup
 
-The app uses MariaDB for persistent league state and user accounts. Create the database and database user in Hosting.com first, then set `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD` in the app's environment. On startup, the server creates `ball_out_state`, `ball_out_users`, and `ball_out_auth_sessions` if they do not exist. The app user needs `SELECT`, `INSERT`, `UPDATE`, `DELETE`, and `CREATE` privileges. League data remains in the existing JSON state format inside `ball_out_state`; accounts and sessions are separate tables.
+The app requires MariaDB for all league state and user accounts in development and production. Create the database and database user in Hosting.com first, then set `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD` in the app's environment. On startup, the server creates `ball_out_state`, `ball_out_users`, and `ball_out_auth_sessions` if they do not exist. The app user needs `SELECT`, `INSERT`, `UPDATE`, `DELETE`, and `CREATE` privileges. League state is read from and saved to MariaDB; the server does not fall back to `data/league-db.json`. An empty database starts with blank league, team, player, venue, staff, and promo-code collections. Existing MariaDB state is preserved.
 
 New users register with an email and password, then verify their email using a code delivered by Resend. Passwords are stored as scrypt hashes and account sessions are stored as hashed random tokens. Set `ADMIN_EMAILS` to a comma-separated list of administrator email addresses; only accounts with those emails can use admin-only season payment actions.
 
