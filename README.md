@@ -33,4 +33,8 @@ Team registration, paid roster invitations, and season-balance collection use th
 - Set `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, and `STRIPE_CURRENCY`. Register `https://YOUR_DOMAIN/api/webhooks/stripe` in Stripe and subscribe to `checkout.session.completed`.
 - Set `APP_URL` to the canonical deployed URL.
 
-The captain’s Stripe Checkout session saves a payment method without charging it. Invited players pay their assigned roster share through Stripe Checkout. At season start, the allowlisted admin action charges only the remaining balance for teams that meet the league’s configured minimum roster size. Stripe webhook signatures are verified before payment state changes are recorded.
+The captain’s Stripe Checkout session saves a payment method without charging it. Invited players pay their assigned roster share through Stripe Checkout. At season start, an admin-role account can charge only the remaining balance for teams that meet the league’s configured minimum roster size. Stripe webhook signatures are verified before payment state changes are recorded.
+
+## Match score confirmation
+
+Any verified account whose email is on a player roster for either side can report the score from the league schedule. The report remains pending until a verified player from the opposing team accepts it; only then is the match finalized and standings/player match statistics updated. An administrator can still submit an official result directly from the admin scorekeeper.

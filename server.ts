@@ -16,6 +16,7 @@ import type {
   LeagueDatabase,
   Match,
   MatchEvent,
+  MatchScoreProposal,
   MatchPressConference,
   MatchReaction,
   Partner,
@@ -5095,26 +5096,23 @@ export async function createApp() {
     res.json(db);
   });
 
-  // Referee Match Result Submission (updates Standings, Scorers, Red Card Suspensions, 4-Game Loans, Bracket)
-  app.post('/api/matches/:id/submit-result', (req, res) => {
-    const match = db.matches.find((m) => m.id === req.params.id);
-    if (!match) return res.status(404).json({ error: 'Match not found' });
-    if (match.status === 'Final') {
-      return res.status(400).json({ error: 'Match result has already been finalized' });
-    }
-
-    const { homeScore, awayScore, events, loanAppearancePlayerIds } = req.body as {
+  const finalizeMatchResult = (
+    match: Match,
+    result: {
       homeScore: number;
       awayScore: number;
       events: MatchEvent[];
       loanAppearancePlayerIds?: string[];
-    };
+    }
+  ): void => {
+    const { homeScore, awayScore, events, loanAppearancePlayerIds } = result;
 
-    match.homeScore = Number(homeScore);
-    match.awayScore = Number(awayScore);
+    match.homeScore = homeScore;
+    match.awayScore = awayScore;
     match.status = 'Final';
     match.events = events || [];
     match.loanAppearancePlayerIds = loanAppearancePlayerIds || [];
+    delete match.scoreProposal;
 
     const activeLoans = db.transfers.filter(
       (tr) => tr.kind === 'loan' && tr.status === 'Active' && (tr.gamesRemaining ?? 0) > 0
@@ -5308,7 +5306,122 @@ export async function createApp() {
     }
 
     saveDatabase(db);
-    res.json(db);
+  };
+
+  // Official results can be submitted by the scorekeeper; player reports use the proposal flow below.
+  app.post('/api/matches/:id/submit-result', async (req, res) => {
+    const match = db.matches.find((m) => m.id === req.params.id);
+    if (!match) return res.status(404).json({ error: 'Match not found' });
+    if (match.status === 'Final') {
+      return res.status(400).json({ error: 'Match result has already been finalized' });
+    }
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Only an administrator can directly finalize a match result.' });
+    }
+    const { homeScore, awayScore, events, loanAppearancePlayerIds } = req.body as {
+      homeScore: number;
+      awayScore: number;
+      events: MatchEvent[];
+      loanAppearancePlayerIds?: string[];
+    };
+    const home = Number(homeScore);
+    const away = Number(awayScore);
+    if (!Number.isInteger(home) || !Number.isInteger(away) || home < 0 || away < 0 || home > 99 || away > 99) {
+      return res.status(400).json({ error: 'Enter valid scores from 0 to 99.' });
+    }
+
+    finalizeMatchResult(match, {
+      homeScore: home,
+      awayScore: away,
+      events: Array.isArray(events) ? events : [],
+      loanAppearancePlayerIds: Array.isArray(loanAppearancePlayerIds) ? loanAppearancePlayerIds : [],
+    });
+    return res.json(db);
+  });
+
+  app.post('/api/matches/:id/propose-result', async (req, res) => {
+    const match = db.matches.find((entry) => entry.id === req.params.id);
+    if (!match) return res.status(404).json({ error: 'Match not found.' });
+    if (match.status === 'Final') {
+      return res.status(409).json({ error: 'This match already has a final score.' });
+    }
+    if (match.scoreProposal) {
+      return res.status(409).json({ error: 'A score has already been reported. The opposing team must respond first.' });
+    }
+
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const player = db.players.find(
+      (entry) =>
+        entry.email.trim().toLowerCase() === identity.email &&
+        (entry.teamId === match.homeTeamId || entry.teamId === match.awayTeamId)
+    );
+    if (!player) {
+      return res.status(403).json({ error: 'Only a verified player on one of the teams in this match can report its score.' });
+    }
+
+    const { homeScore, awayScore } = req.body as { homeScore: number; awayScore: number };
+    const home = Number(homeScore);
+    const away = Number(awayScore);
+    if (!Number.isInteger(home) || !Number.isInteger(away) || home < 0 || away < 0 || home > 99 || away > 99) {
+      return res.status(400).json({ error: 'Enter valid scores from 0 to 99.' });
+    }
+
+    const proposal: MatchScoreProposal = {
+      homeScore: home,
+      awayScore: away,
+      teamId: player.teamId,
+      playerId: player.id,
+      playerName: player.name,
+      submittedAt: new Date().toISOString(),
+    };
+    match.scoreProposal = proposal;
+    saveDatabase(db);
+    return res.json(db);
+  });
+
+  app.post('/api/matches/:id/respond-to-result', async (req, res) => {
+    const match = db.matches.find((entry) => entry.id === req.params.id);
+    if (!match) return res.status(404).json({ error: 'Match not found.' });
+    if (match.status === 'Final') {
+      return res.status(409).json({ error: 'This match already has a final score.' });
+    }
+    const proposal = match.scoreProposal;
+    if (!proposal) return res.status(409).json({ error: 'There is no reported score to review.' });
+
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const player = db.players.find(
+      (entry) =>
+        entry.email.trim().toLowerCase() === identity.email &&
+        entry.teamId !== proposal.teamId &&
+        (entry.teamId === match.homeTeamId || entry.teamId === match.awayTeamId)
+    );
+    const opposingTeamId =
+      proposal.teamId === match.homeTeamId ? match.awayTeamId : match.homeTeamId;
+    if (!player || player.teamId !== opposingTeamId) {
+      return res.status(403).json({ error: 'Only a verified player on the opposing team can respond to this score.' });
+    }
+
+    const { decision } = req.body as { decision: 'accept' | 'reject' };
+    if (decision === 'reject') {
+      delete match.scoreProposal;
+      saveDatabase(db);
+      return res.json(db);
+    }
+    if (decision !== 'accept') {
+      return res.status(400).json({ error: 'Choose accept or reject.' });
+    }
+
+    finalizeMatchResult(match, {
+      homeScore: proposal.homeScore,
+      awayScore: proposal.awayScore,
+      events: [],
+      loanAppearancePlayerIds: [],
+    });
+    return res.json(db);
   });
 
   app.post('/api/admin/advance-cooldowns', (_req, res) => {

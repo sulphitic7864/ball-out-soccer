@@ -392,9 +392,14 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
     if (!activeMatch) return;
     setBusy(true);
     try {
+      const token = await account.getToken();
+      if (!token) throw new Error('Sign in with an administrator account to submit an official result.');
       const res = await fetch(`/api/matches/${activeMatch.id}/submit-result`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
         body: JSON.stringify({
           homeScore,
           awayScore,

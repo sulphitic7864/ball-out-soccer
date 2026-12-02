@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Check,
   Trophy,
   Calendar,
   GitBranch,
@@ -7,8 +8,10 @@ import {
   Users,
   UserPlus,
   Shield,
+  X,
 } from 'lucide-react';
 import type { LeagueDatabase } from '../types.ts';
+import { SignInButton, useAppAuth } from '../auth/AuthProvider.tsx';
 import {
   calculateSeasonDurationLabel,
   computeDynamicPrizeDisplay,
@@ -54,11 +57,15 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
   onOpenRegister,
   onDatabaseUpdate,
 }) => {
+  const auth = useAppAuth();
   const [section, setSection] = useState<HubSection>('standings');
   const [scheduleFilter, setScheduleFilter] = useState<'all' | 'Scheduled' | 'Final'>('all');
   const [scheduleView, setScheduleView] = useState<'league' | 'team'>('league');
   const [scheduleTeamId, setScheduleTeamId] = useState('');
   const [hypeFeedback, setHypeFeedback] = useState('');
+  const [scoreDrafts, setScoreDrafts] = useState<Record<string, { home: string; away: string }>>({});
+  const [scoreBusyMatchId, setScoreBusyMatchId] = useState('');
+  const [scoreFeedback, setScoreFeedback] = useState('');
   const [hypeByMatch, setHypeByMatch] = useState<
     Record<string, { hypeCount: number; matchOfNight: boolean }>
   >({});
@@ -615,6 +622,192 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
                         {clock.timelineLabel}
                       </span>
                     </div>
+                    {m.status === 'Scheduled' && !m.scoreProposal && (
+                      <div className="space-y-2 rounded-lg border border-white/10 bg-[#090D12] p-3">
+                        {auth.isSignedIn ? (
+                          <form
+                            onSubmit={async (event) => {
+                              event.preventDefault();
+                              setScoreBusyMatchId(m.id);
+                              setScoreFeedback('');
+                              try {
+                                const draft = scoreDrafts[m.id] || { home: '', away: '' };
+                                const token = await auth.getToken();
+                                if (!token) throw new Error('Your sign-in session expired. Sign in again.');
+                                const response = await fetch(`/api/matches/${m.id}/propose-result`, {
+                                  method: 'POST',
+                                  headers: {
+                                    'Content-Type': 'application/json',
+                                    Authorization: `Bearer ${token}`,
+                                  },
+                                  body: JSON.stringify({
+                                    homeScore: Number(draft.home),
+                                    awayScore: Number(draft.away),
+                                  }),
+                                });
+                                const data = await response.json();
+                                if (!response.ok) throw new Error(data.error || 'Could not report this score.');
+                                onDatabaseUpdate?.(data as LeagueDatabase);
+                                setScoreDrafts((current) => ({
+                                  ...current,
+                                  [m.id]: { home: '', away: '' },
+                                }));
+                                setScoreFeedback('Score reported. It will be saved to the standings after the opposing team accepts.');
+                              } catch (error) {
+                                setScoreFeedback(error instanceof Error ? error.message : 'Could not report this score.');
+                              } finally {
+                                setScoreBusyMatchId('');
+                              }
+                            }}
+                            className="flex flex-wrap items-end gap-2"
+                          >
+                            <span className="mr-auto text-xs text-slate-300">
+                              Played? Report the score for both teams:
+                            </span>
+                            <label className="text-[10px] text-slate-400">
+                              {m.homeTeamName}
+                              <input
+                                type="number"
+                                min="0"
+                                max="99"
+                                step="1"
+                                required
+                                aria-label={`${m.homeTeamName} reported score`}
+                                value={scoreDrafts[m.id]?.home ?? ''}
+                                onChange={(event) =>
+                                  setScoreDrafts((current) => ({
+                                    ...current,
+                                    [m.id]: { ...(current[m.id] || { home: '', away: '' }), home: event.target.value },
+                                  }))
+                                }
+                                className="mt-1 block w-16 rounded border border-white/15 bg-[#111821] px-2 py-1.5 text-center text-sm text-white"
+                              />
+                            </label>
+                            <span className="pb-2 text-slate-500">–</span>
+                            <label className="text-[10px] text-slate-400">
+                              {m.awayTeamName}
+                              <input
+                                type="number"
+                                min="0"
+                                max="99"
+                                step="1"
+                                required
+                                aria-label={`${m.awayTeamName} reported score`}
+                                value={scoreDrafts[m.id]?.away ?? ''}
+                                onChange={(event) =>
+                                  setScoreDrafts((current) => ({
+                                    ...current,
+                                    [m.id]: { ...(current[m.id] || { home: '', away: '' }), away: event.target.value },
+                                  }))
+                                }
+                                className="mt-1 block w-16 rounded border border-white/15 bg-[#111821] px-2 py-1.5 text-center text-sm text-white"
+                              />
+                            </label>
+                            <button
+                              type="submit"
+                              disabled={scoreBusyMatchId === m.id}
+                              className="min-h-9 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 disabled:opacity-50"
+                            >
+                              {scoreBusyMatchId === m.id ? 'Reporting…' : 'Report score'}
+                            </button>
+                          </form>
+                        ) : (
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs text-slate-300">Sign in with the email on your team roster to report a score.</span>
+                            <SignInButton mode="modal">
+                              <button type="button" className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950">
+                                Sign in
+                              </button>
+                            </SignInButton>
+                          </div>
+                        )}
+                        {scoreFeedback && (
+                          <p role="status" className="text-xs text-amber-200">{scoreFeedback}</p>
+                        )}
+                      </div>
+                    )}
+                    {m.status === 'Scheduled' && m.scoreProposal && (
+                      <div className="space-y-2 rounded-lg border border-amber-400/25 bg-amber-400/5 p-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-amber-200">
+                            Reported by {m.scoreProposal.playerName}: {m.homeTeamName} {m.scoreProposal.homeScore} – {m.scoreProposal.awayScore} {m.awayTeamName}
+                          </span>
+                          <span className="text-[10px] text-slate-400">Awaiting opposing team confirmation</span>
+                        </div>
+                        {auth.isSignedIn &&
+                          db.players.some(
+                            (player) =>
+                              player.email.trim().toLowerCase() === auth.email?.toLowerCase() &&
+                              player.teamId !== m.scoreProposal?.teamId &&
+                              (player.teamId === m.homeTeamId || player.teamId === m.awayTeamId)
+                          ) && (
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                disabled={scoreBusyMatchId === m.id}
+                                onClick={async () => {
+                                  setScoreBusyMatchId(m.id);
+                                  setScoreFeedback('');
+                                  try {
+                                    const token = await auth.getToken();
+                                    if (!token) throw new Error('Your sign-in session expired. Sign in again.');
+                                    const response = await fetch(`/api/matches/${m.id}/respond-to-result`, {
+                                      method: 'POST',
+                                      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                                      body: JSON.stringify({ decision: 'accept' }),
+                                    });
+                                    const data = await response.json();
+                                    if (!response.ok) throw new Error(data.error || 'Could not accept this score.');
+                                    onDatabaseUpdate?.(data as LeagueDatabase);
+                                  } catch (error) {
+                                    setScoreFeedback(error instanceof Error ? error.message : 'Could not accept this score.');
+                                  } finally {
+                                    setScoreBusyMatchId('');
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 disabled:opacity-50"
+                              >
+                                <Check className="h-3.5 w-3.5" /> Accept score
+                              </button>
+                              <button
+                                type="button"
+                                disabled={scoreBusyMatchId === m.id}
+                                onClick={async () => {
+                                  setScoreBusyMatchId(m.id);
+                                  setScoreFeedback('');
+                                  try {
+                                    const token = await auth.getToken();
+                                    if (!token) throw new Error('Your sign-in session expired. Sign in again.');
+                                    const response = await fetch(`/api/matches/${m.id}/respond-to-result`, {
+                                      method: 'POST',
+                                      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                                      body: JSON.stringify({ decision: 'reject' }),
+                                    });
+                                    const data = await response.json();
+                                    if (!response.ok) throw new Error(data.error || 'Could not reject this score.');
+                                    onDatabaseUpdate?.(data as LeagueDatabase);
+                                  } catch (error) {
+                                    setScoreFeedback(error instanceof Error ? error.message : 'Could not reject this score.');
+                                  } finally {
+                                    setScoreBusyMatchId('');
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-rose-400/30 px-3 py-1.5 text-xs font-semibold text-rose-200 disabled:opacity-50"
+                              >
+                                <X className="h-3.5 w-3.5" /> Reject score
+                              </button>
+                            </div>
+                          )}
+                        {!auth.isSignedIn && (
+                          <SignInButton mode="modal">
+                            <button type="button" className="rounded-lg border border-white/15 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10">
+                              Sign in to respond
+                            </button>
+                          </SignInButton>
+                        )}
+                        {scoreFeedback && <p role="status" className="text-xs text-amber-200">{scoreFeedback}</p>}
+                      </div>
+                    )}
                     {m.status === 'Scheduled' && (
                       <div className="flex items-center justify-between gap-2">
                         <div className="text-xs text-amber-300">

@@ -206,6 +206,15 @@ export interface MatchEvent {
   minute?: number;
 }
 
+export interface MatchScoreProposal {
+  homeScore: number;
+  awayScore: number;
+  teamId: string;
+  playerId: string;
+  playerName: string;
+  submittedAt: string;
+}
+
 export interface Match {
   id: string;
   leagueId: string;
@@ -226,6 +235,7 @@ export interface Match {
   status: 'Scheduled' | 'Final';
   homeScore: number | null;
   awayScore: number | null;
+  scoreProposal?: MatchScoreProposal;
   events: MatchEvent[];
   loanAppearancePlayerIds: string[];
   playedPlayerIds?: string[];
