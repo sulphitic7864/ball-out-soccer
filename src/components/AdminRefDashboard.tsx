@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ShieldCheck,
   Lock,
+  Eye,
+  EyeOff,
   CheckCircle2,
   AlertTriangle,
   Plus,
@@ -80,6 +82,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const authRole = account.isAdmin && account.emailVerified ? 'admin' : 'none';
   const [adminEmail, setAdminEmail] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
+  const [adminPasswordVisible, setAdminPasswordVisible] = useState(false);
   const [authError, setAuthError] = useState('');
 
   const [section, setSection] = useState<AdminSection>(initialSection);
@@ -248,6 +251,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const handleAdminLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError('');
+    setAdminPasswordVisible(false);
     setBusy(true);
     try {
       const user = await account.signIn(adminEmail.trim(), adminPassword);
@@ -355,14 +359,29 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
             </label>
             <label className="block text-xs font-medium text-slate-300">
               Password
-              <input
-                type="password"
-                autoComplete="current-password"
-                required
-                value={adminPassword}
-                onChange={(e) => setAdminPassword(e.target.value)}
-                className="mt-1.5 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2.5 text-sm text-white"
-              />
+              <div className="relative mt-1.5">
+                <input
+                  type={adminPasswordVisible ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  required
+                  value={adminPassword}
+                  onChange={(e) => setAdminPassword(e.target.value)}
+                  className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2.5 pr-11 text-sm text-white"
+                />
+                <button
+                  type="button"
+                  aria-label={adminPasswordVisible ? 'Hide password' : 'Show password'}
+                  aria-pressed={adminPasswordVisible}
+                  onClick={() => setAdminPasswordVisible((visible) => !visible)}
+                  className="absolute inset-y-0 right-0 inline-flex w-10 items-center justify-center rounded-r-lg text-slate-400 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400"
+                >
+                  {adminPasswordVisible ? (
+                    <EyeOff className="h-4 w-4" aria-hidden="true" />
+                  ) : (
+                    <Eye className="h-4 w-4" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
             </label>
             {authError && (
               <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
