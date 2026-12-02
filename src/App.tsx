@@ -23,6 +23,7 @@ function getRouteState(): {
     'staff',
     'ops',
     'venues',
+    'rosters',
     'payments',
   ];
 

@@ -1674,6 +1674,104 @@ export async function createApp() {
     res.status(failed ? 207 : 200).json({ results: chargeResults });
   });
 
+  app.post('/api/admin/rosters', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Only a database administrator can add roster players.' });
+    }
+
+    const body = req.body as Record<string, unknown> | null;
+    if (!body || typeof body !== 'object') {
+      return res.status(400).json({ error: 'Roster player details are required.' });
+    }
+
+    const { leagueId, teamId, name, email, gender, position } = body;
+    const validPositions: Player['position'][] = ['GK', 'DEF', 'MID', 'FWD'];
+    const playerPosition =
+      typeof position === 'string' ? validPositions.find((candidate) => candidate === position) : undefined;
+    if (
+      typeof leagueId !== 'string' ||
+      typeof teamId !== 'string' ||
+      typeof name !== 'string' ||
+      typeof email !== 'string' ||
+      (gender !== 'Male' && gender !== 'Female') ||
+      !playerPosition
+    ) {
+      return res.status(400).json({ error: 'Enter a league, team, name, valid email, gender, and position.' });
+    }
+
+    const normalizedName = name.trim();
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedName || normalizedName.length > 100) {
+      return res.status(400).json({ error: 'Player name must be between 1 and 100 characters.' });
+    }
+    if (
+      normalizedEmail.length > 254 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)
+    ) {
+      return res.status(400).json({ error: 'Enter a valid email address.' });
+    }
+    if (db.players.some((player) => player.email.trim().toLowerCase() === normalizedEmail)) {
+      return res.status(409).json({ error: 'This email already belongs to a player. Use the existing transfer process for roster changes.' });
+    }
+
+    const league = db.leagues.find((entry) => entry.id === leagueId);
+    const team = db.teams.find((entry) => entry.id === teamId && entry.leagueId === leagueId);
+    if (!league || !team) {
+      return res.status(404).json({ error: 'The selected team was not found in that league.' });
+    }
+
+    const rosterPlayers = db.players.filter((player) => player.teamId === team.id);
+    const evaluation = evaluateTeamRosterAddition(team, league, rosterPlayers, gender);
+    if (!evaluation.allowed) {
+      return res.status(409).json({ error: evaluation.reason });
+    }
+
+    const nowIso = new Date().toISOString();
+    const player: Player = {
+      id: uid('pl'),
+      name: normalizedName,
+      email: normalizedEmail,
+      teamId: team.id,
+      leagueId: league.id,
+      position: playerPosition,
+      gender,
+      jerseyNumber: Math.max(0, ...rosterPlayers.map((rosterPlayer) => rosterPlayer.jerseyNumber || 0)) + 1,
+      isFreeAgent: false,
+      skillRating: league.skillLevel,
+      isCaptain: false,
+      gamesPlayed: 0,
+      goals: 0,
+      assists: 0,
+      cleanSheets: 0,
+      wins: 0,
+      yellowCards: 0,
+      redCards: 0,
+      suspendedNextMatch: false,
+      motmAwards: 0,
+      joinedTeamAt: nowIso,
+      lastMarketActionAt: nowIso,
+      marketListing: null,
+      loansUsedThisSeason: 0,
+      activeLoanId: null,
+      waiverSigned: false,
+      registrationPaidAmount: 0,
+      registrationStatus: 'Pending Payment',
+    };
+
+    if (evaluation.shouldAutoFlipTo4M7F) {
+      team.customMaleCap = 4;
+      team.customFemaleCap = 7;
+      team.autoFlippedCoEd = true;
+    }
+    db.players.push(player);
+    markTeamRosterChanged(team, nowIso);
+    setTeamConfirmation(team, league);
+    saveDatabase(db);
+    return res.json(db);
+  });
+
   app.get('/api/state', (_req, res) => {
     res.json(db);
   });

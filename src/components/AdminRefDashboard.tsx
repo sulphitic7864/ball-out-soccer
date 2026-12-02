@@ -60,6 +60,7 @@ export type AdminSection =
   | 'staff'
   | 'ops'
   | 'venues'
+  | 'rosters'
   | 'payments';
 
 interface AdminRefDashboardProps {
@@ -106,6 +107,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
       label: 'League Operations',
       items: [
         { id: 'leagues' as const, label: 'Leagues & Profit', icon: <Calculator className="h-4 w-4" />, adminOnly: true, badge: db.leagues.length },
+        { id: 'rosters' as const, label: 'Team Rosters', icon: <UserPlus className="h-4 w-4" />, adminOnly: true, badge: db.players.length },
         { id: 'supercup' as const, label: 'Co-Ed Super Cup', icon: <GitBranch className="h-4 w-4" />, adminOnly: true },
         { id: 'referee' as const, label: 'Ref Scorekeeper', icon: <ShieldCheck className="h-4 w-4" />, adminOnly: false },
       ],
@@ -239,6 +241,17 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
     totalFee: 2500,
     amountPaid: 0,
   });
+  const [rosterLeagueId, setRosterLeagueId] = useState(db.leagues[0]?.id || '');
+  const [rosterTeamId, setRosterTeamId] = useState(
+    db.teams.find((team) => team.leagueId === db.leagues[0]?.id)?.id || ''
+  );
+  const [rosterPlayerName, setRosterPlayerName] = useState('');
+  const [rosterPlayerEmail, setRosterPlayerEmail] = useState('');
+  const [rosterPlayerGender, setRosterPlayerGender] = useState<'Male' | 'Female'>(
+    db.leagues[0]?.division === 'Female' ? 'Female' : 'Male'
+  );
+  const [rosterPlayerPosition, setRosterPlayerPosition] = useState<Player['position']>('MID');
+  const [rosterNotice, setRosterNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const handleLogin = async (
     e: React.FormEvent,
@@ -261,6 +274,56 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
     setAuthRole(data.role);
     window.sessionStorage.setItem('ball-out-admin-role', data.role);
     navigateSection(data.role === 'admin' ? initialSection : 'referee');
+  };
+
+  const handleAdminAddRosterPlayer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRosterNotice(null);
+    if (!account.isSignedIn || !account.emailVerified) {
+      setRosterNotice({
+        type: 'error',
+        message: 'Sign in with a verified database administrator account to add roster players.',
+      });
+      account.openSignIn();
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const token = await account.getToken();
+      if (!token) throw new Error('Your database sign-in session is unavailable. Sign in again.');
+      const response = await fetch('/api/admin/rosters', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          leagueId: rosterLeagueId,
+          teamId: rosterTeamId,
+          name: rosterPlayerName,
+          email: rosterPlayerEmail,
+          gender: rosterPlayerGender,
+          position: rosterPlayerPosition,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not add this player to the roster.');
+      onDatabaseUpdate(data);
+      setRosterPlayerName('');
+      setRosterPlayerEmail('');
+      setRosterNotice({
+        type: 'success',
+        message: `${rosterPlayerName.trim()} was added to ${rosterManagerTeam?.name}. Payment and waiver remain incomplete.`,
+      });
+    } catch (error) {
+      setRosterNotice({
+        type: 'error',
+        message: error instanceof Error ? error.message : 'Could not add this player to the roster.',
+      });
+    } finally {
+      setBusy(false);
+    }
   };
 
   if (authRole === 'none') {
@@ -382,6 +445,18 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   });
 
   const suspendedPlayers = db.players.filter((p) => p.suspendedNextMatch);
+  const rosterManagerLeague = db.leagues.find((league) => league.id === rosterLeagueId);
+  const rosterManagerTeams = db.teams.filter((team) => team.leagueId === rosterLeagueId);
+  const rosterManagerTeam = rosterManagerTeams.find((team) => team.id === rosterTeamId);
+  const rosterManagerPlayers = db.players.filter(
+    (player) => player.teamId === rosterTeamId && player.leagueId === rosterLeagueId
+  );
+  const rosterGenderOptions: Array<'Male' | 'Female'> =
+    rosterManagerLeague?.division === 'Male'
+      ? ['Male']
+      : rosterManagerLeague?.division === 'Female'
+        ? ['Female']
+        : ['Male', 'Female'];
 
   const blastTemplate =
     blastType === 'schedule'
@@ -3499,6 +3574,191 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
               </button>
             </form>
           </div>
+        </div>
+      )}
+
+      {section === 'rosters' && authRole === 'admin' && (
+        <div className="space-y-5">
+          <div className="rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
+            <div className="mb-5">
+              <h2 className="font-display text-xl font-bold text-white">Add a Player to a Team</h2>
+              <p className="mt-1 text-xs text-slate-400">
+                Add a player to any league roster. Existing player emails are blocked; use the transfer process for roster changes.
+              </p>
+            </div>
+
+            {!account.isSignedIn ? (
+              <div className="mb-4 flex flex-col gap-3 rounded-xl border border-amber-500/25 bg-amber-500/5 p-4 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-xs text-amber-200">
+                  Sign in with a verified database administrator account to add players.
+                </p>
+                <button
+                  type="button"
+                  onClick={account.openSignIn}
+                  className="min-h-10 rounded-lg bg-emerald-500 px-4 text-xs font-semibold text-slate-950 cursor-pointer"
+                >
+                  Sign in
+                </button>
+              </div>
+            ) : null}
+
+            {rosterNotice && (
+              <div
+                role="status"
+                className={`mb-4 rounded-lg border px-3 py-2.5 text-xs ${
+                  rosterNotice.type === 'success'
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                    : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+                }`}
+              >
+                {rosterNotice.message}
+              </div>
+            )}
+
+            <form onSubmit={handleAdminAddRosterPlayer} className="grid gap-4 sm:grid-cols-2">
+              <label className="space-y-1.5 text-xs font-medium text-slate-300">
+                <span>League</span>
+                <select
+                  required
+                  value={rosterLeagueId}
+                  onChange={(event) => {
+                    const nextLeagueId = event.target.value;
+                    const nextLeague = db.leagues.find((league) => league.id === nextLeagueId);
+                    setRosterLeagueId(nextLeagueId);
+                    setRosterTeamId(db.teams.find((team) => team.leagueId === nextLeagueId)?.id || '');
+                    setRosterPlayerGender(nextLeague?.division === 'Female' ? 'Female' : 'Male');
+                  }}
+                  className="min-h-10 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-white"
+                >
+                  <option value="" disabled>Select league</option>
+                  {db.leagues.map((league) => (
+                    <option key={league.id} value={league.id}>{league.name}</option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="space-y-1.5 text-xs font-medium text-slate-300">
+                <span>Team</span>
+                <select
+                  required
+                  value={rosterTeamId}
+                  onChange={(event) => setRosterTeamId(event.target.value)}
+                  disabled={rosterManagerTeams.length === 0}
+                  className="min-h-10 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-white disabled:opacity-50"
+                >
+                  <option value="" disabled>Select team</option>
+                  {rosterManagerTeams.map((team) => (
+                    <option key={team.id} value={team.id}>{team.name}</option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="space-y-1.5 text-xs font-medium text-slate-300">
+                <span>Player name</span>
+                <input
+                  required
+                  maxLength={100}
+                  value={rosterPlayerName}
+                  onChange={(event) => setRosterPlayerName(event.target.value)}
+                  placeholder="Full name"
+                  className="min-h-10 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-white placeholder:text-slate-600"
+                />
+              </label>
+
+              <label className="space-y-1.5 text-xs font-medium text-slate-300">
+                <span>Email</span>
+                <input
+                  required
+                  type="email"
+                  maxLength={254}
+                  value={rosterPlayerEmail}
+                  onChange={(event) => setRosterPlayerEmail(event.target.value)}
+                  placeholder="player@example.com"
+                  className="min-h-10 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-white placeholder:text-slate-600"
+                />
+              </label>
+
+              <label className="space-y-1.5 text-xs font-medium text-slate-300">
+                <span>Division gender</span>
+                <select
+                  required
+                  value={rosterPlayerGender}
+                  onChange={(event) => setRosterPlayerGender(event.target.value as 'Male' | 'Female')}
+                  className="min-h-10 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-white"
+                >
+                  {rosterGenderOptions.map((gender) => (
+                    <option key={gender} value={gender}>{gender}</option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="space-y-1.5 text-xs font-medium text-slate-300">
+                <span>Position</span>
+                <select
+                  required
+                  value={rosterPlayerPosition}
+                  onChange={(event) => setRosterPlayerPosition(event.target.value as Player['position'])}
+                  className="min-h-10 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-white"
+                >
+                  {(['GK', 'DEF', 'MID', 'FWD'] as const).map((position) => (
+                    <option key={position} value={position}>{position}</option>
+                  ))}
+                </select>
+              </label>
+
+              <div className="sm:col-span-2">
+                <p className="mb-3 text-[11px] leading-relaxed text-slate-500">
+                  This creates an unpaid, waiver-pending player record. It does not record payment or sign a waiver on the player&apos;s behalf.
+                  {rosterManagerTeam && ` Current roster: ${rosterManagerPlayers.length}/${rosterManagerTeam.rosterLimit}.`}
+                </p>
+                <button
+                  type="submit"
+                  disabled={busy || !rosterManagerLeague || !rosterManagerTeam}
+                  className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-emerald-500 px-4 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <UserPlus className="h-4 w-4" />
+                  {busy ? 'Adding player…' : 'Add to team'}
+                </button>
+              </div>
+            </form>
+          </div>
+
+          {rosterManagerTeam && (
+            <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#111821]">
+              <div className="border-b border-white/10 px-5 py-4">
+                <h3 className="font-display text-lg font-bold text-white">{rosterManagerTeam.name} Roster</h3>
+                <p className="mt-1 text-xs text-slate-400">
+                  {rosterManagerLeague?.name} · {rosterManagerPlayers.length} player{rosterManagerPlayers.length === 1 ? '' : 's'}
+                </p>
+              </div>
+              {rosterManagerPlayers.length === 0 ? (
+                <p className="p-5 text-xs text-slate-400">No players are currently assigned to this team.</p>
+              ) : (
+                <ul className="divide-y divide-white/5">
+                  {rosterManagerPlayers.map((player) => (
+                    <li key={player.id} className="flex flex-col gap-2 px-5 py-3 sm:flex-row sm:items-center sm:justify-between">
+                      <div>
+                        <div className="text-sm font-semibold text-white">{player.name}</div>
+                        <div className="mt-0.5 text-xs text-slate-400">{player.email} · {player.position} · {player.gender || 'Male'}</div>
+                      </div>
+                      <div className="flex flex-wrap gap-2 text-[10px] font-semibold">
+                        <span className="rounded-md border border-amber-500/20 bg-amber-500/5 px-2 py-1 text-amber-300">
+                          {player.registrationStatus || 'Pending Payment'}
+                        </span>
+                        <span className={`rounded-md border px-2 py-1 ${
+                          player.waiverSigned
+                            ? 'border-emerald-500/20 bg-emerald-500/5 text-emerald-300'
+                            : 'border-amber-500/20 bg-amber-500/5 text-amber-300'
+                        }`}>
+                          {player.waiverSigned ? 'Waiver signed' : 'Waiver pending'}
+                        </span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
         </div>
       )}
 
