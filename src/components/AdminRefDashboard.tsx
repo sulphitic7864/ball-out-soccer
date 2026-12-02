@@ -77,11 +77,9 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   onDatabaseUpdate,
 }) => {
   const account = useAppAuth();
-  const [authRole, setAuthRole] = useState<'none' | 'referee' | 'admin'>(() => {
-    const storedRole = window.sessionStorage.getItem('ball-out-admin-role');
-    return storedRole === 'admin' || storedRole === 'referee' ? storedRole : 'none';
-  });
-  const [passcode, setPasscode] = useState('');
+  const authRole = account.isAdmin && account.emailVerified ? 'admin' : 'none';
+  const [adminEmail, setAdminEmail] = useState('');
+  const [adminPassword, setAdminPassword] = useState('');
   const [authError, setAuthError] = useState('');
 
   const [section, setSection] = useState<AdminSection>(initialSection);
@@ -94,11 +92,6 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
     setSection(initialSection);
   }, [initialSection]);
 
-  useEffect(() => {
-    if (authRole === 'referee' && initialSection !== 'referee') {
-      navigateSection('referee');
-    }
-  }, [authRole, initialSection]);
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [chargingLeagueId, setChargingLeagueId] = useState('');
@@ -160,7 +153,6 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const [brandRules, setBrandRules] = useState(db.brand.rulesSummary);
   const [brandBannerEnabled, setBrandBannerEnabled] = useState(db.brand.bannerEnabled);
   const [brandBannerText, setBrandBannerText] = useState(db.brand.bannerText);
-  const [brandPin, setBrandPin] = useState(db.brand.adminPin);
 
   // League Builder & Profit Estimator State (Blank Launch: Manual venue/city entry; $250 Solo / $2,500 Team defaults)
   const [editLeagueId, setEditLeagueId] = useState<string>(db.leagues[0]?.id || '');
@@ -253,27 +245,26 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const [rosterPlayerPosition, setRosterPlayerPosition] = useState<Player['position']>('MID');
   const [rosterNotice, setRosterNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
-  const handleLogin = async (
-    e: React.FormEvent,
-    roleAttempt: 'admin' | 'referee',
-    codeOverride?: string
-  ) => {
+  const handleAdminLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError('');
-    const codeToTry = codeOverride ?? passcode;
-    const res = await fetch('/api/auth/verify', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ role: roleAttempt, passcode: codeToTry }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setAuthError(data.error || 'Invalid PIN or passcode');
-      return;
+    setBusy(true);
+    try {
+      const user = await account.signIn(adminEmail.trim(), adminPassword);
+      setAdminPassword('');
+      if (user.role !== 'admin') {
+        setAuthError('This account does not have administrator access.');
+        return;
+      }
+      setAdminEmail('');
+      navigateSection(initialSection);
+    } catch (error) {
+      const authRequestError = error as Error & { verificationRequired?: boolean };
+      setAuthError(authRequestError.message || 'Could not sign in to the admin console.');
+      if (authRequestError.verificationRequired) account.openSignIn();
+    } finally {
+      setBusy(false);
     }
-    setAuthRole(data.role);
-    window.sessionStorage.setItem('ball-out-admin-role', data.role);
-    navigateSection(data.role === 'admin' ? initialSection : 'referee');
   };
 
   const handleAdminAddRosterPlayer = async (e: React.FormEvent) => {
@@ -336,32 +327,43 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
             </div>
             <div>
               <h1 className="font-display text-2xl font-bold text-white">
-                Super-Admin & Referee Portal
+                Admin Console
               </h1>
               <p className="text-xs text-slate-400">
-                Enter your Admin PIN (26231) or Referee passcode to unlock controls.
+                Sign in with the email and password for your administrator account.
               </p>
             </div>
           </div>
 
-          <form
-            onSubmit={(e) => handleLogin(e, passcode === 'REF2026' ? 'referee' : 'admin')}
-            className="space-y-4"
-          >
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                Access PIN / Passcode
-              </label>
+          {account.isSignedIn && !account.isAdmin && (
+            <p className="rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-xs text-amber-200">
+              Signed in as {account.email}. This account does not have administrator access.
+            </p>
+          )}
+
+          <form onSubmit={handleAdminLogin} className="space-y-4">
+            <label className="block text-xs font-medium text-slate-300">
+              Email
+              <input
+                type="email"
+                autoComplete="email"
+                required
+                value={adminEmail}
+                onChange={(e) => setAdminEmail(e.target.value)}
+                className="mt-1.5 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2.5 text-sm text-white"
+              />
+            </label>
+            <label className="block text-xs font-medium text-slate-300">
+              Password
               <input
                 type="password"
+                autoComplete="current-password"
                 required
-                placeholder="Enter Admin PIN (26231) or Ref code"
-                value={passcode}
-                onChange={(e) => setPasscode(e.target.value)}
-                className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2.5 text-sm text-white"
+                value={adminPassword}
+                onChange={(e) => setAdminPassword(e.target.value)}
+                className="mt-1.5 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2.5 text-sm text-white"
               />
-            </div>
-
+            </label>
             {authError && (
               <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
                 {authError}
@@ -370,31 +372,13 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
 
             <button
               type="submit"
-              className="w-full min-h-[44px] rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400 cursor-pointer"
+              disabled={busy || !account.isLoaded}
+              className="w-full min-h-[44px] rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
             >
-              Unlock Console
+              {busy ? 'Signing in…' : 'Sign in'}
             </button>
           </form>
 
-          <div className="rounded-xl border border-white/10 bg-[#090D12] p-4 space-y-2.5">
-            <div className="text-xs font-medium text-slate-300">Quick Access</div>
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={(e) => handleLogin(e, 'admin', db.brand.adminPin)}
-                className="min-h-[40px] rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-semibold text-white hover:bg-white/10 cursor-pointer"
-              >
-                Super-Admin ({db.brand.adminPin})
-              </button>
-              <button
-                type="button"
-                onClick={(e) => handleLogin(e, 'referee', 'REF2026')}
-                className="min-h-[40px] rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
-              >
-                Referee (REF2026)
-              </button>
-            </div>
-          </div>
           <a
             href="/"
             className="inline-flex items-center gap-2 text-xs font-semibold text-slate-400 hover:text-white"
@@ -513,12 +497,11 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
         rulesSummary: brandRules,
         bannerEnabled: brandBannerEnabled,
         bannerText: brandBannerText,
-        adminPin: brandPin,
       }),
     });
     if (res.ok) {
       onDatabaseUpdate(await res.json());
-      setStatusMsg('Site branding, descriptions, and Admin PIN updated live.');
+      setStatusMsg('Site branding and descriptions updated live.');
     }
     setBusy(false);
   };
@@ -665,14 +648,17 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
           )}
           <button
             type="button"
-            onClick={() => {
-              window.sessionStorage.removeItem('ball-out-admin-role');
-              setAuthRole('none');
+            onClick={async () => {
+              try {
+                await account.signOut();
+              } catch (error) {
+                setStatusMsg(error instanceof Error ? error.message : 'Could not sign out.');
+              }
             }}
             className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-white/15 px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white cursor-pointer"
           >
             <LogOut className="h-3.5 w-3.5" />
-            <span>Lock</span>
+            <span>Logout</span>
           </button>
         </div>
       </div>
@@ -965,25 +951,14 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
               </h2>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs text-slate-300 mb-1">Website / Brand Name</label>
-                <input
-                  type="text"
-                  value={brandName}
-                  onChange={(e) => setBrandName(e.target.value)}
-                  className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-sm text-white"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-slate-300 mb-1">Admin Access PIN</label>
-                <input
-                  type="text"
-                  value={brandPin}
-                  onChange={(e) => setBrandPin(e.target.value)}
-                  className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-sm font-mono text-white"
-                />
-              </div>
+            <div>
+              <label className="block text-xs text-slate-300 mb-1">Website / Brand Name</label>
+              <input
+                type="text"
+                value={brandName}
+                onChange={(e) => setBrandName(e.target.value)}
+                className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-sm text-white"
+              />
             </div>
 
             <div>

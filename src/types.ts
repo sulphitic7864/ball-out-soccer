@@ -17,7 +17,6 @@ export interface BrandConfig {
   accentColor: string;
   bannerEnabled: boolean;
   bannerText: string;
-  adminPin: string;
 }
 
 export interface Venue {

@@ -5,10 +5,14 @@ interface AuthState {
   configured: boolean;
   isLoaded: boolean;
   isSignedIn: boolean;
+  role: 'admin' | 'user' | null;
+  isAdmin: boolean;
   userId?: string;
   email?: string;
   emailVerified: boolean;
   getToken: () => Promise<string | null>;
+  signIn: (email: string, password: string) => Promise<AuthUser>;
+  signOut: () => Promise<void>;
   openSignIn: () => void;
   openRegister: () => void;
 }
@@ -17,6 +21,7 @@ interface AuthUser {
   id: string;
   email: string;
   emailVerified: boolean;
+  role: 'admin' | 'user';
 }
 
 interface AuthResponse {
@@ -34,8 +39,14 @@ const AuthContext = createContext<AuthState>({
   configured: false,
   isLoaded: false,
   isSignedIn: false,
+  role: null,
+  isAdmin: false,
   emailVerified: false,
   getToken: async () => null,
+  signIn: async () => {
+    throw new Error('The account service is unavailable.');
+  },
+  signOut: async () => undefined,
   openSignIn: () => undefined,
   openRegister: () => undefined,
 });
@@ -132,6 +143,38 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
   }, []);
 
   const getToken = useCallback(async () => token, [token]);
+  const signIn = useCallback(async (signInEmail: string, signInPassword: string) => {
+    const result = await postAuthRequest('/api/auth/sign-in', {
+      email: signInEmail,
+      password: signInPassword,
+    });
+    if (!result.user || !result.token) {
+      throw new Error('Your account could not be signed in. Please try again.');
+    }
+    setConfigured(true);
+    setUser(result.user);
+    setToken(result.token);
+    return result.user;
+  }, []);
+
+  const signOut = useCallback(async () => {
+    let response: Response;
+    try {
+      response = await fetch('/api/auth/sign-out', {
+        method: 'POST',
+        credentials: 'same-origin',
+      });
+    } catch {
+      throw new Error('Could not reach the account service. Check that the application server is running.');
+    }
+    const result = (await response.json()) as AuthResponse;
+    if (!response.ok) throw new Error(result.error || 'Could not sign out.');
+    setUser(null);
+    setToken(null);
+    setDialogMode('sign-in');
+    setPassword('');
+  }, []);
+
   const closeDialog = () => {
     setDialogOpen(false);
     setPasswordVisible(false);
@@ -169,13 +212,7 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
         setPassword('');
         setVerificationCode('');
       } else {
-        const result = await postAuthRequest('/api/auth/sign-in', { email, password });
-        if (!result.user || !result.token) {
-          throw new Error('Your account could not be signed in. Please try again.');
-        }
-        setConfigured(true);
-        setUser(result.user);
-        setToken(result.token);
+        await signIn(email, password);
         setDialogOpen(false);
         setPassword('');
       }
@@ -220,20 +257,11 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
     }
   };
 
-  const signOut = async () => {
+  const handleSignOut = async () => {
     setBusy(true);
     setError('');
     try {
-      const response = await fetch('/api/auth/sign-out', {
-        method: 'POST',
-        credentials: 'same-origin',
-      });
-      const result = (await response.json()) as AuthResponse;
-      if (!response.ok) throw new Error(result.error || 'Could not sign out.');
-      setUser(null);
-      setToken(null);
-      setDialogMode('sign-in');
-      setPassword('');
+      await signOut();
       setMessage('You are signed out.');
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Could not sign out.');
@@ -246,10 +274,14 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
     configured,
     isLoaded,
     isSignedIn: Boolean(user),
+    role: user?.role || null,
+    isAdmin: user?.role === 'admin',
     userId: user?.id,
     email: user?.email,
     emailVerified: Boolean(user?.emailVerified),
     getToken,
+    signIn,
+    signOut,
     openSignIn,
     openRegister,
   };
@@ -296,7 +328,7 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => void signOut()}
+                  onClick={() => void handleSignOut()}
                   className="w-full rounded-lg border border-white/15 px-4 py-2.5 text-sm font-semibold text-white hover:bg-white/10 disabled:opacity-50"
                 >
                   {busy ? 'Please wait…' : 'Sign out'}

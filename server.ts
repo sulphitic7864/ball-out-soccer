@@ -48,7 +48,6 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
-const REF_PASSCODE = process.env.REF_PASSCODE || 'REF2026';
 const LOCAL_EMAIL_VERIFICATION_FALLBACK = process.env.npm_lifecycle_event === 'dev';
 const configuredDatabaseHost = (process.env.DB_HOST || '').trim().toLowerCase();
 const allowsPasswordlessLocalDatabase =
@@ -130,7 +129,7 @@ function createEmptyDatabase(): LeagueDatabase {
     accentColor: '#F59E0B',
     bannerEnabled: true,
     bannerText: 'Your next season starts here — find a league, bring your team, and get ready to play.',
-    adminPin: '26231',
+
   };
 
   const cities: string[] = [];
@@ -247,6 +246,7 @@ function getMariaDbPool(): Pool {
 }
 
 function normalizeLeagueDatabase(state: LeagueDatabase): LeagueDatabase {
+  delete (state.brand as BrandConfig & { adminPin?: string }).adminPin;
   state.leagues = (state.leagues || []).map((league) => {
     const defaultMinimum =
       league.format === '5v5' ? 5 : league.format === '6v6' ? 6 : league.format === '11v11' ? 11 : 7;
@@ -424,7 +424,7 @@ interface AuthIdentity {
 interface AuthIdentityRow extends RowDataPacket {
   userId: string;
   email: string;
-  role: 'user' | 'admin';
+  role: string;
 }
 
 function hashAuthValue(value: string): string {
@@ -498,6 +498,10 @@ function isAdminEmail(email: string): boolean {
   return allowedEmails.includes(email.toLowerCase());
 }
 
+function getAccountRole(email: string, storedRole: string): 'user' | 'admin' {
+  return storedRole === 'admin' || isAdminEmail(email) ? 'admin' : 'user';
+}
+
 async function findSessionIdentity(token: string): Promise<AuthIdentity | null> {
   const pool = getMariaDbPool();
   const [rows] = await pool.execute<AuthIdentityRow[]>(
@@ -515,7 +519,7 @@ async function findSessionIdentity(token: string): Promise<AuthIdentity | null> 
   return {
     userId: identity.userId,
     email: identity.email.toLowerCase(),
-    role: identity.role === 'admin' ? 'admin' : 'user',
+    role: getAccountRole(identity.email, identity.role),
   };
 }
 
@@ -883,7 +887,7 @@ export async function createApp() {
     try {
       const pool = getMariaDbPool();
       const [rows] = await pool.execute<RowDataPacket[]>(
-        `SELECT id, email, verification_code_hash, verification_attempts,
+        `SELECT id, email, role, verification_code_hash, verification_attempts,
                 verification_expires_at > UTC_TIMESTAMP() AS code_is_valid
          FROM ball_out_users
          WHERE email = ? AND email_verified_at IS NULL
@@ -894,6 +898,7 @@ export async function createApp() {
         | (RowDataPacket & {
             id: string;
             email: string;
+            role: string;
             verification_code_hash: string | null;
             verification_attempts: number;
             code_is_valid: number;
@@ -932,7 +937,12 @@ export async function createApp() {
       return res.json({
         ok: true,
         token,
-        user: { id: account.id, email: account.email, emailVerified: true },
+        user: {
+          id: account.id,
+          email: account.email,
+          emailVerified: true,
+          role: getAccountRole(account.email, account.role),
+        },
       });
     } catch (error) {
       console.error('Unable to verify the database account email.', error);
@@ -1006,7 +1016,12 @@ export async function createApp() {
       return res.json({
         ok: true,
         token,
-        user: { id: account.id, email: account.email, emailVerified: true },
+        user: {
+          id: account.id,
+          email: account.email,
+          emailVerified: true,
+          role: getAccountRole(account.email, account.role),
+        },
       });
     } catch (error) {
       console.error('Unable to sign in to the database account.', error);
@@ -1029,7 +1044,12 @@ export async function createApp() {
       return res.json({
         configured: true,
         token,
-        user: { id: identity.userId, email: identity.email, emailVerified: true },
+        user: {
+          id: identity.userId,
+          email: identity.email,
+          emailVerified: true,
+          role: identity.role,
+        },
       });
     } catch (error) {
       console.error('Unable to restore the database account session.', error);
@@ -1865,19 +1885,6 @@ export async function createApp() {
 
   app.get('/api/state', (_req, res) => {
     res.json(db);
-  });
-
-  // Passcode verification (Admin PIN defaults to 26231; Ref defaults to REF2026)
-  app.post('/api/auth/verify', (req, res) => {
-    const { role, passcode } = req.body as { role: 'admin' | 'referee'; passcode: string };
-    const adminPin = db.brand?.adminPin || '26231';
-    if (passcode === adminPin) {
-      return res.json({ ok: true, role: 'admin' });
-    }
-    if (role === 'referee' && passcode === REF_PASSCODE) {
-      return res.json({ ok: true, role: 'referee' });
-    }
-    return res.status(401).json({ ok: false, error: 'Invalid access PIN or passcode' });
   });
 
   // Update Visual Site & Brand Customizer
