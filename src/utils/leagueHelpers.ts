@@ -1,6 +1,7 @@
 import type {
   ChampionsCupConfig,
   ChampionsCupMatch,
+  CompetitionStructure,
   League,
   LeagueType,
   Match,
@@ -17,20 +18,36 @@ export const MATCH_OF_NIGHT_HYPE_THRESHOLD = 10;
 export function calculateSeasonDurationLabel(
   gameWeeks: number,
   gamesPerWeek: 1 | 2,
-  leagueType: LeagueType
+  leagueType: LeagueType,
+  competitionStructure?: CompetitionStructure,
+  knockoutTeamCount: 2 | 4 | 8 = 4
 ): string {
-  if (leagueType === 'Tournament') {
-    return 'Weekend Knockout Cup · Instant Cash Payout';
+  const structure = competitionStructure ?? (leagueType === 'Tournament' ? 'knockout-only' : 'league-only');
+  const includesLeaguePhase = structure !== 'knockout-only';
+  const includesKnockout = structure !== 'league-only';
+  const leaguePhaseWeeks = includesLeaguePhase
+    ? gamesPerWeek === 2 ? Math.ceil(gameWeeks / 2) : gameWeeks
+    : 0;
+  const knockoutWeeks = includesKnockout ? Math.log2(knockoutTeamCount) : 0;
+  if (!includesLeaguePhase) {
+    return `${knockoutWeeks} knockout week${knockoutWeeks === 1 ? '' : 's'} · ${knockoutTeamCount}-team single elimination`;
   }
-  const calendarWeeks = gamesPerWeek === 2 ? gameWeeks / 2 : gameWeeks;
+  const calendarWeeks = leaguePhaseWeeks;
   const approxMonths = (calendarWeeks / 4.33).toFixed(1);
+  const leagueLabel = gamesPerWeek === 2
+    ? `${calendarWeeks} league-phase weeks (~${approxMonths} Months) — Fast-Track Double Header (2x/wk)`
+    : `${calendarWeeks} league-phase weeks (~${approxMonths} Months)`;
+  if (includesKnockout) {
+    const totalWeeks = calendarWeeks + knockoutWeeks;
+    return `${totalWeeks} weeks total (${calendarWeeks} league + ${knockoutWeeks} knockout)`;
+  }
   if (gamesPerWeek === 2) {
-    return `${calendarWeeks} Weeks (~${approxMonths} Months) — Fast-Track Double Header (2x/wk)`;
+    return leagueLabel;
   }
   if (gameWeeks === 15) {
     return '15 Weeks (~3.5 to 4 Months) · 1x/wk';
   }
-  return `${calendarWeeks} Weeks (~${approxMonths} Months) · 1x/wk`;
+  return `${leagueLabel} · 1x/wk`;
 }
 
 export interface MatchClockBreakdown {

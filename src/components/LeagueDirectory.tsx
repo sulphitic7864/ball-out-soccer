@@ -783,7 +783,9 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
             const durationLabel = calculateSeasonDurationLabel(
               league.gameWeeks,
               league.gamesPerWeek,
-              league.leagueType
+              league.leagueType,
+              league.competitionStructure,
+              league.knockoutTeamCount ?? 4
             );
             const fillPercent = Math.min(100, Math.round((registeredTeams / league.maxTeams) * 100));
 

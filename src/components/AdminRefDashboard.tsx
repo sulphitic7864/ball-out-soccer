@@ -27,6 +27,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import type {
+  CompetitionStructure,
   League,
   LeagueDatabase,
   LeagueDivision,
@@ -176,6 +177,8 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const [newLeagueDescription, setNewLeagueDescription] = useState('');
   const [newLeagueRules, setNewLeagueRules] = useState('');
   const [newLeagueType, setNewLeagueType] = useState<LeagueType>('League');
+  const [newCompetitionStructure, setNewCompetitionStructure] = useState<CompetitionStructure>('league-only');
+  const [newKnockoutTeamCount, setNewKnockoutTeamCount] = useState<2 | 4 | 8>(4);
   const [newLeagueDay, setNewLeagueDay] = useState<League['dayOfWeek']>('Sunday');
   const [newLeagueFormat, setNewLeagueFormat] = useState<LeagueFormat>('7v7');
   const [newLeagueDivision, setNewLeagueDivision] = useState<LeagueDivision>('Co-Ed');
@@ -492,6 +495,8 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
         description: lg.description || '',
         rulesSummary: lg.rulesSummary || '',
         leagueType: lg.leagueType,
+        competitionStructure: lg.competitionStructure || (lg.leagueType === 'Tournament' ? 'knockout-only' : 'league-only'),
+        knockoutTeamCount: lg.knockoutTeamCount ?? 4,
         status: lg.status,
         dayOfWeek: lg.dayOfWeek,
         format: lg.format,
@@ -1055,6 +1060,8 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                       description: newLeagueDescription,
                       rulesSummary: newLeagueRules,
                       leagueType: newLeagueType,
+                      competitionStructure: newCompetitionStructure,
+                      knockoutTeamCount: newKnockoutTeamCount,
                       status: 'TESTING',
                       dayOfWeek: newLeagueDay,
                       format: newLeagueFormat,
@@ -1108,12 +1115,44 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                   />
                   <select
                     value={newLeagueType}
-                    onChange={(e) => setNewLeagueType(e.target.value as LeagueType)}
+                    onChange={(e) => {
+                      const nextType = e.target.value as LeagueType;
+                      setNewLeagueType(nextType);
+                      setNewCompetitionStructure(nextType === 'Tournament' ? 'league-and-knockout' : 'league-only');
+                    }}
                     className="rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs text-white"
                   >
                     <option value="League">Regular League</option>
                     <option value="Tournament">Monthly Tournament</option>
                   </select>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">Competition Phases</label>
+                    <select
+                      value={newCompetitionStructure}
+                      onChange={(e) => setNewCompetitionStructure(e.target.value as CompetitionStructure)}
+                      className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs text-white"
+                    >
+                      <option value="league-only">League phase only</option>
+                      <option value="knockout-only">Knockout only</option>
+                      <option value="league-and-knockout">League phase + knockouts</option>
+                    </select>
+                  </div>
+                  {newCompetitionStructure !== 'league-only' && (
+                    <div>
+                      <label className="block text-[10px] text-slate-400 mb-1">Qualifying Teams</label>
+                      <select
+                        value={newKnockoutTeamCount}
+                        onChange={(e) => setNewKnockoutTeamCount(Number(e.target.value) as 2 | 4 | 8)}
+                        className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs text-white"
+                      >
+                        <option value={2}>2 teams · Final</option>
+                        <option value={4}>4 teams · Semi-finals + Final</option>
+                        <option value={8}>8 teams · Quarter-finals + Semi-finals + Final</option>
+                      </select>
+                    </div>
+                  )}
                 </div>
 
                 {/* Manual City & Venue / Field Inputs (No Pre-Loaded Venue List) */}
@@ -1305,6 +1344,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                       min={1}
                       max={30}
                       value={newLeagueGameWeeks}
+                      disabled={newCompetitionStructure === 'knockout-only'}
                       onChange={(e) => setNewLeagueGameWeeks(Number(e.target.value))}
                       className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs font-mono-num text-white"
                     />
@@ -1343,7 +1383,13 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                 <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
                   Auto-Calculated Timeline:{' '}
                   <strong>
-                    {calculateSeasonDurationLabel(newLeagueGameWeeks, newLeagueGamesPerWeek, newLeagueType)}
+                    {calculateSeasonDurationLabel(
+                      newLeagueGameWeeks,
+                      newLeagueGamesPerWeek,
+                      newLeagueType,
+                      newCompetitionStructure,
+                      newKnockoutTeamCount
+                    )}
                   </strong>
                 </div>
 
@@ -1484,6 +1530,11 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                 const isExpanded = expandedEditLeagueId === lg.id;
                 const draft = leagueDrafts[lg.id] || {};
                 const leagueMatches = db.matches.filter((m) => m.leagueId === lg.id);
+                const knockoutGenerated = leagueMatches.some(
+                  (match) => match.stage !== 'Regular' && match.stage !== 'Group'
+                );
+                const competitionStructure =
+                  lg.competitionStructure ?? (lg.leagueType === 'Tournament' ? 'knockout-only' : 'league-only');
 
                 return (
                   <div
@@ -1500,7 +1551,13 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                         </div>
                         <div className="text-xs text-emerald-400 mt-0.5">
                           {lg.city || ven?.city} · {ven?.name || lg.locationName} ·{' '}
-                          {calculateSeasonDurationLabel(lg.gameWeeks, lg.gamesPerWeek, lg.leagueType)} ·{' '}
+                          {calculateSeasonDurationLabel(
+                            lg.gameWeeks,
+                            lg.gamesPerWeek,
+                            lg.leagueType,
+                            lg.competitionStructure,
+                            lg.knockoutTeamCount ?? 4
+                          )} ·{' '}
                           {computeDynamicPrizeDisplay(lg, teamCnt).headlinePrize}
                         </div>
                       </div>
@@ -1545,23 +1602,44 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                           <span>Duplicate</span>
                         </button>
 
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const res = await fetch(`/api/leagues/${lg.id}/generate-schedule`, { method: 'POST' });
-                            const data = await res.json();
-                            if (res.ok) {
-                              onDatabaseUpdate(data);
-                              setStatusMsg(`Generated next week schedule for ${lg.name}.`);
-                            } else {
-                              setStatusMsg(data.error || 'Could not generate schedule');
-                            }
-                          }}
-                          className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 cursor-pointer"
-                        >
-                          <Calendar className="h-3.5 w-3.5" />
-                          <span>Gen Schedule</span>
-                        </button>
+                        {competitionStructure !== 'knockout-only' && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const res = await fetch(`/api/leagues/${lg.id}/generate-schedule`, { method: 'POST' });
+                              const data = await res.json();
+                              if (res.ok) {
+                                onDatabaseUpdate(data);
+                                setStatusMsg(`Generated next week schedule for ${lg.name}.`);
+                              } else {
+                                setStatusMsg(data.error || 'Could not generate schedule');
+                              }
+                            }}
+                            className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 cursor-pointer"
+                          >
+                            <Calendar className="h-3.5 w-3.5" />
+                            <span>Gen Schedule</span>
+                          </button>
+                        )}
+                        {competitionStructure !== 'league-only' && !knockoutGenerated && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const res = await fetch(`/api/leagues/${lg.id}/generate-knockout`, { method: 'POST' });
+                              const data = await res.json();
+                              if (res.ok) {
+                                onDatabaseUpdate(data);
+                                setStatusMsg(`Generated the ${lg.knockoutTeamCount ?? 4}-team knockout bracket for ${lg.name}.`);
+                              } else {
+                                setStatusMsg(data.error || 'Could not generate knockout bracket');
+                              }
+                            }}
+                            className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-400/10 px-3 py-1.5 text-xs font-semibold text-amber-200 cursor-pointer"
+                          >
+                            <GitBranch className="h-3.5 w-3.5" />
+                            <span>Generate Bracket</span>
+                          </button>
+                        )}
 
                         {account.configured && authRole === 'admin' && !account.isSignedIn && (
                           <SignInButton mode="modal">
@@ -1701,6 +1779,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                             maxTeams: Number(draft.maxTeams),
                             gameWeeks: Number(draft.gameWeeks),
                             gamesPerWeek: Number(draft.gamesPerWeek) === 2 ? 2 : 1,
+                            knockoutTeamCount: Number(draft.knockoutTeamCount ?? 4),
                             gameDurationMins: Number(draft.gameDurationMins),
                             playoffMinGames: Number(draft.playoffMinGames),
                             transferWindowOpenWeek: Number(draft.transferWindowOpenWeek ?? 1),
@@ -1750,6 +1829,34 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                               <option value="Tournament">Monthly Tournament</option>
                             </select>
                           </div>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-[10px] text-slate-400 mb-1">Competition Phases</label>
+                            <select
+                              value={String(draft.competitionStructure ?? 'league-only')}
+                              onChange={(e) => updateLeagueDraftField(lg.id, 'competitionStructure', e.target.value)}
+                              className="w-full rounded-lg border border-white/15 bg-[#111821] px-3 py-1.5 text-white"
+                            >
+                              <option value="league-only">League phase only</option>
+                              <option value="knockout-only">Knockout only</option>
+                              <option value="league-and-knockout">League phase + knockouts</option>
+                            </select>
+                          </div>
+                          {String(draft.competitionStructure ?? 'league-only') !== 'league-only' && (
+                            <div>
+                              <label className="block text-[10px] text-slate-400 mb-1">Qualifying Teams</label>
+                              <select
+                                value={Number(draft.knockoutTeamCount ?? 4)}
+                                onChange={(e) => updateLeagueDraftField(lg.id, 'knockoutTeamCount', Number(e.target.value))}
+                                className="w-full rounded-lg border border-white/15 bg-[#111821] px-3 py-1.5 text-white"
+                              >
+                                <option value={2}>2 teams · Final</option>
+                                <option value={4}>4 teams · Semi-finals + Final</option>
+                                <option value={8}>8 teams · Quarter-finals + Semi-finals + Final</option>
+                              </select>
+                            </div>
+                          )}
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
@@ -1907,6 +2014,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                               type="number"
                               min={1}
                               value={Number(draft.gameWeeks ?? 15)}
+                              disabled={String(draft.competitionStructure ?? 'league-only') === 'knockout-only'}
                               onChange={(e) => updateLeagueDraftField(lg.id, 'gameWeeks', Number(e.target.value))}
                               className="w-full rounded-lg border border-white/15 bg-[#111821] px-2.5 py-1.5 font-mono-num text-white"
                             />

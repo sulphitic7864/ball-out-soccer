@@ -11,6 +11,7 @@ import { Resend } from 'resend';
 import type {
   BrandConfig,
   ChampionsCupConfig,
+  CompetitionStructure,
   FreeAgentFriendInvite,
   League,
   LeagueDatabase,
@@ -516,6 +517,20 @@ function computeServerStandings(leagueId: string, db: LeagueDatabase) {
   return Array.from(stats.values())
     .sort((a, b) => b.pts - a.pts || b.gd - a.gd || b.gf - a.gf || a.name.localeCompare(b.name))
     .map((s, idx) => ({ ...s, rank: idx + 1 }));
+}
+
+function isCompetitionStructure(value: unknown): value is CompetitionStructure {
+  return value === 'league-only' || value === 'knockout-only' || value === 'league-and-knockout';
+}
+
+function competitionTotalWeeks(
+  structure: CompetitionStructure,
+  gameWeeks: number,
+  knockoutTeamCount: 2 | 4 | 8
+): number {
+  const leagueWeeks = structure === 'knockout-only' ? 0 : gameWeeks;
+  const knockoutWeeks = structure === 'league-only' ? 0 : Math.log2(knockoutTeamCount);
+  return leagueWeeks + knockoutWeeks;
 }
 
 interface AuthIdentity {
@@ -1950,6 +1965,15 @@ export async function createApp() {
     if (!body.name?.trim()) {
       return res.status(400).json({ error: 'League title is required' });
     }
+    if (body.competitionStructure !== undefined && !isCompetitionStructure(body.competitionStructure)) {
+      return res.status(400).json({ error: 'Choose a valid competition structure.' });
+    }
+    const competitionStructure = body.competitionStructure ?? (body.leagueType === 'Tournament' ? 'knockout-only' : 'league-only');
+    const requestedKnockoutTeamCount = Number(body.knockoutTeamCount ?? 4);
+    if (![2, 4, 8].includes(requestedKnockoutTeamCount)) {
+      return res.status(400).json({ error: 'Knockout brackets must have 2, 4, or 8 qualifying teams.' });
+    }
+    const knockoutTeamCount = requestedKnockoutTeamCount as 2 | 4 | 8;
     const existingVenue = body.venueId ? db.venues.find((v) => v.id === body.venueId) : undefined;
     const typedVenueName = (body.venueName || existingVenue?.name || '').trim();
     if (!typedVenueName) {
@@ -2027,6 +2051,8 @@ export async function createApp() {
       description: body.description || '',
       rulesSummary: body.rulesSummary || '',
       leagueType: body.leagueType || 'League',
+      competitionStructure,
+      knockoutTeamCount,
       status: body.status || 'TESTING',
       venueId: venue.id,
       locationName: `${cityName}${body.region ? `, ${String(body.region).trim()}` : ''} · ${venue.name}`,
@@ -2046,7 +2072,7 @@ export async function createApp() {
       gameWeeks,
       gamesPerWeek,
       currentWeek: 1,
-      totalWeeks: gameWeeks,
+      totalWeeks: competitionTotalWeeks(competitionStructure, gameWeeks, knockoutTeamCount),
       transferWindowOpenWeek,
       transferDeadlineWeek,
       transferExtensionWeeks: Math.max(0, Number(body.transferExtensionWeeks ?? 1)),
@@ -2084,6 +2110,23 @@ export async function createApp() {
       entryFeeDeposit?: number;
     };
     const updatedGameWeeks = Number(body.gameWeeks ?? league.gameWeeks);
+    const existingCompetitionStructure = league.competitionStructure ?? (league.leagueType === 'Tournament' ? 'knockout-only' : 'league-only');
+    const updatedCompetitionStructure = body.competitionStructure ?? existingCompetitionStructure;
+    const updatedKnockoutTeamCount = Number(body.knockoutTeamCount ?? league.knockoutTeamCount ?? 4);
+    if (body.competitionStructure !== undefined && !isCompetitionStructure(body.competitionStructure)) {
+      return res.status(400).json({ error: 'Choose a valid competition structure.' });
+    }
+    if (![2, 4, 8].includes(updatedKnockoutTeamCount)) {
+      return res.status(400).json({ error: 'Knockout brackets must have 2, 4, or 8 qualifying teams.' });
+    }
+    const hasGeneratedMatches = db.matches.some((match) => match.leagueId === league.id);
+    if (
+      hasGeneratedMatches &&
+      ((body.competitionStructure !== undefined && updatedCompetitionStructure !== existingCompetitionStructure) ||
+        (body.knockoutTeamCount !== undefined && updatedKnockoutTeamCount !== (league.knockoutTeamCount ?? 4)))
+    ) {
+      return res.status(409).json({ error: 'Competition phases and bracket size cannot be changed after fixtures are generated.' });
+    }
     const updatedRosterMax = Math.max(1, Math.floor(Number(body.rosterMaxCap ?? league.rosterMaxCap) || 11));
     const requestedMinimum = Math.floor(
       Number(body.minPlayersToConfirm ?? league.minPlayersToConfirm) ||
@@ -2128,6 +2171,8 @@ export async function createApp() {
     void _ignoredDeposit;
     Object.assign(league, leagueFields, {
       division: 'Co-Ed',
+      competitionStructure: updatedCompetitionStructure,
+      knockoutTeamCount: updatedKnockoutTeamCount as 2 | 4 | 8,
       rosterMaxCap: updatedRosterMax,
       minPlayersToConfirm: Math.min(updatedRosterMax, Math.max(1, requestedMinimum)),
     });
@@ -2186,9 +2231,11 @@ export async function createApp() {
       league.locationName = `${body.city} · ${league.locationName.split('·').pop()?.trim() || 'Turf'}`;
     }
 
-    if (body.gameWeeks !== undefined) {
-      league.totalWeeks = Number(body.gameWeeks);
-    }
+    league.totalWeeks = competitionTotalWeeks(
+      updatedCompetitionStructure,
+      updatedGameWeeks,
+      updatedKnockoutTeamCount as 2 | 4 | 8
+    );
     if (body.rosterMaxCap) {
       db.teams.forEach((t) => {
         if (t.leagueId === league.id) t.rosterLimit = Number(body.rosterMaxCap);
@@ -2272,6 +2319,10 @@ export async function createApp() {
   app.post('/api/leagues/:id/generate-schedule', (req, res) => {
     const league = db.leagues.find((l) => l.id === req.params.id);
     if (!league) return res.status(404).json({ error: 'League not found' });
+    const competitionStructure = league.competitionStructure ?? (league.leagueType === 'Tournament' ? 'knockout-only' : 'league-only');
+    if (competitionStructure === 'knockout-only') {
+      return res.status(400).json({ error: 'This competition has no league phase. Generate its knockout bracket instead.' });
+    }
     const leagueTeams = db.teams.filter((t) => t.leagueId === league.id && t.isConfirmed !== false);
     if (leagueTeams.length < 2) {
       return res.status(400).json({ error: 'Need at least 2 teams to generate a schedule' });
@@ -2279,9 +2330,12 @@ export async function createApp() {
     const venue = db.venues.find((v) => v.id === league.venueId) || db.venues[0];
     const fieldPool = venue?.fields?.length ? venue.fields : ['Turf 1'];
     const existingWeeks = db.matches
-      .filter((m) => m.leagueId === league.id && m.stage === 'Regular')
+      .filter((m) => m.leagueId === league.id && (m.stage === 'Regular' || m.stage === 'Group'))
       .map((m) => m.week);
     const nextWeek = (existingWeeks.length > 0 ? Math.max(...existingWeeks) : 0) + 1;
+    if (nextWeek > league.gameWeeks) {
+      return res.status(409).json({ error: 'All configured league-phase weeks already have fixtures.' });
+    }
 
     const parseWindowStartMins = (win?: string): number => {
       const m = (win || '').match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
@@ -2352,6 +2406,135 @@ export async function createApp() {
     }
     saveDatabase(db);
     res.json(db);
+  });
+
+  app.post('/api/leagues/:id/generate-knockout', (req, res) => {
+    const league = db.leagues.find((entry) => entry.id === req.params.id);
+    if (!league) return res.status(404).json({ error: 'League not found.' });
+    const structure = league.competitionStructure ?? (league.leagueType === 'Tournament' ? 'knockout-only' : 'league-only');
+    if (structure === 'league-only') {
+      return res.status(400).json({ error: 'This competition is configured without a knockout phase.' });
+    }
+    if (db.matches.some((match) => match.leagueId === league.id && !['Regular', 'Group'].includes(match.stage))) {
+      return res.status(409).json({ error: 'The knockout bracket has already been generated.' });
+    }
+
+    const teamCount = league.knockoutTeamCount ?? 4;
+    const leaguePhaseMatches = db.matches.filter(
+      (match) =>
+        match.leagueId === league.id &&
+        (match.stage === 'Regular' || match.stage === 'Group')
+    );
+    if (structure === 'league-and-knockout') {
+      const generatedWeeks = new Set(leaguePhaseMatches.map((match) => match.week));
+      const missingWeek = Array.from({ length: league.gameWeeks }, (_, index) => index + 1)
+        .find((week) => !generatedWeeks.has(week));
+      if (missingWeek !== undefined) {
+        return res.status(409).json({ error: `Generate league-phase fixtures for all weeks before starting knockouts. Week ${missingWeek} is missing.` });
+      }
+      if (leaguePhaseMatches.some((match) => match.status !== 'Final')) {
+        return res.status(409).json({ error: 'Every league-phase match must be finalized before generating the knockout bracket.' });
+      }
+    }
+
+    const confirmedTeams = db.teams.filter(
+      (team) => team.leagueId === league.id && team.isConfirmed !== false
+    );
+    const rankedTeams = structure === 'league-and-knockout'
+      ? computeServerStandings(league.id, db)
+          .map((standing) => confirmedTeams.find((team) => team.id === standing.teamId))
+          .filter((team): team is Team => Boolean(team))
+      : [...confirmedTeams].sort((a, b) => a.name.localeCompare(b.name));
+    if (rankedTeams.length < teamCount) {
+      return res.status(400).json({ error: `At least ${teamCount} confirmed teams are required to generate this bracket.` });
+    }
+
+    const seedOrderBySize: Record<number, number[]> = {
+      2: [1, 2],
+      4: [1, 4, 2, 3],
+      8: [1, 8, 4, 5, 3, 6, 2, 7],
+    };
+    const firstRoundTeams = seedOrderBySize[teamCount].map((seed) => rankedTeams[seed - 1]);
+    const stageRounds: Array<'Quarterfinal' | 'Semifinal' | 'Final'> =
+      teamCount === 2
+        ? ['Final']
+        : teamCount === 4
+          ? ['Semifinal', 'Final']
+          : ['Quarterfinal', 'Semifinal', 'Final'];
+    const roundLabels: Record<string, string> = {
+      Quarterfinal: 'QF',
+      Semifinal: 'SF',
+      Final: 'Final',
+    };
+    const venue = db.venues.find((entry) => entry.id === league.venueId) || db.venues[0];
+    const fieldPool = venue?.fields?.length ? venue.fields : ['Turf 1'];
+    const timeMatch = (league.matchTimeWindow || '').match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
+    let startMinutes = timeMatch ? Number(timeMatch[1]) * 60 + Number(timeMatch[2]) : 15 * 60;
+    if (timeMatch?.[3]?.toUpperCase() === 'PM' && Number(timeMatch[1]) < 12) startMinutes += 12 * 60;
+    if (timeMatch?.[3]?.toUpperCase() === 'AM' && Number(timeMatch[1]) === 12) startMinutes = Number(timeMatch[2]);
+    const formatTime = (minutes: number): string => {
+      const hour = Math.floor(minutes / 60) % 24;
+      const minute = String(minutes % 60).padStart(2, '0');
+      return `${hour % 12 || 12}:${minute} ${hour >= 12 ? 'PM' : 'AM'}`;
+    };
+    const rounds: Match[][] = [];
+    const firstKnockoutWeek = structure === 'league-and-knockout' ? league.gameWeeks + 1 : 1;
+
+    stageRounds.forEach((stage, roundIndex) => {
+      const matchCount = teamCount / (2 ** (roundIndex + 1));
+      const matches: Match[] = [];
+      for (let matchIndex = 0; matchIndex < matchCount; matchIndex += 1) {
+        const id = uid('m');
+        const bracketSlot = stage === 'Final' ? 'FINAL' : `${roundLabels[stage]}${matchIndex + 1}`;
+        const previousRound = rounds[roundIndex - 1] || [];
+        const home = roundIndex === 0 ? firstRoundTeams[matchIndex * 2] : undefined;
+        const away = roundIndex === 0 ? firstRoundTeams[matchIndex * 2 + 1] : undefined;
+        const week = firstKnockoutWeek + roundIndex;
+        const fieldNumber = fieldPool[matchIndex % fieldPool.length] || 'Turf 1';
+        const match: Match = {
+          id,
+          leagueId: league.id,
+          week,
+          stage,
+          bracketSlot,
+          homeTeamId: home?.id ?? `pending:${id}:home`,
+          awayTeamId: away?.id ?? `pending:${id}:away`,
+          homeTeamName: home?.name ?? `Winner ${previousRound[matchIndex * 2]?.bracketSlot ?? 'TBD'}`,
+          awayTeamName: away?.name ?? `Winner ${previousRound[matchIndex * 2 + 1]?.bracketSlot ?? 'TBD'}`,
+          fieldNumber,
+          scheduledDate: league.status === 'TESTING'
+            ? 'Kickoff Date TBD'
+            : new Date(Date.now() + week * 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+          scheduledTime: formatTime(startMinutes + matchIndex * 60),
+          firstHalfMins: 25,
+          halftimeMins: 5,
+          secondHalfMins: 25,
+          endTime: formatTime(startMinutes + matchIndex * 60 + 55),
+          status: 'Scheduled',
+          homeScore: null,
+          awayScore: null,
+          events: [],
+          loanAppearancePlayerIds: [],
+        };
+        matches.push(match);
+      }
+      rounds.push(matches);
+    });
+
+    rounds.slice(0, -1).forEach((round, roundIndex) => {
+      round.forEach((match, matchIndex) => {
+        match.winnerAdvancesToMatchId = rounds[roundIndex + 1][Math.floor(matchIndex / 2)].id;
+        match.winnerAdvancesToSide = matchIndex % 2 === 0 ? 'home' : 'away';
+      });
+    });
+    db.matches.push(...rounds.flat());
+    league.totalWeeks = competitionTotalWeeks(
+      structure,
+      league.gameWeeks,
+      teamCount
+    );
+    saveDatabase(db);
+    return res.json(db);
   });
 
   // Early-Bird Waitlist
@@ -5250,22 +5433,33 @@ export async function createApp() {
       }
     }
 
-    if (match.stage === 'Semifinal') {
+    if (match.winnerAdvancesToMatchId && match.winnerAdvancesToSide) {
+      const winnerIsHome = match.homeScore > match.awayScore;
       const winnerId =
-        match.homeScore > match.awayScore ? match.homeTeamId : match.awayTeamId;
+        winnerIsHome ? match.homeTeamId : match.awayTeamId;
       const winnerName =
-        match.homeScore > match.awayScore ? match.homeTeamName : match.awayTeamName;
-      const finalMatch = db.matches.find(
-        (m) => m.leagueId === match.leagueId && m.stage === 'Final'
-      );
-      if (finalMatch) {
-        if (match.bracketSlot === 'SF1') {
-          finalMatch.homeTeamId = winnerId;
-          finalMatch.homeTeamName = winnerName.replace(/\s*\(#\d+\)/, '');
-        } else if (match.bracketSlot === 'SF2') {
-          finalMatch.awayTeamId = winnerId;
-          finalMatch.awayTeamName = winnerName.replace(/\s*\(#\d+\)/, '');
+        winnerIsHome ? match.homeTeamName : match.awayTeamName;
+      const nextMatch = db.matches.find((entry) => entry.id === match.winnerAdvancesToMatchId);
+      if (nextMatch) {
+        if (match.winnerAdvancesToSide === 'home') {
+          nextMatch.homeTeamId = winnerId;
+          nextMatch.homeTeamName = winnerName;
+        } else {
+          nextMatch.awayTeamId = winnerId;
+          nextMatch.awayTeamName = winnerName;
         }
+      }
+    } else if (match.stage === 'Semifinal' && match.homeScore !== match.awayScore) {
+      const winnerIsHome = match.homeScore > match.awayScore;
+      const winnerId = winnerIsHome ? match.homeTeamId : match.awayTeamId;
+      const winnerName = winnerIsHome ? match.homeTeamName : match.awayTeamName;
+      const finalMatch = db.matches.find((entry) => entry.leagueId === match.leagueId && entry.stage === 'Final');
+      if (finalMatch && match.bracketSlot === 'SF1') {
+        finalMatch.homeTeamId = winnerId;
+        finalMatch.homeTeamName = winnerName.replace(/\s*\(#\d+\)/, '');
+      } else if (finalMatch && match.bracketSlot === 'SF2') {
+        finalMatch.awayTeamId = winnerId;
+        finalMatch.awayTeamName = winnerName.replace(/\s*\(#\d+\)/, '');
       }
     }
 
@@ -5312,6 +5506,9 @@ export async function createApp() {
   app.post('/api/matches/:id/submit-result', async (req, res) => {
     const match = db.matches.find((m) => m.id === req.params.id);
     if (!match) return res.status(404).json({ error: 'Match not found' });
+    if (match.homeTeamId.startsWith('pending:') || match.awayTeamId.startsWith('pending:')) {
+      return res.status(409).json({ error: 'Both teams must be determined before this knockout match can be scored.' });
+    }
     if (match.status === 'Final') {
       return res.status(400).json({ error: 'Match result has already been finalized' });
     }
@@ -5331,6 +5528,9 @@ export async function createApp() {
     if (!Number.isInteger(home) || !Number.isInteger(away) || home < 0 || away < 0 || home > 99 || away > 99) {
       return res.status(400).json({ error: 'Enter valid scores from 0 to 99.' });
     }
+    if (match.stage !== 'Regular' && match.stage !== 'Group' && home === away) {
+      return res.status(400).json({ error: 'Knockout matches must have a winner. Include the shootout result in the score.' });
+    }
 
     finalizeMatchResult(match, {
       homeScore: home,
@@ -5346,6 +5546,9 @@ export async function createApp() {
     if (!match) return res.status(404).json({ error: 'Match not found.' });
     if (match.status === 'Final') {
       return res.status(409).json({ error: 'This match already has a final score.' });
+    }
+    if (match.homeTeamId.startsWith('pending:') || match.awayTeamId.startsWith('pending:')) {
+      return res.status(409).json({ error: 'Both teams must be determined before this knockout match can be scored.' });
     }
     if (match.scoreProposal) {
       return res.status(409).json({ error: 'A score has already been reported. The opposing team must respond first.' });
@@ -5367,6 +5570,9 @@ export async function createApp() {
     const away = Number(awayScore);
     if (!Number.isInteger(home) || !Number.isInteger(away) || home < 0 || away < 0 || home > 99 || away > 99) {
       return res.status(400).json({ error: 'Enter valid scores from 0 to 99.' });
+    }
+    if (match.stage !== 'Regular' && match.stage !== 'Group' && home === away) {
+      return res.status(400).json({ error: 'Knockout matches must have a winner. Include the shootout result in the score.' });
     }
 
     const proposal: MatchScoreProposal = {

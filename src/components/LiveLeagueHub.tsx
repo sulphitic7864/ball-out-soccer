@@ -214,7 +214,15 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
               <span aria-hidden="true">·</span>
               <span>25m / 5m HT / 25m (55m)</span>
               <span aria-hidden="true">·</span>
-              <span>{calculateSeasonDurationLabel(league.gameWeeks, league.gamesPerWeek, league.leagueType)}</span>
+              <span>
+                {calculateSeasonDurationLabel(
+                  league.gameWeeks,
+                  league.gamesPerWeek,
+                  league.leagueType,
+                  league.competitionStructure,
+                  league.knockoutTeamCount ?? 4
+                )}
+              </span>
               <span aria-hidden="true">·</span>
               <span className={transferOpen || lowerTableTransferExtensionOpen ? 'text-emerald-400 font-medium' : 'text-amber-400 font-medium'}>
                 {transferOpen
@@ -856,10 +864,13 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10 pb-4">
             <div>
               <h2 className="font-display text-2xl font-bold text-white">
-                Cash-Prize Knockout Bracket
+                {league.knockoutTeamCount ?? 4}-Team Knockout Bracket
               </h2>
               <p className="text-xs text-slate-400 mt-0.5">
-                Top 4 advance. Minimum {league.playoffMinGames} regular-season games required (Anti-Ringer rule).
+                {league.competitionStructure === 'league-and-knockout'
+                  ? `Top ${league.knockoutTeamCount ?? 4} teams by league-phase standings qualify.`
+                  : 'Teams are seeded into a single-elimination bracket.'}
+                {' '}Knockout results must have a winner; enter the shootout-adjusted score if level after play.
               </p>
             </div>
             <div className="text-xs font-semibold text-amber-300">
@@ -868,96 +879,54 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
           </div>
 
           {bracketMatches.length === 0 ? (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-center">
-              <div className="space-y-4">
-                <div className="rounded-xl border border-white/10 bg-[#090D12] p-4 space-y-1">
-                  <div className="text-xs text-slate-400">Semifinal 1 · Seed #1 vs #4</div>
-                  <div className="font-semibold text-white text-sm">
-                    {standings[0]?.teamName || 'Seed #1'} vs {standings[3]?.teamName || 'Seed #4'}
-                  </div>
-                </div>
-                <div className="rounded-xl border border-white/10 bg-[#090D12] p-4 space-y-1">
-                  <div className="text-xs text-slate-400">Semifinal 2 · Seed #2 vs #3</div>
-                  <div className="font-semibold text-white text-sm">
-                    {standings[1]?.teamName || 'Seed #2'} vs {standings[2]?.teamName || 'Seed #3'}
-                  </div>
-                </div>
-              </div>
-              <div className="hidden md:flex justify-center text-slate-600">→</div>
-              <div className="rounded-xl border border-amber-400/30 bg-amber-400/5 p-5 space-y-2">
-                <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
-                  <Trophy className="h-4 w-4" />
-                  <span>Championship Final</span>
-                </div>
-                <div className="font-display text-xl font-bold text-white">
-                  Winner SF1 vs Winner SF2
-                </div>
-                <div className="text-xs text-slate-400">{prizeInfo.headlinePrize}</div>
-              </div>
+            <div className="rounded-xl border border-white/10 bg-[#090D12] p-5 text-sm text-slate-300">
+              {(league.competitionStructure ?? (league.leagueType === 'Tournament' ? 'knockout-only' : 'league-only')) === 'league-only'
+                ? 'This competition is configured without a knockout phase.'
+                : <>The knockout bracket has not been generated yet. {(league.competitionStructure ?? (league.leagueType === 'Tournament' ? 'knockout-only' : 'league-only')) === 'league-and-knockout'
+                  ? 'Finish and finalize every league-phase fixture first.'
+                  : 'An administrator can generate it once enough teams are confirmed.'}</>}
             </div>
           ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-center">
-              <div className="space-y-4">
-                {bracketMatches
-                  .filter((m) => m.stage === 'Semifinal')
-                  .map((m) => (
-                    <div
-                      key={m.id}
-                      className="rounded-xl border border-white/10 bg-[#090D12] p-4 space-y-2"
-                    >
-                      <div className="flex items-center justify-between text-xs text-slate-400">
-                        <span>{m.bracketSlot} · {m.fieldNumber}</span>
-                        <span>{m.scheduledDate} · {m.scheduledTime}</span>
-                      </div>
-                      <div className="flex items-center justify-between text-sm font-semibold text-white">
-                        <span>{m.homeTeamName}</span>
-                        <span className="font-mono-num">
-                          {m.status === 'Final' ? m.homeScore : '—'}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between text-sm font-semibold text-white">
-                        <span>{m.awayTeamName}</span>
-                        <span className="font-mono-num">
-                          {m.status === 'Final' ? m.awayScore : '—'}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-              </div>
-              <div>
-                {bracketMatches
-                  .filter((m) => m.stage === 'Final')
-                  .map((m) => (
-                    <div
-                      key={m.id}
-                      className="rounded-xl border border-amber-400/35 bg-amber-400/5 p-6 space-y-3"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-300">
-                          <Trophy className="h-4 w-4" />
-                          <span>Championship Final · {m.fieldNumber}</span>
-                        </span>
-                        <span className="text-xs font-mono-num text-slate-300">
-                          {m.scheduledDate} · {m.scheduledTime}
-                        </span>
-                      </div>
-                      <div className="space-y-2 pt-1">
-                        <div className="flex items-center justify-between text-base font-bold text-white">
-                          <span>{m.homeTeamName}</span>
-                          <span className="font-mono-num text-amber-300">
-                            {m.status === 'Final' ? m.homeScore : '—'}
-                          </span>
+            <div className="space-y-6">
+              {(['Quarterfinal', 'Semifinal', 'Final'] as const).map((stage) => {
+                const roundMatches = bracketMatches.filter((match) => match.stage === stage);
+                if (roundMatches.length === 0) return null;
+                return (
+                  <section key={stage} className="space-y-3">
+                    <h3 className="font-display text-lg font-bold text-amber-300">
+                      {stage === 'Final' ? 'Championship Final' : `${stage}s`}
+                    </h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+                      {roundMatches.map((match) => (
+                        <div
+                          key={match.id}
+                          className={`rounded-xl border p-4 space-y-2 ${
+                            stage === 'Final'
+                              ? 'border-amber-400/35 bg-amber-400/5'
+                              : 'border-white/10 bg-[#090D12]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
+                            <span>{match.bracketSlot} · {match.fieldNumber}</span>
+                            <span>Week {match.week}</span>
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {match.scheduledDate} · {match.scheduledTime}
+                          </div>
+                          <div className="flex items-center justify-between gap-2 text-sm font-semibold text-white">
+                            <span className="truncate">{match.homeTeamName}</span>
+                            <span className="font-mono-num">{match.status === 'Final' ? match.homeScore : '—'}</span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 text-sm font-semibold text-white">
+                            <span className="truncate">{match.awayTeamName}</span>
+                            <span className="font-mono-num">{match.status === 'Final' ? match.awayScore : '—'}</span>
+                          </div>
                         </div>
-                        <div className="flex items-center justify-between text-base font-bold text-white">
-                          <span>{m.awayTeamName}</span>
-                          <span className="font-mono-num text-amber-300">
-                            {m.status === 'Final' ? m.awayScore : '—'}
-                          </span>
-                        </div>
-                      </div>
+                      ))}
                     </div>
-                  ))}
-              </div>
+                  </section>
+                );
+              })}
             </div>
           )}
         </div>

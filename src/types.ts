@@ -5,6 +5,7 @@ export type PlayerPosition = 'GK' | 'DEF' | 'MID' | 'FWD';
 export type MarketMode = 'Swap Transfer' | '4-Game Loan' | 'Both';
 export type LeagueStatus = 'TESTING' | 'OPEN' | 'LIVE' | 'COMPLETED';
 export type LeagueType = 'League' | 'Tournament';
+export type CompetitionStructure = 'league-only' | 'knockout-only' | 'league-and-knockout';
 export type RegistrationStatus = 'Pending Payment' | 'Complete';
 
 export interface BrandConfig {
@@ -48,6 +49,8 @@ export interface League {
   description?: string;
   rulesSummary?: string;
   leagueType: LeagueType;
+  competitionStructure?: CompetitionStructure;
+  knockoutTeamCount?: 2 | 4 | 8;
   status: LeagueStatus;
   venueId: string;
   locationName: string;
@@ -221,6 +224,8 @@ export interface Match {
   week: number;
   stage: 'Regular' | 'Group' | 'Quarterfinal' | 'Semifinal' | 'Final';
   bracketSlot?: string;
+  winnerAdvancesToMatchId?: string;
+  winnerAdvancesToSide?: 'home' | 'away';
   homeTeamId: string;
   awayTeamId: string;
   homeTeamName: string;
