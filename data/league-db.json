@@ -82,7 +82,10 @@
       "prizeTiers": [],
       "imageUrl": "/src/assets/images/league_turf_downtown_1795345163078.jpg",
       "startDate": "2026-11-02",
-      "matchTimeWindow": "6:00 PM - 9:00 PM"
+      "matchTimeWindow": "6:00 PM - 9:00 PM",
+      "transferWindowOpenWeek": 1,
+      "transferExtensionWeeks": 1,
+      "minPlayersToConfirm": 7
     },
     {
       "id": "lg_ut1527u0z9",
@@ -121,7 +124,10 @@
       "prizeTiers": [],
       "imageUrl": "/src/assets/images/league_turf_downtown_1795345163078.jpg",
       "startDate": "2026-11-16",
-      "matchTimeWindow": "6:00 PM - 9:00 PM"
+      "matchTimeWindow": "6:00 PM - 9:00 PM",
+      "transferWindowOpenWeek": 1,
+      "transferExtensionWeeks": 1,
+      "minPlayersToConfirm": 6
     }
   ],
   "teams": [
@@ -946,8 +952,36 @@
   ],
   "waitlist": [],
   "rides": [],
-  "teamMessages": [],
-  "directMessages": [],
+  "teamMessages": [
+    {
+      "id": "tmsg_0rd6y01ew4",
+      "teamId": "tm_254hn81rzz",
+      "senderId": "pl_fg9rj41rz2",
+      "senderName": "Jordan Lee",
+      "text": "Hi",
+      "timestamp": "2026-12-02T06:04:54.052Z"
+    }
+  ],
+  "directMessages": [
+    {
+      "id": "dm_3pq9shyrnj",
+      "fromPlayerId": "pl_fg9rj41rz2",
+      "fromName": "Jordan Lee",
+      "toPlayerId": "pl_msnvo11rzl",
+      "toName": "Casey Morgan",
+      "text": "nnnn",
+      "timestamp": "2026-12-02T06:02:50.623Z"
+    },
+    {
+      "id": "dm_nudx2gywu3",
+      "fromPlayerId": "pl_fg9rj41rz2",
+      "fromName": "Jordan Lee",
+      "toPlayerId": "pl_msnvo11rzl",
+      "toName": "Casey Morgan",
+      "text": "khhj",
+      "timestamp": "2026-12-02T06:02:57.339Z"
+    }
+  ],
   "rsvps": [],
   "polls": [],
   "opponentMessages": [
@@ -1005,5 +1039,6 @@
     }
   ],
   "matchReactions": [],
-  "teamAchievements": []
+  "teamAchievements": [],
+  "newsPosts": []
 }
