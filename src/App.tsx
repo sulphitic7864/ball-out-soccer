@@ -283,7 +283,6 @@ export default function App() {
               setMarketSubTab(tab);
               navigateToTab('market');
             }}
-            onOpenAdmin={() => navigateToTab('admin')}
             onOpenClubhouse={(teamId, playerId) => {
               setSelectedTeamId(teamId);
               if (playerId) setActivePlayerId(playerId);
@@ -307,7 +306,6 @@ export default function App() {
             activePlayerId={activePlayerId}
             onSelectActivePlayer={setActivePlayerId}
             initialSubTab={marketSubTab}
-            onOpenAdmin={() => navigateToTab('admin')}
             onDatabaseUpdate={handleDatabaseUpdate}
           />
         )}
@@ -336,7 +334,6 @@ export default function App() {
               setMarketSubTab(tab);
               navigateToTab('market');
             }}
-            onOpenAdmin={() => navigateToTab('admin')}
             onDatabaseUpdate={handleDatabaseUpdate}
           />
         )}
@@ -401,10 +398,6 @@ export default function App() {
         initialLeagueId={regLeagueId}
         initialMode={regMode}
         initialSplitCode={regSplitCode}
-        onOpenAdmin={() => {
-          setRegModalOpen(false);
-          navigateToTab('admin');
-        }}
         onDatabaseUpdate={handleDatabaseUpdate}
         onGoToClubhouse={(teamId) => {
           setSelectedTeamId(teamId);

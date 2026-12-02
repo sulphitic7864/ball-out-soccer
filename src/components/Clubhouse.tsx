@@ -44,7 +44,6 @@ interface ClubhouseProps {
     splitCode?: string
   ) => void;
   onGoToMarket: (tab?: 'board' | 'requests' | 'subs' | 'deals', leagueId?: string, playerId?: string) => void;
-  onOpenAdmin?: () => void;
   onDatabaseUpdate: (db: LeagueDatabase) => void;
 }
 
@@ -57,7 +56,6 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
   onOpenSplitJoin,
   onOpenRegister,
   onGoToMarket,
-  onOpenAdmin,
   onDatabaseUpdate,
 }) => {
   const auth = useAppAuth();
@@ -145,10 +143,10 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
           </h1>
           <p className="text-sm text-slate-400 max-w-lg mx-auto leading-relaxed">
             {!firstLeague
-              ? 'No active leagues are published yet. The Admin only creates and manages leagues — once a league is published, players form, join, and manage their own teams right here.'
+              ? 'No active leagues are available yet. Once a league is published, players can form, join, and manage their teams right here.'
               : 'Teams are formed directly by players in the Hub. Create a new squad, join an existing team via Split-Pay code, or enter as a Solo Free Agent to unlock Locker Room chat, QR Recruit Posters, and Ride Hub.'}
           </p>
-          {firstLeague ? (
+          {firstLeague && (
             <div className="flex flex-wrap items-center justify-center gap-3">
               <button
                 type="button"
@@ -172,16 +170,6 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                 Free Agent (${firstLeague.entryFeeSolo})
               </button>
             </div>
-          ) : (
-            onOpenAdmin && (
-              <button
-                type="button"
-                onClick={onOpenAdmin}
-                className="min-h-[42px] rounded-lg bg-emerald-500 px-5 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
-              >
-                Open Admin Console to Publish League (PIN: {db.brand.adminPin})
-              </button>
-            )
           )}
         </div>
       </div>

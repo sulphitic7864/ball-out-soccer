@@ -15,7 +15,6 @@ interface RegistrationModalProps {
   initialLeagueId?: string;
   initialMode?: 'team' | 'split' | 'solo' | 'waitlist';
   initialSplitCode?: string;
-  onOpenAdmin?: () => void;
   onDatabaseUpdate: (db: LeagueDatabase) => void;
   onGoToClubhouse: (teamId: string) => void;
 }
@@ -39,7 +38,6 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   initialLeagueId,
   initialMode = 'team',
   initialSplitCode = '',
-  onOpenAdmin,
   onDatabaseUpdate,
   onGoToClubhouse,
 }) => {
@@ -838,17 +836,8 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                   <p className="text-slate-300">
                     {mode === 'waitlist'
                       ? 'You can still join the general Early-Bird Interest & Waitlist below — we will notify you as soon as the first league opens!'
-                      : 'Team & Solo registrations open as soon as the Admin publishes the first league and types its field/venue manually.'}
+                      : 'Team and Solo registration will open when the first league is available.'}
                   </p>
-                  {onOpenAdmin && (
-                    <button
-                      type="button"
-                      onClick={onOpenAdmin}
-                      className="rounded-lg bg-emerald-500 px-3.5 py-1.5 font-semibold text-slate-950 cursor-pointer"
-                    >
-                      Open Admin Panel ({db.brand.adminPin})
-                    </button>
-                  )}
                 </div>
               ) : (
                 <div>

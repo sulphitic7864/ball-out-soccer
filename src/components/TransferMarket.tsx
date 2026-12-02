@@ -31,7 +31,6 @@ interface TransferMarketProps {
   activePlayerId: string;
   onSelectActivePlayer: (id: string) => void;
   initialSubTab?: 'board' | 'requests' | 'subs' | 'deals' | 'roster';
-  onOpenAdmin?: () => void;
   onDatabaseUpdate: (db: LeagueDatabase) => void;
 }
 
@@ -42,7 +41,6 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
   activePlayerId,
   onSelectActivePlayer,
   initialSubTab = 'board',
-  onOpenAdmin,
   onDatabaseUpdate,
 }) => {
   const [marketTab, setMarketTab] = useState<
@@ -176,18 +174,9 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
           </h1>
           <p className="text-sm text-slate-400 max-w-lg mx-auto">
             {!league
-              ? 'No active leagues are running yet. Launch a league in the Admin Panel and register squads to unlock 1-for-1 swaps, 4-game loans, and emergency sub requests.'
+              ? 'No active leagues are running yet. Check back when leagues open to access 1-for-1 swaps, 4-game loans, and emergency sub requests.'
               : `${league.name} has ${leagueTeams.length} registered squad(s). Once squads and players register, players can list for swaps, 4-game loans, and sub cover here.`}
           </p>
-          {onOpenAdmin && !league && (
-            <button
-              type="button"
-              onClick={onOpenAdmin}
-              className="min-h-[42px] rounded-lg bg-emerald-500 px-5 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 cursor-pointer"
-            >
-              Create First League in Admin (PIN: {db.brand.adminPin})
-            </button>
-          )}
         </div>
       </div>
     );

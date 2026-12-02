@@ -30,7 +30,6 @@ interface LiveLeagueHubProps {
     leagueId?: string,
     playerId?: string
   ) => void;
-  onOpenAdmin?: () => void;
   onOpenClubhouse: (teamId: string, playerId?: string) => void;
   onOpenRegister: (
     leagueId: string,
@@ -52,7 +51,6 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
   selectedLeagueId,
   onSelectLeague,
   onOpenMarket,
-  onOpenAdmin,
   onOpenClubhouse,
   onOpenRegister,
   onDatabaseUpdate,
@@ -162,15 +160,6 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
           <p className="text-sm text-slate-400 max-w-lg mx-auto">
             Live standings, team and league schedules, and knockout brackets appear automatically when the first league is launched.
           </p>
-          {onOpenAdmin && (
-            <button
-              type="button"
-              onClick={onOpenAdmin}
-              className="min-h-[42px] rounded-lg bg-emerald-500 px-5 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 cursor-pointer"
-            >
-              Launch First League in Admin (PIN: {db.brand.adminPin})
-            </button>
-          )}
         </div>
       </div>
     );
