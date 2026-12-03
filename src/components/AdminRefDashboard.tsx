@@ -1097,14 +1097,38 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
+                  if (!Number.isInteger(newLeagueMaxTeams) || newLeagueMaxTeams < 2 || newLeagueMaxTeams > 128) {
+                    setStatusMsg('Set competition capacity between 2 and 128 teams. The competition can still start with zero registered teams.');
+                    return;
+                  }
+                  if (
+                    !Number.isFinite(newLeagueFeeTeam) ||
+                    newLeagueFeeTeam < 0 ||
+                    !Number.isFinite(newLeagueFeeSolo) ||
+                    newLeagueFeeSolo < 0
+                  ) {
+                    setStatusMsg('Entry fees must be valid amounts of $0 or more. Enter $0 for a free competition.');
+                    return;
+                  }
+                  if (
+                    newCompetitionStructure !== 'league-only' &&
+                    (!Number.isInteger(newKnockoutTeamCount) ||
+                      newKnockoutTeamCount < 2 ||
+                      newKnockoutTeamCount > newLeagueMaxTeams)
+                  ) {
+                    setStatusMsg('Knockout qualifiers must be between 2 and the competition capacity.');
+                    return;
+                  }
                   const fieldsArr = newLeagueVenueFields
                     .split(',')
                     .map((s) => s.trim())
                     .filter(Boolean);
-                  const res = await fetch('/api/leagues', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
+                  setBusy(true);
+                  try {
+                    const res = await fetch('/api/leagues', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
                       name: newLeagueName,
                       city: newLeagueCity,
                       region: newLeagueRegion,
@@ -1144,10 +1168,10 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                             { minTeams: 10, prizeLabel: '$1,000+ Cash Prize', prizeAmount: 1000 },
                           ]
                         : [],
-                    }),
-                  });
-                  const data = await res.json();
-                  if (res.ok) {
+                      }),
+                    });
+                    const data = await res.json();
+                    if (!res.ok) throw new Error(data.error || 'Could not create league.');
                     onDatabaseUpdate(data);
                     setShowNewLeagueForm(false);
                     setNewLeagueName('');
@@ -1156,8 +1180,10 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                     setNewLeagueDescription('');
                     setNewTournamentEventDatesText('');
                     setStatusMsg(`Published "${newLeagueName}" at ${newLeagueVenueName} (${newLeagueCity}).`);
-                  } else {
-                    setStatusMsg(data.error || 'Could not create league');
+                  } catch (error) {
+                    setStatusMsg(error instanceof Error ? error.message : 'Could not create league.');
+                  } finally {
+                    setBusy(false);
                   }
                 }}
                 className="lg:col-span-7 rounded-2xl border border-emerald-500/30 bg-[#111821] p-6 space-y-4"
@@ -1192,7 +1218,15 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                     <label className="block text-[10px] text-slate-400 mb-1">Competition Phases</label>
                     <select
                       value={newCompetitionStructure}
-                      onChange={(e) => setNewCompetitionStructure(e.target.value as CompetitionStructure)}
+                      onChange={(e) => {
+                        const nextStructure = e.target.value as CompetitionStructure;
+                        setNewCompetitionStructure(nextStructure);
+                        if (nextStructure !== 'league-only') {
+                          setNewKnockoutTeamCount((current) =>
+                            Math.max(2, Math.min(newLeagueMaxTeams, current || 4))
+                          );
+                        }
+                      }}
                       className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs text-white"
                     >
                       <option value="league-only">League phase only</option>
@@ -1364,6 +1398,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                     <input
                       type="number"
                       min={0}
+                      step="0.01"
                       value={newLeagueFeeTeam}
                       onChange={(e) => setNewLeagueFeeTeam(Number(e.target.value))}
                       className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs font-mono-num text-white"
@@ -1374,6 +1409,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                     <input
                       type="number"
                       min={0}
+                      step="0.01"
                       value={newLeagueFeeSolo}
                       onChange={(e) => setNewLeagueFeeSolo(Number(e.target.value))}
                       className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs font-mono-num text-white"
@@ -1386,16 +1422,22 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                       min={2}
                       max={128}
                       step={1}
+                      required
                       value={newLeagueMaxTeams}
                       onChange={(e) => {
                         const nextMaxTeams = Number(e.target.value);
                         setNewLeagueMaxTeams(nextMaxTeams);
-                        if (newKnockoutTeamCount > nextMaxTeams) {
-                          setNewKnockoutTeamCount(nextMaxTeams);
+                        if (Number.isInteger(nextMaxTeams) && nextMaxTeams >= 2 && nextMaxTeams <= 128) {
+                          setNewKnockoutTeamCount((current) =>
+                            Math.max(2, Math.min(nextMaxTeams, current || 4))
+                          );
                         }
                       }}
                       className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs font-mono-num text-white"
                     />
+                    <p className="mt-1 text-[10px] text-slate-500">
+                      This is the signup capacity. You can publish with 0 teams registered; fixtures need 2 confirmed teams.
+                    </p>
                   </div>
                   <div>
                     <label className="block text-[10px] text-slate-400 mb-1">Players to Confirm</label>
@@ -1523,9 +1565,10 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                     </button>
                     <button
                       type="submit"
-                      className="rounded-lg bg-emerald-500 px-5 py-2 text-xs font-semibold text-slate-950 cursor-pointer"
+                      disabled={busy}
+                      className="rounded-lg bg-emerald-500 px-5 py-2 text-xs font-semibold text-slate-950 cursor-pointer disabled:cursor-wait disabled:opacity-50"
                     >
-                      Publish League
+                      {busy ? 'Publishing…' : 'Publish League'}
                     </button>
                   </div>
                 </div>
@@ -1827,6 +1870,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                         <input
                           type="number"
                           min={0}
+                          step="0.01"
                           defaultValue={lg.entryFeeTeam}
                           onBlur={(e) => handlePatchLeague(lg.id, { entryFeeTeam: Number(e.target.value) })}
                           className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-1.5 font-mono-num text-white"
@@ -1837,6 +1881,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                         <input
                           type="number"
                           min={0}
+                          step="0.01"
                           defaultValue={lg.entryFeeSolo}
                           onBlur={(e) => handlePatchLeague(lg.id, { entryFeeSolo: Number(e.target.value) })}
                           className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-1.5 font-mono-num text-white"
@@ -1944,7 +1989,19 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                             <label className="block text-[10px] text-slate-400 mb-1">Competition Phases</label>
                             <select
                               value={String(draft.competitionStructure ?? 'league-only')}
-                              onChange={(e) => updateLeagueDraftField(lg.id, 'competitionStructure', e.target.value)}
+                              onChange={(e) => {
+                                const nextStructure = e.target.value;
+                                updateLeagueDraftField(lg.id, 'competitionStructure', nextStructure);
+                                if (nextStructure !== 'league-only') {
+                                  const capacity = Number(draft.maxTeams ?? lg.maxTeams);
+                                  const currentCount = Number(draft.knockoutTeamCount ?? lg.knockoutTeamCount ?? 4);
+                                  updateLeagueDraftField(
+                                    lg.id,
+                                    'knockoutTeamCount',
+                                    Math.max(2, Math.min(capacity, currentCount || 4))
+                                  );
+                                }
+                              }}
                               className="w-full rounded-lg border border-white/15 bg-[#111821] px-3 py-1.5 text-white"
                             >
                               <option value="league-only">League phase only</option>
@@ -2097,6 +2154,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                             <input
                               type="number"
                               min={0}
+                              step="0.01"
                               value={Number(draft.entryFeeTeam ?? 2500)}
                               onChange={(e) => updateLeagueDraftField(lg.id, 'entryFeeTeam', Number(e.target.value))}
                               className="w-full rounded-lg border border-white/15 bg-[#111821] px-2.5 py-1.5 font-mono-num text-white"
@@ -2107,6 +2165,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                             <input
                               type="number"
                               min={0}
+                              step="0.01"
                               value={Number(draft.entryFeeSolo ?? 250)}
                               onChange={(e) => updateLeagueDraftField(lg.id, 'entryFeeSolo', Number(e.target.value))}
                               className="w-full rounded-lg border border-white/15 bg-[#111821] px-2.5 py-1.5 font-mono-num text-white"
@@ -2119,16 +2178,25 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                               min={2}
                               max={128}
                               step={1}
+                              required
                               value={Number(draft.maxTeams ?? 10)}
                               onChange={(e) => {
                                 const nextMaxTeams = Number(e.target.value);
                                 updateLeagueDraftField(lg.id, 'maxTeams', nextMaxTeams);
-                                if (Number(draft.knockoutTeamCount ?? 4) > nextMaxTeams) {
-                                  updateLeagueDraftField(lg.id, 'knockoutTeamCount', nextMaxTeams);
+                                if (Number.isInteger(nextMaxTeams) && nextMaxTeams >= 2 && nextMaxTeams <= 128) {
+                                  const currentCount = Number(draft.knockoutTeamCount ?? 4);
+                                  updateLeagueDraftField(
+                                    lg.id,
+                                    'knockoutTeamCount',
+                                    Math.max(2, Math.min(nextMaxTeams, currentCount || 4))
+                                  );
                                 }
                               }}
                               className="w-full rounded-lg border border-white/15 bg-[#111821] px-2.5 py-1.5 font-mono-num text-white"
                             />
+                            <p className="mt-1 text-[10px] text-slate-500">
+                              Capacity is at least 2; registered team count can be 0.
+                            </p>
                           </div>
                           <div>
                             <label className="block text-[10px] text-slate-400 mb-1">Game Weeks</label>

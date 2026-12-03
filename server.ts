@@ -386,7 +386,12 @@ function competitionTotalWeeks(
   knockoutTeamCount: number
 ): number {
   const leagueWeeks = structure === 'knockout-only' ? 0 : gameWeeks;
-  const knockoutWeeks = structure === 'league-only' ? 0 : Math.ceil(Math.log2(knockoutTeamCount));
+  const safeKnockoutTeamCount =
+    Number.isInteger(knockoutTeamCount) && knockoutTeamCount >= 2
+      ? Math.min(128, knockoutTeamCount)
+      : 2;
+  const knockoutWeeks =
+    structure === 'league-only' ? 0 : Math.ceil(Math.log2(safeKnockoutTeamCount));
   return leagueWeeks + knockoutWeeks;
 }
 
@@ -2103,19 +2108,32 @@ export async function createApp() {
     if (!Number.isInteger(maxTeams) || maxTeams < 2 || maxTeams > 128) {
       return res.status(400).json({ error: 'Tournament and league capacity must be between 2 and 128 teams.' });
     }
-    const requestedKnockoutTeamCount = Number(body.knockoutTeamCount ?? 4);
-    if (
+    const requestedKnockoutTeamCount = Number(body.knockoutTeamCount ?? Math.min(4, maxTeams));
+    if (competitionStructure !== 'league-only' && (
       !Number.isInteger(requestedKnockoutTeamCount) ||
       requestedKnockoutTeamCount < 2 ||
       requestedKnockoutTeamCount > 128 ||
-      (competitionStructure !== 'league-only' && requestedKnockoutTeamCount > maxTeams)
-    ) {
+      requestedKnockoutTeamCount > maxTeams
+    )) {
       return res.status(400).json({ error: 'Knockout qualifiers must be a whole number between 2 and the competition capacity.' });
+    }
+    const knockoutTeamCount =
+      competitionStructure === 'league-only'
+        ? Number.isInteger(requestedKnockoutTeamCount) && requestedKnockoutTeamCount >= 2
+          ? Math.min(requestedKnockoutTeamCount, maxTeams)
+          : Math.min(4, maxTeams)
+        : requestedKnockoutTeamCount;
+    for (const [field, value] of [
+      ['Team entry fee', body.entryFeeTeam],
+      ['Solo entry fee', body.entryFeeSolo],
+    ] as const) {
+      if (value !== undefined && (!Number.isFinite(Number(value)) || Number(value) < 0)) {
+        return res.status(400).json({ error: `${field} must be a valid amount of $0 or more.` });
+      }
     }
     if (body.tournamentEventDates !== undefined && !isValidTournamentEventDates(body.tournamentEventDates)) {
       return res.status(400).json({ error: 'Tournament event dates must be valid, chronological dates in YYYY-MM-DD format.' });
     }
-    const knockoutTeamCount = requestedKnockoutTeamCount;
     const existingVenue = body.venueId ? db.venues.find((v) => v.id === body.venueId) : undefined;
     const typedVenueName = (body.venueName || existingVenue?.name || '').trim();
     if (!typedVenueName) {
@@ -2266,6 +2284,14 @@ export async function createApp() {
     ) {
       return res.status(409).json({ error: 'Capacity cannot be lower than the number of registered teams.' });
     }
+    for (const [field, value] of [
+      ['Team entry fee', body.entryFeeTeam],
+      ['Solo entry fee', body.entryFeeSolo],
+    ] as const) {
+      if (value !== undefined && (!Number.isFinite(Number(value)) || Number(value) < 0)) {
+        return res.status(400).json({ error: `${field} must be a valid amount of $0 or more.` });
+      }
+    }
     if (body.tournamentEventDates !== undefined && !isValidTournamentEventDates(body.tournamentEventDates)) {
       return res.status(400).json({ error: 'Tournament event dates must be valid, chronological dates in YYYY-MM-DD format.' });
     }
@@ -2287,7 +2313,7 @@ export async function createApp() {
     }
     const existingCompetitionStructure = league.competitionStructure ?? (league.leagueType === 'Tournament' ? 'knockout-only' : 'league-only');
     const updatedCompetitionStructure = body.competitionStructure ?? existingCompetitionStructure;
-    const updatedKnockoutTeamCount = Number(body.knockoutTeamCount ?? league.knockoutTeamCount ?? 4);
+    const requestedKnockoutTeamCount = Number(body.knockoutTeamCount ?? league.knockoutTeamCount ?? Math.min(4, updatedMaxTeams));
     const hasKnockoutConfigurationChange =
       body.competitionStructure !== undefined ||
       body.knockoutTeamCount !== undefined ||
@@ -2296,14 +2322,21 @@ export async function createApp() {
       return res.status(400).json({ error: 'Choose a valid competition structure.' });
     }
     if (
+      updatedCompetitionStructure !== 'league-only' &&
       hasKnockoutConfigurationChange &&
-      (!Number.isInteger(updatedKnockoutTeamCount) ||
-        updatedKnockoutTeamCount < 2 ||
-        updatedKnockoutTeamCount > 128 ||
-        (updatedCompetitionStructure !== 'league-only' && updatedKnockoutTeamCount > updatedMaxTeams))
+      (!Number.isInteger(requestedKnockoutTeamCount) ||
+        requestedKnockoutTeamCount < 2 ||
+        requestedKnockoutTeamCount > 128 ||
+        requestedKnockoutTeamCount > updatedMaxTeams)
     ) {
       return res.status(400).json({ error: 'Knockout qualifiers must be a whole number between 2 and the competition capacity.' });
     }
+    const updatedKnockoutTeamCount =
+      updatedCompetitionStructure === 'league-only'
+        ? Number.isInteger(requestedKnockoutTeamCount) && requestedKnockoutTeamCount >= 2
+          ? Math.min(requestedKnockoutTeamCount, updatedMaxTeams)
+          : Math.min(4, updatedMaxTeams)
+        : requestedKnockoutTeamCount;
     const hasGeneratedMatches = db.matches.some((match) => match.leagueId === league.id);
     if (
       hasGeneratedMatches &&
@@ -2536,9 +2569,14 @@ export async function createApp() {
     if (competitionStructure === 'knockout-only') {
       return res.status(400).json({ error: 'This competition has no league phase. Generate its knockout bracket instead.' });
     }
-    const leagueTeams = db.teams.filter((t) => t.leagueId === league.id && t.isConfirmed !== false);
+    const registeredTeams = db.teams.filter((team) => team.leagueId === league.id);
+    const leagueTeams = registeredTeams.filter((team) => team.isConfirmed !== false);
     if (leagueTeams.length < 2) {
-      return res.status(400).json({ error: 'Need at least 2 teams to generate a schedule' });
+      return res.status(400).json({
+        error: registeredTeams.length < 2
+          ? `At least 2 teams must register before generating fixtures (currently ${registeredTeams.length}). The competition can be created with no teams; add teams when ready.`
+          : `Two teams are registered, but fewer than 2 meet the minimum roster requirement (${league.minPlayersToConfirm || 1} players) to be confirmed.`,
+      });
     }
     const venue = db.venues.find((v) => v.id === league.venueId) || db.venues[0];
     const fieldPool = venue?.fields?.length ? venue.fields : ['Turf 1'];
@@ -2885,8 +2923,6 @@ export async function createApp() {
   app.post('/api/register/team', async (req, res) => {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
-    const paymentClient = requireStripe(res);
-    if (!paymentClient) return;
     const {
       leagueId,
       teamName,
@@ -2988,6 +3024,8 @@ export async function createApp() {
       if (promo) discount = promo.discountAmount;
     }
     const totalFee = Math.max(0, league.entryFeeTeam - discount);
+    const paymentClient = totalFee > 0 ? requireStripe(res) : undefined;
+    if (totalFee > 0 && !paymentClient) return;
     const teamId = uid('tm');
     const captainId = uid('pl');
     const nowIso = new Date().toISOString();
@@ -3078,7 +3116,7 @@ export async function createApp() {
     let captainSetupSessionId: string | undefined;
     let checkoutUrl: string | null = null;
     try {
-      if (totalFee > 0) {
+      if (totalFee > 0 && paymentClient) {
         const customer = await paymentClient.customers.create({
           email: identity.email,
           name: captainName.trim(),

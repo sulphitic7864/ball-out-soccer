@@ -26,7 +26,11 @@ export function calculateSeasonDurationLabel(
   const structure = competitionStructure ?? (leagueType === 'Tournament' ? 'knockout-only' : 'league-only');
   const includesLeaguePhase = structure !== 'knockout-only';
   const includesKnockout = structure !== 'league-only';
-  const knockoutWeeks = includesKnockout ? Math.ceil(Math.log2(knockoutTeamCount)) : 0;
+  const safeKnockoutTeamCount =
+    Number.isInteger(knockoutTeamCount) && knockoutTeamCount >= 2
+      ? Math.min(128, knockoutTeamCount)
+      : 2;
+  const knockoutWeeks = includesKnockout ? Math.ceil(Math.log2(safeKnockoutTeamCount)) : 0;
   if (leagueType === 'Tournament' && tournamentEventDates?.length) {
     const eventDays = new Set(tournamentEventDates).size;
     const dayLabel = `${eventDays} event day${eventDays === 1 ? '' : 's'}`;
@@ -34,14 +38,14 @@ export function calculateSeasonDurationLabel(
       return `${dayLabel} · ${gameWeeks} league session${gameWeeks === 1 ? '' : 's'} + ${knockoutWeeks} knockout round${knockoutWeeks === 1 ? '' : 's'}`;
     }
     return includesKnockout
-      ? `${dayLabel} · ${knockoutTeamCount}-team single elimination`
+      ? `${dayLabel} · ${safeKnockoutTeamCount}-team single elimination`
       : `${dayLabel} · ${gameWeeks} league session${gameWeeks === 1 ? '' : 's'}`;
   }
   const leaguePhaseWeeks = includesLeaguePhase
     ? gamesPerWeek === 2 ? Math.ceil(gameWeeks / 2) : gameWeeks
     : 0;
   if (!includesLeaguePhase) {
-    return `${knockoutWeeks} knockout week${knockoutWeeks === 1 ? '' : 's'} · ${knockoutTeamCount}-team single elimination`;
+    return `${knockoutWeeks} knockout week${knockoutWeeks === 1 ? '' : 's'} · ${safeKnockoutTeamCount}-team single elimination`;
   }
   const calendarWeeks = leaguePhaseWeeks;
   const approxMonths = (calendarWeeks / 4.33).toFixed(1);
