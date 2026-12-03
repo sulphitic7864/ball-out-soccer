@@ -5,8 +5,8 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import mysql from 'mysql2/promise';
 import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
+import nodemailer from 'nodemailer';
 import Stripe from 'stripe';
-import { Resend } from 'resend';
 import type {
   BrandConfig,
   ChampionsCupConfig,
@@ -65,6 +65,7 @@ const AUTH_SESSION_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
 
 let mariaDbPool: Pool | undefined;
 let mariaDbWritePending = false;
+let smtpTransporter: import('nodemailer').Transporter | undefined;
 
 const MARKET_COOLDOWN_MS = 72 * 60 * 60 * 1000;
 const LIFELINE_COOLDOWN_MS = 72 * 60 * 60 * 1000;
@@ -540,6 +541,54 @@ class VerificationEmailDeliveryError extends Error {}
 
 type VerificationDeliveryMethod = 'email' | 'local-console';
 
+function isSmtpConfigured(): boolean {
+  const port = Number(process.env.SMTP_PORT);
+  const secure = process.env.SMTP_SECURE?.trim().toLowerCase();
+  return Boolean(
+    process.env.SMTP_HOST?.trim() &&
+      Number.isInteger(port) &&
+      port > 0 &&
+      port <= 65535 &&
+      ['true', 'false', '1', '0', 'yes', 'no'].includes(secure || '') &&
+      process.env.SMTP_USER?.trim() &&
+      process.env.SMTP_PASS &&
+      process.env.SMTP_FROM?.trim()
+  );
+}
+
+function getSmtpTransporter(): import('nodemailer').Transporter {
+  if (!isSmtpConfigured()) {
+    throw new Error(
+      'SMTP email is not configured. Set SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS, and SMTP_FROM.'
+    );
+  }
+  if (!smtpTransporter) {
+    const port = Number(process.env.SMTP_PORT);
+    const secure = ['true', '1', 'yes'].includes((process.env.SMTP_SECURE || '').trim().toLowerCase());
+    smtpTransporter = nodemailer.createTransport({
+      host: process.env.SMTP_HOST,
+      port,
+      secure,
+      auth: {
+        user: process.env.SMTP_USER,
+        pass: process.env.SMTP_PASS,
+      },
+    });
+  }
+  return smtpTransporter;
+}
+
+async function sendAppEmail(message: {
+  to: string;
+  subject: string;
+  html: string;
+}): Promise<void> {
+  await getSmtpTransporter().sendMail({
+    from: process.env.SMTP_FROM,
+    ...message,
+  });
+}
+
 function logLocalVerificationCode(email: string, code: string): VerificationDeliveryMethod {
   console.warn('Email was not delivered. Using the local-development verification code below instead.');
   console.info(`[LOCAL VERIFICATION CODE] ${email}: ${code}`);
@@ -550,39 +599,31 @@ async function sendEmailVerification(
   email: string,
   code: string
 ): Promise<VerificationDeliveryMethod> {
-  if (!process.env.RESEND_API_KEY || !process.env.RESEND_FROM_EMAIL) {
+  if (!isSmtpConfigured()) {
     if (LOCAL_EMAIL_VERIFICATION_FALLBACK) {
       return logLocalVerificationCode(email, code);
     }
     throw new VerificationEmailDeliveryError(
-      'Email verification is not configured. Set RESEND_API_KEY and RESEND_FROM_EMAIL.'
+      'Email verification is not configured. Set SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS, and SMTP_FROM.'
     );
   }
   try {
-    const result = await new Resend(process.env.RESEND_API_KEY).emails.send({
-      from: process.env.RESEND_FROM_EMAIL,
+    await sendAppEmail({
       to: email,
       subject: 'Verify your Ball Out Soccer account',
       html: `<p>Your Ball Out Soccer verification code is:</p><p style="font-size:24px;font-weight:bold;letter-spacing:6px">${code}</p><p>This code expires in 15 minutes. If you did not request it, you can ignore this email.</p>`,
     });
-    if (!result.error) return 'email';
-    console.error('Resend failed to deliver an account verification code.', result.error);
-    if (LOCAL_EMAIL_VERIFICATION_FALLBACK) {
-      return logLocalVerificationCode(email, code);
-    }
-    throw new VerificationEmailDeliveryError(
-      `The verification email could not be sent: ${result.error.message}`
-    );
+    return 'email';
   } catch (error) {
     if (error instanceof VerificationEmailDeliveryError) throw error;
-    console.error('Resend request failed while delivering an account verification code.', error);
+    console.error('SMTP failed to deliver an account verification code.', error);
     if (LOCAL_EMAIL_VERIFICATION_FALLBACK) {
       return logLocalVerificationCode(email, code);
     }
     throw new VerificationEmailDeliveryError(
       error instanceof Error
         ? `The verification email could not be sent: ${error.message}`
-        : 'The verification email could not be sent. Check the Resend configuration and try again.'
+        : 'The verification email could not be sent. Check the SMTP configuration and try again.'
     );
   }
 }
@@ -763,10 +804,10 @@ export async function createApp() {
 
       if (
         !LOCAL_EMAIL_VERIFICATION_FALLBACK &&
-        (!process.env.RESEND_API_KEY || !process.env.RESEND_FROM_EMAIL)
+        !isSmtpConfigured()
       ) {
         return res.status(503).json({
-          error: 'Email verification is not configured. Set RESEND_API_KEY and RESEND_FROM_EMAIL.',
+          error: 'Email verification is not configured. Set SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS, and SMTP_FROM.',
         });
       }
 
@@ -1332,12 +1373,58 @@ export async function createApp() {
     );
   });
 
+  app.patch('/api/account/players/:id', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return res.status(400).json({ error: 'A valid player profile update is required.' });
+    }
+
+    const updates = req.body as Record<string, unknown>;
+    const allowedFields = new Set(['name', 'position', 'availableToSub']);
+    if (
+      Object.keys(updates).length === 0 ||
+      Object.keys(updates).some((field) => !allowedFields.has(field))
+    ) {
+      return res.status(400).json({ error: 'Only player name, position, and substitute availability can be updated.' });
+    }
+
+    const player = db.players.find(
+      (entry) =>
+        entry.id === req.params.id &&
+        entry.email.trim().toLowerCase() === identity.email
+    );
+    if (!player) return res.status(404).json({ error: 'Player profile not found for this account.' });
+
+    if ('name' in updates) {
+      if (typeof updates.name !== 'string' || !updates.name.trim() || updates.name.trim().length > 80) {
+        return res.status(400).json({ error: 'Player name must be between 1 and 80 characters.' });
+      }
+      player.name = updates.name.trim();
+    }
+    if ('position' in updates) {
+      if (!['GK', 'DEF', 'MID', 'FWD'].includes(String(updates.position))) {
+        return res.status(400).json({ error: 'Select a valid player position.' });
+      }
+      player.position = updates.position as Player['position'];
+    }
+    if ('availableToSub' in updates) {
+      if (typeof updates.availableToSub !== 'boolean') {
+        return res.status(400).json({ error: 'Substitute availability must be true or false.' });
+      }
+      player.availableToSub = updates.availableToSub;
+    }
+
+    saveDatabase(db);
+    return res.json({ player });
+  });
+
   app.post('/api/teams/:id/roster-openings/:openingId/invites', async (req, res) => {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
     if (!requireStripe(res)) return;
-    if (!process.env.RESEND_API_KEY || !process.env.RESEND_FROM_EMAIL) {
-      return res.status(503).json({ error: 'Invitation email delivery is not configured.' });
+    if (!isSmtpConfigured()) {
+      return res.status(503).json({ error: 'Invitation email delivery is not configured. Set the SMTP environment variables.' });
     }
 
     const team = db.teams.find((entry) => entry.id === req.params.id);
@@ -1468,28 +1555,20 @@ export async function createApp() {
     saveDatabase(db);
 
     try {
-      const mailer = new Resend(process.env.RESEND_API_KEY);
       const inviteUrl = `${appBaseUrl()}/programs?invite=${encodeURIComponent(invite.id)}`;
-      const result = await mailer.emails.send({
-        from: process.env.RESEND_FROM_EMAIL,
+      await sendAppEmail({
         to: normalizedEmail,
         subject: `Open roster invitation from ${team.name}`,
         html: `<p>Hi ${escapeHtml(invite.invitedName)},</p><p>${escapeHtml(team.captainName)} invited you to fill an open roster spot with ${escapeHtml(team.name)} in ${escapeHtml(league.name)}.</p><p>Your roster invite fee is $${invite.feeDue?.toFixed(2)}. Sign in with this email to review and accept:</p><p><a href="${inviteUrl}">Review team invitation</a></p>`,
       });
-      if (result.error) {
-        invite.status = 'Declined';
-        saveDatabase(db);
-        console.error(`Resend failed for open roster invitation ${invite.id}.`, result.error);
-        return res.status(502).json({ error: 'The roster invitation was saved but could not be emailed. Check Resend configuration and try again.', db });
-      }
       invite.emailSentAt = new Date().toISOString();
       saveDatabase(db);
       res.json({ db, invite });
     } catch (error) {
       invite.status = 'Declined';
       saveDatabase(db);
-      console.error(`Resend delivery failed for open roster invitation ${invite.id}.`, error);
-      res.status(502).json({ error: 'The roster invitation was saved but could not be emailed. Check Resend configuration and try again.', db });
+      console.error(`SMTP delivery failed for open roster invitation ${invite.id}.`, error);
+      res.status(502).json({ error: 'The roster invitation was saved but could not be emailed. Check SMTP configuration and try again.', db });
     }
   });
 
@@ -2893,8 +2972,8 @@ export async function createApp() {
     ) {
       return res.status(409).json({ error: 'An invited email already belongs to a registered player.' });
     }
-    if (normalizedInvites.length > 0 && (!process.env.RESEND_API_KEY || !process.env.RESEND_FROM_EMAIL)) {
-      return res.status(503).json({ error: 'Invitation email delivery is not configured.' });
+    if (normalizedInvites.length > 0 && !isSmtpConfigured()) {
+      return res.status(503).json({ error: 'Invitation email delivery is not configured. Set the SMTP environment variables.' });
     }
     const existingCount = db.teams.filter((team) => team.leagueId === leagueId).length;
     if (existingCount >= league.maxTeams) {
@@ -3065,31 +3144,25 @@ export async function createApp() {
     saveDatabase(db);
 
     if (createdInvites.length > 0) {
-      const mailer = new Resend(process.env.RESEND_API_KEY);
       let deliveryResults: boolean[];
       try {
         deliveryResults = await Promise.all(
           createdInvites.map(async (invite) => {
             const inviteUrl = `${appBaseUrl()}/programs?invite=${encodeURIComponent(invite.id)}`;
-            const result = await mailer.emails.send({
-              from: process.env.RESEND_FROM_EMAIL!,
+            await sendAppEmail({
               to: invite.invitedEmail!,
               subject: `Join ${invite.teamName} in ${invite.leagueName}`,
               html: `<p>Hi ${escapeHtml(invite.invitedName)},</p><p>${escapeHtml(newTeam.captainName)} invited you to join ${escapeHtml(newTeam.name)} in ${escapeHtml(league.name)}.</p><p>Your roster fee is $${(invite.feeDue || 0).toFixed(2)}. Sign in with this email to accept:</p><p><a href="${inviteUrl}">Review team invitation</a></p>`,
             });
-            if (result.error) {
-              console.error(`Resend failed for team invitation ${invite.id}.`, result.error);
-              return false;
-            }
             invite.emailSentAt = new Date().toISOString();
             return true;
           })
         );
       } catch (error) {
-        console.error(`Resend delivery failed for team ${teamId}.`, error);
+        console.error(`SMTP delivery failed for team ${teamId}.`, error);
         saveDatabase(db);
         return res.status(502).json({
-          error: 'Team saved, but invitation email delivery failed. Check Resend configuration before retrying.',
+          error: 'Team saved, but invitation email delivery failed. Check SMTP configuration before retrying.',
           db,
           team: newTeam,
           captain: newCaptain,

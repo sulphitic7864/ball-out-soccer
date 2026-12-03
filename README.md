@@ -23,7 +23,13 @@ View your app in AI Studio: https://ai.studio/apps/ee4e09f7-f6df-471f-a30d-9f0ae
 
 The app requires MariaDB for all league state and user accounts in development and production. Create the database and database user in Hosting.com first, then set `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD` in the app's environment. Local non-production development may use an empty password only with a localhost database host; production always requires a password. On startup, the server creates `ball_out_state`, `ball_out_users`, and `ball_out_auth_sessions` if they do not exist. The app user needs `SELECT`, `INSERT`, `UPDATE`, `DELETE`, and `CREATE` privileges. League state is read from and saved to MariaDB; the server does not fall back to `data/league-db.json`. An empty database starts with blank league, team, player, venue, staff, and promo-code collections. Existing MariaDB state is preserved.
 
-Visitors must create and verify an account before using public pages or registering for a league. Returning users sign in instead of creating another account. New accounts use an email and password, then verify their email using a code delivered by Resend. Set `RESEND_API_KEY` and a sender address on a domain verified in Resend; the example values are placeholders and will not send email. During local `npm run dev`, if Resend is unavailable or rejects the sender, the code is printed in the server terminal instead; this fallback is disabled outside that npm development script. Passwords are stored as scrypt hashes and account sessions are stored as hashed random tokens. Set `ADMIN_EMAILS` to a comma-separated list of administrator email addresses. Verified accounts matching this list can sign in to the admin console, including existing accounts after the server is restarted.
+Visitors must create and verify an account before using public pages or registering for a league. Returning users sign in instead of creating another account. New accounts use an email and password, then verify their email using a code delivered through SMTP. Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, and `SMTP_FROM`; for Gmail, use `smtp.gmail.com`, your Gmail address, and a Google App Password (not your normal password). During local `npm run dev`, if SMTP is unavailable or rejects the sender, the code is printed in the server terminal instead; this fallback is disabled outside that npm development script. Passwords are stored as scrypt hashes and account sessions are stored as hashed random tokens. Set `ADMIN_EMAILS` to a comma-separated list of administrator email addresses. Verified accounts matching this list can sign in to the admin console, including existing accounts after the server is restarted.
+
+Signed-in users can open the account dashboard from the avatar menu in the public header. It shows registrations linked by account email, player statistics, fee/waiver status, matches, and outstanding team invitations. Players can update their own display name, position, and substitute availability; email, gender, payment and waiver records, and statistics remain managed by their existing account or league workflows. Dashboard shortcuts open the existing schedule/RSVP, team, ride, fee, transfer, and substitute-request tools.
+
+## Local test-data seed
+
+The app stores competition and community data in the JSON payload in `ball_out_state`, not in separate league/player tables. To seed a fresh local database, start the app once so it creates the schema, stop the server, then run [seed-test-data.sql](./database/seed-test-data.sql) in phpMyAdmin and restart the app. The script only updates the state when every data collection is empty, preserves the current brand settings, and skips populated databases without overwriting them. It contains synthetic `.test` email addresses and no Stripe customer/payment credentials. It does not create login accounts; register test accounts through the app and add the admin email to `ADMIN_EMAILS` when testing admin access. Do not run test data against production.
 
 ## Tournament configuration
 
@@ -31,9 +37,9 @@ Administrators can set tournament capacity, entry prices, phases, and any knocko
 
 ## Secure Team Registration
 
-Team registration, paid roster invitations, and season-balance collection use the database accounts, Resend, and Stripe. Copy the placeholders from `.env.example` into your local environment or Hosting.com app settings; never commit live credentials.
+Team registration, paid roster invitations, and season-balance collection use the database accounts, SMTP, and Stripe. Copy the placeholders from `.env.example` into your local environment or Hosting.com app settings; never commit live credentials.
 
-- Set `RESEND_API_KEY` and a verified `RESEND_FROM_EMAIL` to deliver account verification codes and team invitations.
+- Set the SMTP variables to deliver account verification codes and team invitations. The sender address should match an authenticated mailbox; for Gmail, use the same address as `SMTP_USER`.
 - Set `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, and `STRIPE_CURRENCY`. Register `https://YOUR_DOMAIN/api/webhooks/stripe` in Stripe and subscribe to `checkout.session.completed`.
 - Set `APP_URL` to the canonical deployed URL.
 

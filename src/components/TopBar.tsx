@@ -1,8 +1,9 @@
-import React from 'react';
-import { Trophy, Calendar, ArrowLeftRight, MessageSquare } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { LogOut, Trophy, Calendar, ArrowLeftRight, MessageSquare } from 'lucide-react';
 import type { BrandConfig } from '../types.ts';
+import { useAppAuth } from '../auth/AuthProvider.tsx';
 
-export type AppTab = 'leagues' | 'hub' | 'market' | 'clubhouse' | 'admin';
+export type AppTab = 'leagues' | 'hub' | 'market' | 'clubhouse' | 'account' | 'admin';
 
 interface TopBarProps {
   brand: BrandConfig;
@@ -13,6 +14,7 @@ interface TopBarProps {
   onSelectLeagueType: (type: 'All' | 'League' | 'Tournament') => void;
   onNavigateToPartnerships: () => void;
   onOpenRegister: () => void;
+  onNavigateToDashboard: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -24,7 +26,12 @@ export const TopBar: React.FC<TopBarProps> = ({
   onSelectLeagueType,
   onNavigateToPartnerships,
   onOpenRegister,
+  onNavigateToDashboard,
 }) => {
+  const auth = useAppAuth();
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [signOutError, setSignOutError] = useState('');
+  const accountMenuRef = useRef<HTMLDivElement>(null);
   const navItems: {
     label: string;
     href: string;
@@ -72,6 +79,37 @@ export const TopBar: React.FC<TopBarProps> = ({
     },
   ];
 
+  useEffect(() => {
+    if (!accountMenuOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && !accountMenuRef.current?.contains(event.target)) {
+        setAccountMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setAccountMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [accountMenuOpen]);
+
+  const handleSignOut = async () => {
+    setSignOutError('');
+    try {
+      await auth.signOut();
+      setAccountMenuOpen(false);
+      onSelectLeagueType('All');
+    } catch (error) {
+      setSignOutError(error instanceof Error ? error.message : 'Could not sign out.');
+    }
+  };
+
+  const initials = auth.email?.trim().charAt(0).toUpperCase() || 'U';
+
   return (
     <header className="sticky top-0 z-40 border-b border-white/10 bg-[#090D12]/95 backdrop-blur-md">
       <div className="mx-auto flex min-h-20 max-w-7xl items-center justify-between gap-5 px-4 sm:px-6">
@@ -117,14 +155,72 @@ export const TopBar: React.FC<TopBarProps> = ({
         </nav>
 
         <div className="flex items-center shrink-0">
-          <button
-            type="button"
-            onClick={onOpenRegister}
-            style={{ backgroundColor: brand.primaryColor }}
-            className="min-h-[40px] rounded-lg px-4 py-2 text-sm font-semibold text-slate-950 hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            Register
-          </button>
+          {auth.isSignedIn ? (
+            <div className="relative" ref={accountMenuRef}>
+              <button
+                type="button"
+                aria-label={`Account menu for ${auth.email}`}
+                aria-expanded={accountMenuOpen}
+                aria-controls="account-menu"
+                onClick={() => {
+                  if (!accountMenuOpen) setSignOutError('');
+                  setAccountMenuOpen((open) => !open);
+                }}
+                className="inline-flex h-10 w-10 min-h-10 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-white/5 p-1 text-sm font-semibold text-white hover:bg-white/10"
+              >
+                <span
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-bold text-slate-950"
+                  style={{ backgroundColor: brand.primaryColor }}
+                  aria-hidden="true"
+                >
+                  {initials}
+                </span>
+              </button>
+              {accountMenuOpen && (
+                <div
+                  id="account-menu"
+                  aria-label="Account options"
+                  className="absolute right-0 top-full z-50 mt-2 w-64 rounded-xl border border-white/10 bg-[#111821] p-2 shadow-2xl"
+                >
+                  <div className="truncate border-b border-white/10 px-3 py-2 text-xs text-slate-400">
+                    {auth.email}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      onNavigateToDashboard();
+                    }}
+                    className="mt-1 flex min-h-10 w-full items-center rounded-lg px-3 text-left text-sm font-medium text-white hover:bg-white/10"
+                  >
+                    Dashboard
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleSignOut()}
+                    className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-left text-sm font-medium text-slate-300 hover:bg-white/10 hover:text-white"
+                  >
+                    <LogOut className="h-4 w-4" aria-hidden="true" />
+                    Logout
+                  </button>
+                  {signOutError && (
+                    <p role="alert" className="px-3 py-2 text-xs text-rose-300">
+                      {signOutError}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenRegister}
+              style={{ backgroundColor: brand.primaryColor }}
+              className="min-h-[40px] rounded-lg px-4 py-2 text-sm font-semibold text-slate-950 hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Register
+            </button>
+          )}
         </div>
       </div>
     </header>

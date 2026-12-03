@@ -1,0 +1,610 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowLeftRight,
+  ArrowRight,
+  CalendarDays,
+  Car,
+  CircleDollarSign,
+  ClipboardCheck,
+  ShieldCheck,
+  Target,
+  Users,
+} from 'lucide-react';
+import { useAppAuth } from '../auth/AuthProvider.tsx';
+import type { LeagueDatabase, Match, Player, PlayerPosition } from '../types.ts';
+import { TeamRegistrationInvites } from './TeamRegistrationInvites.tsx';
+
+interface UserDashboardProps {
+  db: LeagueDatabase;
+  onDatabaseUpdate: (db: LeagueDatabase) => void;
+  onOpenSchedule: () => void;
+  onOpenTeam: (
+    teamId: string,
+    tab?: 'locker' | 'rides' | 'roster'
+  ) => void;
+  onOpenMarket: (
+    tab: 'board' | 'requests' | 'subs' | 'deals' | 'roster',
+    leagueId?: string,
+    playerId?: string
+  ) => void;
+  onBrowsePrograms: () => void;
+}
+
+interface ProfileDraft {
+  name: string;
+  position: PlayerPosition;
+  availableToSub: boolean;
+}
+
+interface ProfileFeedback {
+  playerId: string;
+  message: string;
+  isError: boolean;
+}
+
+const money = new Intl.NumberFormat('en-CA', {
+  style: 'currency',
+  currency: 'CAD',
+  maximumFractionDigits: 2,
+});
+
+function formatMatchDate(date: string): string {
+  const parsed = new Date(`${date}T12:00:00`);
+  return Number.isNaN(parsed.getTime())
+    ? date
+    : new Intl.DateTimeFormat('en-CA', { dateStyle: 'medium' }).format(parsed);
+}
+
+export const UserDashboard: React.FC<UserDashboardProps> = ({
+  db,
+  onDatabaseUpdate,
+  onOpenSchedule,
+  onOpenTeam,
+  onOpenMarket,
+  onBrowsePrograms,
+}) => {
+  const auth = useAppAuth();
+  const [profileDrafts, setProfileDrafts] = useState<Record<string, ProfileDraft>>({});
+  const [profileFeedback, setProfileFeedback] = useState<ProfileFeedback | null>(null);
+  const [savingPlayerId, setSavingPlayerId] = useState('');
+  const { players, teams, leagues, upcomingMatches, recentResults, waitlistEntries } = useMemo(() => {
+    const email = auth.email?.trim().toLowerCase();
+    const matchingPlayers = db.players.filter((player) => player.email.trim().toLowerCase() === email);
+    const captainTeams = db.teams.filter((team) => team.captainAccountId === auth.userId);
+    const playerIds = new Set([
+      ...matchingPlayers.map((player) => player.id),
+      ...captainTeams.map((team) => team.captainId),
+    ]);
+    const linkedPlayers = db.players.filter((player) => playerIds.has(player.id));
+    const teamIds = new Set([
+      ...linkedPlayers.map((player) => player.teamId),
+      ...captainTeams.map((team) => team.id),
+    ]);
+    const linkedTeams = db.teams.filter((team) => teamIds.has(team.id));
+    const leagueIds = new Set([
+      ...linkedPlayers.map((player) => player.leagueId),
+      ...linkedTeams.map((team) => team.leagueId),
+    ]);
+    const linkedLeagues = db.leagues.filter((league) => leagueIds.has(league.id));
+    const linkedMatches = db.matches.filter(
+      (match) => teamIds.has(match.homeTeamId) || teamIds.has(match.awayTeamId)
+    );
+    const scheduled = linkedMatches
+      .filter((match) => match.status === 'Scheduled')
+      .sort((a, b) => a.scheduledDate.localeCompare(b.scheduledDate))
+      .slice(0, 5);
+    const results = linkedMatches
+      .filter((match) => match.status === 'Final')
+      .sort((a, b) => b.scheduledDate.localeCompare(a.scheduledDate))
+      .slice(0, 5);
+
+    return {
+      players: linkedPlayers,
+      teams: linkedTeams,
+      leagues: linkedLeagues,
+      upcomingMatches: scheduled,
+      recentResults: results,
+      waitlistEntries: db.waitlist.filter(
+        (entry) => email && entry.email.trim().toLowerCase() === email
+      ),
+    };
+  }, [auth.email, auth.userId, db]);
+
+  const gamesPlayed = players.reduce((total, player) => total + (player.gamesPlayed || 0), 0);
+  const goals = players.reduce((total, player) => total + (player.goals || 0), 0);
+  const registrationPaid = players.reduce(
+    (total, player) => total + (player.registrationPaidAmount || 0),
+    0
+  );
+  const pendingRegistrations = players.filter(
+    (player) => player.registrationStatus !== 'Complete' || !player.waiverSigned
+  ).length;
+  const primaryPlayer = players.find(
+    (player) => player.email.trim().toLowerCase() === auth.email?.trim().toLowerCase()
+  );
+  const ownedPlayerIds = new Set(
+    players
+      .filter((player) => player.email.trim().toLowerCase() === auth.email?.trim().toLowerCase())
+      .map((player) => player.id)
+  );
+
+  const handleProfileSave = async (
+    event: React.FormEvent<HTMLFormElement>,
+    player: Player
+  ) => {
+    event.preventDefault();
+    const draft = profileDrafts[player.id] || {
+      name: player.name,
+      position: player.position,
+      availableToSub: Boolean(player.availableToSub),
+    };
+    setSavingPlayerId(player.id);
+    setProfileFeedback(null);
+    try {
+      const token = await auth.getToken();
+      if (!token) throw new Error('Your sign-in session has expired. Sign in again.');
+      const response = await fetch(`/api/account/players/${encodeURIComponent(player.id)}`, {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(draft),
+      });
+      const result = (await response.json()) as { player?: Player; error?: string };
+      if (!response.ok || !result.player) {
+        throw new Error(result.error || 'Could not save your player profile.');
+      }
+      const updatedPlayer = result.player;
+      onDatabaseUpdate({
+        ...db,
+        players: db.players.map((entry) =>
+          entry.id === player.id ? updatedPlayer : entry
+        ),
+      });
+      setProfileDrafts((current) => ({ ...current, [player.id]: {
+        name: updatedPlayer.name,
+        position: updatedPlayer.position,
+        availableToSub: Boolean(updatedPlayer.availableToSub),
+      } }));
+      setProfileFeedback({ playerId: player.id, message: 'Profile updated.', isError: false });
+    } catch (error) {
+      setProfileFeedback({
+        playerId: player.id,
+        message: error instanceof Error ? error.message : 'Could not save your player profile.',
+        isError: true,
+      });
+    } finally {
+      setSavingPlayerId('');
+    }
+  };
+
+  const matchSideLabel = (match: Match): string => {
+    const myTeam = teams.find(
+      (team) => team.id === match.homeTeamId || team.id === match.awayTeamId
+    );
+    return myTeam?.id === match.homeTeamId ? 'vs' : '@';
+  };
+
+  const renderMatch = (match: Match, isResult: boolean) => {
+    const myTeam = teams.find(
+      (team) => team.id === match.homeTeamId || team.id === match.awayTeamId
+    );
+    const opponent =
+      myTeam?.id === match.homeTeamId ? match.awayTeamName : match.homeTeamName;
+    return (
+      <li key={match.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#090D12] p-4">
+        <div className="min-w-0">
+          <div className="truncate text-sm font-semibold text-white">
+            {myTeam?.name || 'Your team'} {matchSideLabel(match)} {opponent}
+          </div>
+          <div className="mt-1 text-xs text-slate-400">
+            {formatMatchDate(match.scheduledDate)} · {match.scheduledTime} · {match.fieldNumber}
+          </div>
+        </div>
+        <div className="flex items-center gap-3">
+          {isResult ? (
+            <span className="rounded-lg bg-white/5 px-3 py-1.5 font-mono text-sm font-bold text-white">
+              {match.homeScore} - {match.awayScore}
+            </span>
+          ) : (
+            <span className="rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300">
+              Week {match.week}
+            </span>
+          )}
+          {myTeam && (
+            <button
+              type="button"
+              onClick={() => onOpenTeam(myTeam.id)}
+              className="text-xs font-semibold text-emerald-300 hover:text-emerald-200"
+            >
+              Team
+            </button>
+          )}
+        </div>
+      </li>
+    );
+  };
+
+  return (
+    <div className="mx-auto w-full max-w-7xl flex-1 space-y-8 px-4 py-8 pb-24 sm:px-6 lg:py-10">
+      <header className="flex flex-col justify-between gap-4 border-b border-white/10 pb-6 sm:flex-row sm:items-end">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-400">
+            Player account
+          </p>
+          <h1 className="mt-1 font-display text-3xl font-bold text-white sm:text-4xl">Dashboard</h1>
+          <p className="mt-2 text-sm text-slate-400">{auth.email}</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={onBrowsePrograms}
+            className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
+          >
+            Browse programs <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </button>
+          {teams[0] && (
+            <button
+              type="button"
+              onClick={() => onOpenTeam(teams[0].id)}
+              className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold text-white hover:bg-white/5"
+            >
+              <Users className="h-4 w-4" aria-hidden="true" /> Team space
+            </button>
+          )}
+        </div>
+      </header>
+
+      <TeamRegistrationInvites onDatabaseUpdate={onDatabaseUpdate} />
+
+      <section aria-label="Player summary" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {[
+          { label: 'Teams', value: teams.length, icon: <Users className="h-4 w-4" /> },
+          { label: 'Games played', value: gamesPlayed, icon: <CalendarDays className="h-4 w-4" /> },
+          { label: 'Goals', value: goals, icon: <Target className="h-4 w-4" /> },
+          {
+            label: 'Registration paid',
+            value: money.format(registrationPaid),
+            icon: <CircleDollarSign className="h-4 w-4" />,
+          },
+        ].map((stat) => (
+          <div key={stat.label} className="rounded-xl border border-white/10 bg-[#111821] p-4">
+            <div className="flex items-center gap-2 text-xs font-medium text-slate-400">
+              <span className="text-emerald-400">{stat.icon}</span>
+              {stat.label}
+            </div>
+            <div className="mt-2 font-display text-2xl font-bold text-white">{stat.value}</div>
+          </div>
+        ))}
+      </section>
+
+      <section aria-labelledby="account-operations-title" className="space-y-4">
+        <div>
+          <h2 id="account-operations-title" className="font-display text-xl font-bold text-white">
+            Your soccer operations
+          </h2>
+          <p className="mt-1 text-sm text-slate-400">
+            Jump into the existing team, fixture, ride, and player-market tools.
+          </p>
+        </div>
+        <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-1">
+            <button
+              type="button"
+              onClick={onOpenSchedule}
+              className="flex min-h-16 items-center gap-3 rounded-xl border border-white/10 bg-[#111821] p-4 text-left hover:border-emerald-500/30 hover:bg-white/5"
+            >
+              <CalendarDays className="h-5 w-5 shrink-0 text-emerald-400" aria-hidden="true" />
+              <span>
+                <span className="block text-sm font-semibold text-white">Fixtures & schedule</span>
+                <span className="mt-1 block text-xs text-slate-400">View upcoming games and results</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={!primaryPlayer}
+              onClick={() =>
+                primaryPlayer &&
+                onOpenMarket('requests', primaryPlayer.leagueId, primaryPlayer.id)
+              }
+              className="flex min-h-16 items-center gap-3 rounded-xl border border-white/10 bg-[#111821] p-4 text-left hover:border-emerald-500/30 hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <ArrowLeftRight className="h-5 w-5 shrink-0 text-emerald-400" aria-hidden="true" />
+              <span>
+                <span className="block text-sm font-semibold text-white">Transfers & requests</span>
+                <span className="mt-1 block text-xs text-slate-400">Manage player moves and proposals</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={!primaryPlayer}
+              onClick={() =>
+                primaryPlayer && onOpenMarket('subs', primaryPlayer.leagueId, primaryPlayer.id)
+              }
+              className="flex min-h-16 items-center gap-3 rounded-xl border border-white/10 bg-[#111821] p-4 text-left hover:border-emerald-500/30 hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Users className="h-5 w-5 shrink-0 text-emerald-400" aria-hidden="true" />
+              <span>
+                <span className="block text-sm font-semibold text-white">Substitute requests</span>
+                <span className="mt-1 block text-xs text-slate-400">Browse and manage sub requests</span>
+              </span>
+            </button>
+          </div>
+
+          <div className="space-y-3">
+            {teams.length === 0 ? (
+              <div className="flex h-full min-h-40 flex-col justify-center rounded-xl border border-white/10 bg-[#111821] p-5">
+                <p className="text-sm font-semibold text-white">No team spaces linked yet</p>
+                <p className="mt-1 text-xs text-slate-400">
+                  Register for a program to unlock team chat, match RSVP, rides, and team payment tools.
+                </p>
+              </div>
+            ) : (
+              teams.map((team) => (
+                <article key={team.id} className="rounded-xl border border-white/10 bg-[#111821] p-4">
+                  <h3 className="truncate text-sm font-semibold text-white">{team.name}</h3>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onOpenTeam(team.id, 'locker')}
+                      className="rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/5"
+                    >
+                      Team space & RSVP
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenTeam(team.id, 'rides')}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/5"
+                    >
+                      <Car className="h-3.5 w-3.5" aria-hidden="true" /> Ride Hub
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenTeam(team.id, 'roster')}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/5"
+                    >
+                      <CircleDollarSign className="h-3.5 w-3.5" aria-hidden="true" /> Team fees & roster
+                    </button>
+                  </div>
+                </article>
+              ))
+            )}
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="account-registrations-title" className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 id="account-registrations-title" className="font-display text-xl font-bold text-white">
+              Your registrations
+            </h2>
+            <p className="mt-1 text-sm text-slate-400">Teams and player profiles linked to your account.</p>
+          </div>
+          {pendingRegistrations > 0 && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/25 bg-amber-400/10 px-3 py-1.5 text-xs font-semibold text-amber-200">
+              <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
+              {pendingRegistrations} profile{pendingRegistrations === 1 ? '' : 's'} need attention
+            </span>
+          )}
+        </div>
+
+        {players.length === 0 ? (
+          <div className="rounded-2xl border border-white/10 bg-[#111821] p-6 text-sm text-slate-400">
+            No player registrations are linked to this account yet. Register with this email address to see your teams, fixtures, and player stats here.
+          </div>
+        ) : (
+          <div className="grid gap-4 lg:grid-cols-2">
+            {players.map((player: Player) => {
+              const team = teams.find((entry) => entry.id === player.teamId);
+              const league = leagues.find((entry) => entry.id === player.leagueId);
+              const registrationComplete = player.registrationStatus === 'Complete';
+              const profileDraft = profileDrafts[player.id] || {
+                name: player.name,
+                position: player.position,
+                availableToSub: Boolean(player.availableToSub),
+              };
+              return (
+                <article key={player.id} className="rounded-2xl border border-white/10 bg-[#111821] p-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h3 className="truncate font-display text-lg font-bold text-white">{player.name}</h3>
+                      <p className="mt-1 truncate text-sm text-slate-400">
+                        {team?.name || 'Team not linked'} · {league?.name || 'League details unavailable'}
+                      </p>
+                    </div>
+                    <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                      registrationComplete && player.waiverSigned
+                        ? 'bg-emerald-500/10 text-emerald-300'
+                        : 'bg-amber-400/10 text-amber-200'
+                    }`}>
+                      {registrationComplete && player.waiverSigned ? 'Complete' : 'Action needed'}
+                    </span>
+                  </div>
+                  <div className="mt-4 grid grid-cols-2 gap-3 text-xs">
+                    <div className="rounded-lg bg-[#090D12] p-3">
+                      <span className="block text-slate-500">Position · Jersey</span>
+                      <span className="mt-1 block font-semibold text-white">
+                        {player.position}{player.jerseyNumber ? ` · #${player.jerseyNumber}` : ''}
+                      </span>
+                    </div>
+                    <div className="rounded-lg bg-[#090D12] p-3">
+                      <span className="block text-slate-500">Waiver</span>
+                      <span className={`mt-1 block font-semibold ${player.waiverSigned ? 'text-emerald-300' : 'text-amber-200'}`}>
+                        {player.waiverSigned ? 'Signed' : 'Pending'}
+                      </span>
+                    </div>
+                    <div className="rounded-lg bg-[#090D12] p-3">
+                      <span className="block text-slate-500">Games · Goals · Assists</span>
+                      <span className="mt-1 block font-semibold text-white">
+                        {player.gamesPlayed} · {player.goals} · {player.assists}
+                      </span>
+                    </div>
+                    <div className="rounded-lg bg-[#090D12] p-3">
+                      <span className="block text-slate-500">Amount paid</span>
+                      <span className="mt-1 block font-semibold text-white">
+                        {money.format(player.registrationPaidAmount || 0)}
+                      </span>
+                    </div>
+                  </div>
+                  {team && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenTeam(team.id)}
+                      className="mt-4 text-xs font-semibold text-emerald-300 hover:text-emerald-200"
+                    >
+                      Open team space <ArrowRight className="ml-1 inline h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                  {ownedPlayerIds.has(player.id) && (
+                    <form
+                      onSubmit={(event) => void handleProfileSave(event, player)}
+                      className="mt-5 space-y-3 border-t border-white/10 pt-4"
+                    >
+                      <div>
+                        <h4 className="text-sm font-semibold text-white">Edit player profile</h4>
+                        <p className="mt-1 text-xs text-slate-400">
+                          Update your display name, position, and substitute availability.
+                        </p>
+                      </div>
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <label className="text-xs font-medium text-slate-300">
+                          Player name
+                          <input
+                            required
+                            maxLength={80}
+                            value={profileDraft.name}
+                            onChange={(event) =>
+                              setProfileDrafts((current) => ({
+                                ...current,
+                                [player.id]: { ...profileDraft, name: event.target.value },
+                              }))
+                            }
+                            className="mt-1.5 min-h-10 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-sm text-white outline-none focus:border-emerald-400"
+                          />
+                        </label>
+                        <label className="text-xs font-medium text-slate-300">
+                          Position
+                          <select
+                            value={profileDraft.position}
+                            onChange={(event) =>
+                              setProfileDrafts((current) => ({
+                                ...current,
+                                [player.id]: {
+                                  ...profileDraft,
+                                  position: event.target.value as PlayerPosition,
+                                },
+                              }))
+                            }
+                            className="mt-1.5 min-h-10 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-sm text-white outline-none focus:border-emerald-400"
+                          >
+                            {(['GK', 'DEF', 'MID', 'FWD'] as const).map((position) => (
+                              <option key={position} value={position}>{position}</option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+                      <label className="flex items-center gap-2 text-xs text-slate-300">
+                        <input
+                          type="checkbox"
+                          checked={profileDraft.availableToSub}
+                          onChange={(event) =>
+                            setProfileDrafts((current) => ({
+                              ...current,
+                              [player.id]: {
+                                ...profileDraft,
+                                availableToSub: event.target.checked,
+                              },
+                            }))
+                          }
+                          className="h-4 w-4 accent-emerald-400"
+                        />
+                        Available to play as a substitute
+                      </label>
+                      {profileFeedback?.playerId === player.id && (
+                        <p
+                          role={profileFeedback.isError ? 'alert' : 'status'}
+                          className={`text-xs ${profileFeedback.isError ? 'text-rose-300' : 'text-emerald-300'}`}
+                        >
+                          {profileFeedback.message}
+                        </p>
+                      )}
+                      <button
+                        type="submit"
+                        disabled={savingPlayerId === player.id}
+                        className="min-h-9 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:cursor-wait disabled:opacity-50"
+                      >
+                        {savingPlayerId === player.id ? 'Saving…' : 'Save profile'}
+                      </button>
+                    </form>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      <section className="grid gap-6 lg:grid-cols-2">
+        <div className="space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-xl font-bold text-white">Upcoming matches</h2>
+              <p className="mt-1 text-sm text-slate-400">Your next scheduled fixtures.</p>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenSchedule}
+              className="text-xs font-semibold text-emerald-300 hover:text-emerald-200"
+            >
+              Full schedule
+            </button>
+          </div>
+          {upcomingMatches.length ? (
+            <ul className="space-y-2">{upcomingMatches.map((match) => renderMatch(match, false))}</ul>
+          ) : (
+            <p className="rounded-xl border border-white/10 bg-[#111821] p-4 text-sm text-slate-400">
+              No upcoming fixtures are scheduled for your teams.
+            </p>
+          )}
+        </div>
+
+        <div className="space-y-3">
+          <div>
+            <h2 className="font-display text-xl font-bold text-white">Recent results</h2>
+            <p className="mt-1 text-sm text-slate-400">Scores and match activity from your teams.</p>
+          </div>
+          {recentResults.length ? (
+            <ul className="space-y-2">{recentResults.map((match) => renderMatch(match, true))}</ul>
+          ) : (
+            <p className="rounded-xl border border-white/10 bg-[#111821] p-4 text-sm text-slate-400">
+              No completed matches are linked to your account yet.
+            </p>
+          )}
+        </div>
+      </section>
+
+      {waitlistEntries.length > 0 && (
+        <section aria-labelledby="account-waitlist-title" className="rounded-2xl border border-white/10 bg-[#111821] p-5">
+          <h2 id="account-waitlist-title" className="font-display text-lg font-bold text-white">
+            Waitlist entries
+          </h2>
+          <ul className="mt-3 space-y-2">
+            {waitlistEntries.map((entry) => (
+              <li key={entry.id} className="flex flex-wrap justify-between gap-2 text-sm">
+                <span className="text-slate-200">{db.leagues.find((league) => league.id === entry.leagueId)?.name || 'League details unavailable'}</span>
+                <span className="text-slate-400">{entry.entryType} · Submitted {formatMatchDate(entry.createdAt.slice(0, 10))}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <div className="flex items-center gap-2 text-xs text-slate-500">
+        <ShieldCheck className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+        Account email verified
+      </div>
+    </div>
+  );
+};

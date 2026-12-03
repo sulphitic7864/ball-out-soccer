@@ -8,6 +8,7 @@ import { TransferMarket } from './components/TransferMarket.tsx';
 import { Clubhouse } from './components/Clubhouse.tsx';
 import { AdminRefDashboard, type AdminSection } from './components/AdminRefDashboard.tsx';
 import { RegistrationModal } from './components/RegistrationModal.tsx';
+import { UserDashboard } from './components/UserDashboard.tsx';
 import { useAppAuth } from './auth/AuthProvider.tsx';
 
 function getRouteState(): {
@@ -40,6 +41,7 @@ function getRouteState(): {
   if (pathname === '/schedule') return { tab: 'hub', leagueType: 'All', adminSection: 'leagues' };
   if (pathname === '/teams') return { tab: 'clubhouse', leagueType: 'All', adminSection: 'leagues' };
   if (pathname === '/market') return { tab: 'market', leagueType: 'All', adminSection: 'leagues' };
+  if (pathname === '/dashboard') return { tab: 'account', leagueType: 'All', adminSection: 'leagues' };
   return {
     tab: 'leagues',
     leagueType:
@@ -64,6 +66,9 @@ export default function App() {
   >('board');
   const [selectedLeagueId, setSelectedLeagueId] = useState<string>('');
   const [selectedTeamId, setSelectedTeamId] = useState<string>('');
+  const [selectedClubhouseTab, setSelectedClubhouseTab] = useState<
+    'locker' | 'press' | 'honors' | 'opponent' | 'rides' | 'roster' | 'studio'
+  >('locker');
   const [activePlayerId, setActivePlayerId] = useState<string>('');
 
   const [regModalOpen, setRegModalOpen] = useState(false);
@@ -82,6 +87,7 @@ export default function App() {
       hub: '/schedule',
       market: '/market',
       clubhouse: '/teams',
+      account: '/dashboard',
       admin: '/admin',
     };
     const nextPath = routes[tab];
@@ -286,6 +292,7 @@ export default function App() {
           onSelectTab={navigateToTab}
           onSelectLeagueType={navigateToLeagueType}
           onNavigateToPartnerships={navigateToPartnerships}
+          onNavigateToDashboard={() => navigateToTab('account')}
           onOpenRegister={() => {
             setRegLeagueId(selectedLeagueId || db.leagues[0]?.id || '');
             setRegMode('team');
@@ -358,6 +365,7 @@ export default function App() {
             db={db}
             selectedTeamId={selectedTeamId}
             onSelectTeam={setSelectedTeamId}
+            initialSubTab={selectedClubhouseTab}
             activePlayerId={activePlayerId}
             onSelectActivePlayer={setActivePlayerId}
             onOpenSplitJoin={(code) => {
@@ -378,6 +386,34 @@ export default function App() {
               navigateToTab('market');
             }}
             onDatabaseUpdate={handleDatabaseUpdate}
+          />
+        )}
+
+        {activeTab === 'account' && (
+          <UserDashboard
+            db={db}
+            onDatabaseUpdate={handleDatabaseUpdate}
+            onOpenSchedule={() => navigateToTab('hub')}
+            onOpenTeam={(teamId, clubhouseTab = 'locker') => {
+              setSelectedClubhouseTab(clubhouseTab);
+              setSelectedTeamId(teamId);
+              const team = db.teams.find((entry) => entry.id === teamId);
+              const player =
+                db.players.find(
+                  (entry) =>
+                    entry.teamId === teamId &&
+                    entry.email.trim().toLowerCase() === auth.email?.trim().toLowerCase()
+                ) || db.players.find((entry) => entry.id === team?.captainId);
+              if (player) setActivePlayerId(player.id);
+              navigateToTab('clubhouse');
+            }}
+            onOpenMarket={(tab, leagueId, playerId) => {
+              if (leagueId) setSelectedLeagueId(leagueId);
+              if (playerId) setActivePlayerId(playerId);
+              setMarketSubTab(tab);
+              navigateToTab('market');
+            }}
+            onBrowsePrograms={() => navigateToLeagueType('All')}
           />
         )}
 

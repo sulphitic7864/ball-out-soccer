@@ -35,6 +35,7 @@ interface ClubhouseProps {
   db: LeagueDatabase;
   selectedTeamId: string;
   onSelectTeam: (id: string) => void;
+  initialSubTab?: 'locker' | 'press' | 'honors' | 'opponent' | 'rides' | 'roster' | 'studio';
   activePlayerId: string;
   onSelectActivePlayer: (id: string) => void;
   onOpenSplitJoin: (splitCode: string) => void;
@@ -51,6 +52,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
   db,
   selectedTeamId,
   onSelectTeam,
+  initialSubTab = 'locker',
   activePlayerId,
   onSelectActivePlayer,
   onOpenSplitJoin,
@@ -59,7 +61,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
   onDatabaseUpdate,
 }) => {
   const auth = useAppAuth();
-  const [subTab, setSubTab] = useState<'locker' | 'press' | 'honors' | 'opponent' | 'rides' | 'roster' | 'studio'>('locker');
+  const [subTab, setSubTab] = useState(initialSubTab);
   const [copied, setCopied] = useState(false);
   const [inviteName, setInviteName] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
