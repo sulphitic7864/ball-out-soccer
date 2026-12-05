@@ -13,7 +13,7 @@ interface TopBarProps {
   onSelectTab: (tab: AppTab) => void;
   onSelectLeagueType: (type: 'All' | 'League' | 'Tournament') => void;
   onNavigateToPartnerships: () => void;
-  onOpenRegister: () => void;
+  onOpenLogin: () => void;
   onNavigateToDashboard: () => void;
 }
 
@@ -25,7 +25,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onSelectTab,
   onSelectLeagueType,
   onNavigateToPartnerships,
-  onOpenRegister,
+  onOpenLogin,
   onNavigateToDashboard,
 }) => {
   const auth = useAppAuth();
@@ -214,11 +214,11 @@ export const TopBar: React.FC<TopBarProps> = ({
           ) : (
             <button
               type="button"
-              onClick={onOpenRegister}
+              onClick={onOpenLogin}
               style={{ backgroundColor: brand.primaryColor }}
               className="min-h-[40px] rounded-lg px-4 py-2 text-sm font-semibold text-slate-950 hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Register
+              Login
             </button>
           )}
         </div>

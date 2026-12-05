@@ -5,6 +5,7 @@
 /.next/
 /out/
 /build/
+/dist/
 
 # Local deployment configuration
 /.vercel/
