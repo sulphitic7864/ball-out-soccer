@@ -315,6 +315,34 @@ async function ensureMariaDbSchema(pool: Pool): Promise<void> {
         FOREIGN KEY (user_id) REFERENCES ball_out_users(id) ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
   );
+  await pool.query(
+    `CREATE TABLE IF NOT EXISTS ball_out_password_resets (
+      user_id CHAR(36) NOT NULL PRIMARY KEY,
+      code_hash CHAR(64) NULL,
+      expires_at DATETIME NULL,
+      sent_at DATETIME NOT NULL,
+      attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+      reset_token_hash CHAR(64) NULL,
+      reset_token_expires_at DATETIME NULL,
+      CONSTRAINT fk_ball_out_password_resets_user
+        FOREIGN KEY (user_id) REFERENCES ball_out_users(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
+  );
+  const [passwordResetColumns] = await pool.query<RowDataPacket[]>(
+    `SELECT COLUMN_NAME FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE()
+       AND TABLE_NAME = 'ball_out_password_resets'
+       AND COLUMN_NAME IN ('reset_token_hash', 'reset_token_expires_at')`
+  );
+  const existingPasswordResetColumns = new Set(
+    passwordResetColumns.map((column) => String(column.COLUMN_NAME))
+  );
+  if (!existingPasswordResetColumns.has('reset_token_hash')) {
+    await pool.query('ALTER TABLE ball_out_password_resets ADD COLUMN reset_token_hash CHAR(64) NULL');
+  }
+  if (!existingPasswordResetColumns.has('reset_token_expires_at')) {
+    await pool.query('ALTER TABLE ball_out_password_resets ADD COLUMN reset_token_expires_at DATETIME NULL');
+  }
   const adminEmails = (process.env.ADMIN_EMAILS || '')
     .split(',')
     .map((email) => email.trim().toLowerCase())
@@ -962,6 +990,281 @@ export async function createApp() {
     } catch (error) {
       console.error('Unable to resend the account verification email.', error);
       return res.status(503).json({ error: 'Unable to resend a verification code right now. Please try again.' });
+    }
+  });
+
+  app.post('/api/auth/request-password-reset', async (req, res) => {
+    if (!MARIADB_CONFIGURED) {
+      return res.status(503).json({ error: 'Database authentication is not configured.' });
+    }
+    if (!isSmtpConfigured() && !LOCAL_EMAIL_VERIFICATION_FALLBACK) {
+      return res.status(503).json({ error: 'Password recovery email is not configured. Set the SMTP environment variables.' });
+    }
+    const normalizedEmail = String(req.body?.email || '').trim().toLowerCase();
+    if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      return res.status(400).json({ error: 'Enter a valid email address.' });
+    }
+
+    const genericMessage = 'If an account exists for this email, password reset instructions have been sent.';
+    const pool = getMariaDbPool();
+    let connection: PoolConnection | undefined;
+    let accountId: string | null = null;
+    let code: string | null = null;
+    let codeHash: string | null = null;
+    try {
+      connection = await pool.getConnection();
+      await connection.beginTransaction();
+      const [users] = await connection.execute<RowDataPacket[]>(
+        'SELECT id FROM ball_out_users WHERE email = ? LIMIT 1 FOR UPDATE',
+        [normalizedEmail]
+      );
+      if (users.length === 0) {
+        await connection.commit();
+        return res.json({ ok: true, message: genericMessage });
+      }
+
+      accountId = String((users[0] as RowDataPacket & { id: string }).id);
+      const [resetRows] = await connection.execute<RowDataPacket[]>(
+        `SELECT sent_at > DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 MINUTE) AS recently_sent
+         FROM ball_out_password_resets WHERE user_id = ? LIMIT 1`,
+        [accountId]
+      );
+      const reset = resetRows[0] as (RowDataPacket & { recently_sent: number }) | undefined;
+      if (reset && Number(reset.recently_sent)) {
+        await connection.commit();
+        return res.json({ ok: true, message: genericMessage });
+      }
+
+      code = String(randomInt(100000, 1000000));
+      codeHash = hashAuthValue(code);
+      await connection.execute(
+        `INSERT INTO ball_out_password_resets
+           (user_id, code_hash, expires_at, sent_at, attempts, reset_token_hash, reset_token_expires_at)
+         VALUES (?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 15 MINUTE), UTC_TIMESTAMP(), 0, NULL, NULL)
+         ON DUPLICATE KEY UPDATE
+           code_hash = VALUES(code_hash),
+           expires_at = VALUES(expires_at),
+           sent_at = VALUES(sent_at),
+           attempts = 0,
+           reset_token_hash = NULL,
+           reset_token_expires_at = NULL`,
+        [accountId, codeHash]
+      );
+      await connection.commit();
+    } catch (error) {
+      if (connection) {
+        try {
+          await connection.rollback();
+        } catch (rollbackError) {
+          console.error('Unable to roll back password reset preparation.', rollbackError);
+        }
+      }
+      console.error('Unable to prepare a password reset code.', error);
+      return res.status(503).json({ error: 'Unable to start password recovery right now. Please try again.' });
+    } finally {
+      connection?.release();
+    }
+
+    if (accountId && code) {
+      try {
+        if (isSmtpConfigured()) {
+          await sendAppEmail({
+            to: normalizedEmail,
+            subject: 'Reset your Ball Out Soccer password',
+            html: `<p>Your Ball Out Soccer password reset code is:</p><p style="font-size:24px;font-weight:bold;letter-spacing:6px">${code}</p><p>This code expires in 15 minutes. If you did not request a password reset, you can ignore this email.</p>`,
+          });
+        } else {
+          console.warn('Password reset email was not delivered. Using the local-development reset code below instead.');
+          console.info(`[LOCAL PASSWORD RESET CODE] ${normalizedEmail}: ${code}`);
+        }
+      } catch (error) {
+        console.error('Unable to deliver the password reset email.', error);
+        try {
+          await pool.execute(
+            `UPDATE ball_out_password_resets
+             SET code_hash = NULL, expires_at = NULL
+             WHERE user_id = ? AND code_hash = ?`,
+            [accountId, codeHash]
+          );
+        } catch (invalidateError) {
+          console.error('Unable to invalidate the undelivered password reset code.', invalidateError);
+        }
+        return res.status(502).json({ error: 'Could not send the password reset email. Please try again later.' });
+      }
+    }
+    return res.json({ ok: true, message: genericMessage });
+  });
+
+  app.post('/api/auth/verify-password-reset-code', async (req, res) => {
+    if (!MARIADB_CONFIGURED) {
+      return res.status(503).json({ error: 'Database authentication is not configured.' });
+    }
+    const normalizedEmail = String(req.body?.email || '').trim().toLowerCase();
+    const code = String(req.body?.code || '').trim();
+    if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      return res.status(400).json({ error: 'Enter a valid email address.' });
+    }
+    if (!/^\d{6}$/.test(code)) {
+      return res.status(400).json({ error: 'Enter the six-digit password reset code.' });
+    }
+
+    const pool = getMariaDbPool();
+    let connection: PoolConnection | undefined;
+    try {
+      connection = await pool.getConnection();
+      await connection.beginTransaction();
+      const [users] = await connection.execute<RowDataPacket[]>(
+        'SELECT id FROM ball_out_users WHERE email = ? LIMIT 1 FOR UPDATE',
+        [normalizedEmail]
+      );
+      const user = users[0] as (RowDataPacket & { id: string }) | undefined;
+      if (!user) {
+        await connection.commit();
+        return res.status(400).json({ error: 'That code is invalid or expired. Request a new one and try again.' });
+      }
+
+      const [resetRows] = await connection.execute<RowDataPacket[]>(
+        `SELECT code_hash, attempts, reset_token_hash,
+                expires_at > UTC_TIMESTAMP() AS code_is_valid
+         FROM ball_out_password_resets WHERE user_id = ? LIMIT 1 FOR UPDATE`,
+        [user.id]
+      );
+      const reset = resetRows[0] as
+        | (RowDataPacket & {
+            code_hash: string | null;
+            attempts: number;
+            reset_token_hash: string | null;
+            code_is_valid: number;
+          })
+        | undefined;
+      if (
+        !reset?.code_hash ||
+        reset.reset_token_hash ||
+        !Number(reset.code_is_valid) ||
+        Number(reset.attempts) >= 5
+      ) {
+        await connection.commit();
+        return res.status(400).json({ error: 'That code is invalid or expired. Request a new one and try again.' });
+      }
+
+      const providedHash = Buffer.from(hashAuthValue(code), 'hex');
+      const savedHash = Buffer.from(reset.code_hash, 'hex');
+      if (providedHash.length !== savedHash.length || !timingSafeEqual(providedHash, savedHash)) {
+        await connection.execute(
+          'UPDATE ball_out_password_resets SET attempts = attempts + 1 WHERE user_id = ?',
+          [user.id]
+        );
+        await connection.commit();
+        return res.status(400).json({ error: 'That code is invalid or expired. Request a new one and try again.' });
+      }
+
+      const resetToken = randomBytes(32).toString('base64url');
+      await connection.execute(
+        `UPDATE ball_out_password_resets
+         SET reset_token_hash = ?,
+             reset_token_expires_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 10 MINUTE)
+         WHERE user_id = ?`,
+        [hashAuthValue(resetToken), user.id]
+      );
+      await connection.commit();
+      return res.json({ ok: true, resetToken });
+    } catch (error) {
+      if (connection) {
+        try {
+          await connection.rollback();
+        } catch (rollbackError) {
+          console.error('Unable to roll back password reset code verification.', rollbackError);
+        }
+      }
+      console.error('Unable to verify the password reset code.', error);
+      return res.status(503).json({ error: 'Unable to verify the reset code right now. Please try again.' });
+    } finally {
+      connection?.release();
+    }
+  });
+
+  app.post('/api/auth/reset-password', async (req, res) => {
+    if (!MARIADB_CONFIGURED) {
+      return res.status(503).json({ error: 'Database authentication is not configured.' });
+    }
+    const normalizedEmail = String(req.body?.email || '').trim().toLowerCase();
+    const resetToken = String(req.body?.resetToken || '');
+    const password = String(req.body?.password || '');
+    const confirmPassword = String(req.body?.confirmPassword || '');
+    if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      return res.status(400).json({ error: 'Enter a valid email address.' });
+    }
+    if (!/^[A-Za-z0-9_-]{43}$/.test(resetToken)) {
+      return res.status(400).json({ error: 'Verify the emailed code before choosing a new password.' });
+    }
+    if (password.length < 12 || password.length > 128) {
+      return res.status(400).json({ error: 'Use a password between 12 and 128 characters.' });
+    }
+    if (password !== confirmPassword) {
+      return res.status(400).json({ error: 'The passwords do not match.' });
+    }
+
+    const pool = getMariaDbPool();
+    let connection: PoolConnection | undefined;
+    try {
+      connection = await pool.getConnection();
+      await connection.beginTransaction();
+      const [users] = await connection.execute<RowDataPacket[]>(
+        'SELECT id FROM ball_out_users WHERE email = ? LIMIT 1 FOR UPDATE',
+        [normalizedEmail]
+      );
+      const user = users[0] as (RowDataPacket & { id: string }) | undefined;
+      if (!user) {
+        await connection.commit();
+        return res.status(400).json({ error: 'Your reset session is invalid or expired. Request a new code and try again.' });
+      }
+
+      const [resetRows] = await connection.execute<RowDataPacket[]>(
+        `SELECT reset_token_hash,
+                reset_token_expires_at > UTC_TIMESTAMP() AS token_is_valid
+         FROM ball_out_password_resets WHERE user_id = ? LIMIT 1 FOR UPDATE`,
+        [user.id]
+      );
+      const reset = resetRows[0] as
+        | (RowDataPacket & { reset_token_hash: string | null; token_is_valid: number })
+        | undefined;
+      const providedHash = Buffer.from(hashAuthValue(resetToken), 'hex');
+      const savedHash = reset?.reset_token_hash
+        ? Buffer.from(reset.reset_token_hash, 'hex')
+        : Buffer.alloc(0);
+      if (
+        !reset?.reset_token_hash ||
+        !Number(reset.token_is_valid) ||
+        providedHash.length !== savedHash.length ||
+        !timingSafeEqual(providedHash, savedHash)
+      ) {
+        await connection.commit();
+        return res.status(400).json({ error: 'Your reset session is invalid or expired. Request a new code and try again.' });
+      }
+
+      const passwordHash = await hashPassword(password);
+      await connection.execute(
+        `UPDATE ball_out_users
+         SET password_hash = ?, login_failed_attempts = 0, login_locked_until = NULL
+         WHERE id = ?`,
+        [passwordHash, user.id]
+      );
+      await connection.execute('DELETE FROM ball_out_password_resets WHERE user_id = ?', [user.id]);
+      await connection.execute('DELETE FROM ball_out_auth_sessions WHERE user_id = ?', [user.id]);
+      await connection.commit();
+      return res.json({ ok: true, message: 'Your password has been updated. Sign in with your new password.' });
+    } catch (error) {
+      if (connection) {
+        try {
+          await connection.rollback();
+        } catch (rollbackError) {
+          console.error('Unable to roll back the password reset transaction.', rollbackError);
+        }
+      }
+      console.error('Unable to reset the database account password.', error);
+      return res.status(503).json({ error: 'Unable to reset your password right now. Please try again.' });
+    } finally {
+      connection?.release();
     }
   });
 

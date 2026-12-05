@@ -33,6 +33,7 @@ interface AuthResponse {
   error?: string;
   verificationRequired?: boolean;
   signInRequired?: boolean;
+  resetToken?: string;
 }
 
 const AuthContext = createContext<AuthState>({
@@ -51,7 +52,13 @@ const AuthContext = createContext<AuthState>({
   openRegister: () => undefined,
 });
 
-type AuthDialogMode = 'sign-in' | 'register' | 'verify';
+type AuthDialogMode =
+  | 'sign-in'
+  | 'register'
+  | 'verify'
+  | 'forgot-password'
+  | 'verify-reset-code'
+  | 'set-new-password';
 
 async function postAuthRequest(path: string, body: Record<string, string>): Promise<AuthResponse> {
   let response: Response;
@@ -98,6 +105,10 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
   const [password, setPassword] = useState('');
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [verificationCode, setVerificationCode] = useState('');
+  const [resetCode, setResetCode] = useState('');
+  const [resetToken, setResetToken] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [confirmPasswordVisible, setConfirmPasswordVisible] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -129,6 +140,10 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
   const openSignIn = useCallback(() => {
     setDialogMode('sign-in');
     setPasswordVisible(false);
+    setResetCode('');
+    setResetToken('');
+    setConfirmPassword('');
+    setConfirmPasswordVisible(false);
     setMessage('');
     setError('');
     setDialogOpen(true);
@@ -137,6 +152,10 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
   const openRegister = useCallback(() => {
     setDialogMode('register');
     setPasswordVisible(false);
+    setResetCode('');
+    setResetToken('');
+    setConfirmPassword('');
+    setConfirmPasswordVisible(false);
     setMessage('');
     setError('');
     setDialogOpen(true);
@@ -182,6 +201,10 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
     setMessage('');
     setPassword('');
     setVerificationCode('');
+    setResetCode('');
+    setResetToken('');
+    setConfirmPassword('');
+    setConfirmPasswordVisible(false);
   };
 
   const handleSubmit = async (event: React.FormEvent) => {
@@ -211,6 +234,50 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
         setDialogOpen(false);
         setPassword('');
         setVerificationCode('');
+      } else if (dialogMode === 'forgot-password') {
+        const result = await postAuthRequest('/api/auth/request-password-reset', {
+          email: email.trim().toLowerCase(),
+        });
+        setEmail(email.trim().toLowerCase());
+        setPassword('');
+        setResetCode('');
+        setResetToken('');
+        setConfirmPassword('');
+        setConfirmPasswordVisible(false);
+        setDialogMode('verify-reset-code');
+        setMessage(result.message || 'If an account exists for this email, password reset instructions have been sent.');
+      } else if (dialogMode === 'verify-reset-code') {
+        const result = await postAuthRequest('/api/auth/verify-password-reset-code', {
+          email: email.trim().toLowerCase(),
+          code: resetCode.trim(),
+        });
+        if (!result.resetToken) {
+          throw new Error('The reset code was verified, but a reset session could not be created. Request a new code.');
+        }
+        setResetToken(result.resetToken);
+        setResetCode('');
+        setPassword('');
+        setConfirmPassword('');
+        setConfirmPasswordVisible(false);
+        setDialogMode('set-new-password');
+        setMessage('Code verified. Choose and confirm your new password.');
+      } else if (dialogMode === 'set-new-password') {
+        if (password !== confirmPassword) {
+          throw new Error('The passwords do not match.');
+        }
+        const result = await postAuthRequest('/api/auth/reset-password', {
+          email: email.trim().toLowerCase(),
+          resetToken,
+          password,
+          confirmPassword,
+        });
+        setDialogMode('sign-in');
+        setPassword('');
+        setConfirmPassword('');
+        setConfirmPasswordVisible(false);
+        setResetToken('');
+        setPasswordVisible(false);
+        setMessage(result.message || 'Your password has been updated. Sign in with your new password.');
       } else {
         await signIn(email, password);
         setDialogOpen(false);
@@ -306,10 +373,30 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
             <div className="mb-5 flex items-start justify-between gap-4">
               <div>
                 <h2 id="account-dialog-title" className="font-display text-xl font-bold text-white">
-                  {user ? 'Your account' : dialogMode === 'register' ? 'Create account' : dialogMode === 'verify' ? 'Verify your email' : 'Sign in'}
+                  {user
+                    ? 'Your account'
+                    : dialogMode === 'register'
+                      ? 'Create account'
+                      : dialogMode === 'verify'
+                        ? 'Verify your email'
+                        : dialogMode === 'forgot-password'
+                          ? 'Forgot password'
+                          : dialogMode === 'verify-reset-code'
+                            ? 'Verify reset code'
+                            : dialogMode === 'set-new-password'
+                              ? 'Choose a new password'
+                              : 'Sign in'}
                 </h2>
                 <p className="mt-1 text-sm text-slate-400">
-                  {user ? user.email : 'Ball Out Soccer account'}
+                  {user
+                    ? user.email
+                    : dialogMode === 'forgot-password'
+                      ? 'We’ll email a reset code if an account exists.'
+                      : dialogMode === 'verify-reset-code'
+                        ? 'Enter the code sent to your email to continue.'
+                        : dialogMode === 'set-new-password'
+                          ? 'Your code is verified. Set and confirm your new password.'
+                          : 'Ball Out Soccer account'}
                 </p>
               </div>
               <button
@@ -345,19 +432,25 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
                       required
                       value={email}
                       onChange={(event) => setEmail(event.target.value)}
-                      readOnly={dialogMode === 'verify'}
+                      readOnly={
+                        dialogMode === 'verify' ||
+                        dialogMode === 'verify-reset-code' ||
+                        dialogMode === 'set-new-password'
+                      }
                       className="mt-1.5 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2.5 text-white outline-none focus:border-emerald-400"
                     />
                   </label>
-                  {dialogMode !== 'verify' && (
+                  {(dialogMode === 'sign-in' ||
+                    dialogMode === 'register' ||
+                    dialogMode === 'set-new-password') && (
                     <label className="block text-sm text-slate-300">
-                      Password
+                      {dialogMode === 'set-new-password' ? 'New password' : 'Password'}
                       <div className="relative mt-1.5">
                         <input
                           type={passwordVisible ? 'text' : 'password'}
-                          autoComplete={dialogMode === 'register' ? 'new-password' : 'current-password'}
+                          autoComplete={dialogMode === 'sign-in' ? 'current-password' : 'new-password'}
                           required
-                          minLength={dialogMode === 'register' ? 12 : undefined}
+                          minLength={dialogMode === 'register' || dialogMode === 'set-new-password' ? 12 : undefined}
                           value={password}
                           onChange={(event) => setPassword(event.target.value)}
                           className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2.5 pr-11 text-white outline-none focus:border-emerald-400"
@@ -376,14 +469,43 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
                           )}
                         </button>
                       </div>
-                      {dialogMode === 'register' && (
+                      {(dialogMode === 'register' || dialogMode === 'set-new-password') && (
                         <span className="mt-1 block text-xs text-slate-500">Use at least 12 characters.</span>
                       )}
                     </label>
                   )}
-                  {dialogMode === 'verify' && (
+                  {dialogMode === 'set-new-password' && (
                     <label className="block text-sm text-slate-300">
-                      Six-digit code
+                      Confirm new password
+                      <div className="relative mt-1.5">
+                        <input
+                          type={confirmPasswordVisible ? 'text' : 'password'}
+                          autoComplete="new-password"
+                          required
+                          minLength={12}
+                          value={confirmPassword}
+                          onChange={(event) => setConfirmPassword(event.target.value)}
+                          className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2.5 pr-11 text-white outline-none focus:border-emerald-400"
+                        />
+                        <button
+                          type="button"
+                          aria-label={confirmPasswordVisible ? 'Hide confirmed password' : 'Show confirmed password'}
+                          aria-pressed={confirmPasswordVisible}
+                          onClick={() => setConfirmPasswordVisible((visible) => !visible)}
+                          className="absolute inset-y-0 right-0 inline-flex w-10 items-center justify-center rounded-r-lg text-slate-400 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400 cursor-pointer"
+                        >
+                          {confirmPasswordVisible ? (
+                            <EyeOff className="h-4 w-4" aria-hidden="true" />
+                          ) : (
+                            <Eye className="h-4 w-4" aria-hidden="true" />
+                          )}
+                        </button>
+                      </div>
+                    </label>
+                  )}
+                  {(dialogMode === 'verify' || dialogMode === 'verify-reset-code') && (
+                    <label className="block text-sm text-slate-300">
+                      {dialogMode === 'verify' ? 'Six-digit verification code' : 'Six-digit password reset code'}
                       <input
                         type="text"
                         inputMode="numeric"
@@ -391,8 +513,12 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
                         pattern="[0-9]{6}"
                         maxLength={6}
                         required
-                        value={verificationCode}
-                        onChange={(event) => setVerificationCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                        value={dialogMode === 'verify' ? verificationCode : resetCode}
+                        onChange={(event) => {
+                          const code = event.target.value.replace(/\D/g, '').slice(0, 6);
+                          if (dialogMode === 'verify') setVerificationCode(code);
+                          else setResetCode(code);
+                        }}
                         className="mt-1.5 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2.5 tracking-[0.3em] text-white outline-none focus:border-emerald-400"
                       />
                     </label>
@@ -402,9 +528,21 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
                   <button
                     type="submit"
                     disabled={busy || !isLoaded}
-                    className="w-full rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                    className="w-full rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
                   >
-                    {busy ? 'Please wait…' : dialogMode === 'register' ? 'Create account' : dialogMode === 'verify' ? 'Verify and sign in' : 'Sign in'}
+                    {busy
+                      ? 'Please wait…'
+                      : dialogMode === 'register'
+                        ? 'Create account'
+                        : dialogMode === 'verify'
+                          ? 'Verify and sign in'
+                          : dialogMode === 'forgot-password'
+                            ? 'Send reset code'
+                            : dialogMode === 'verify-reset-code'
+                              ? 'Verify code'
+                              : dialogMode === 'set-new-password'
+                                ? 'Update password'
+                                : 'Sign in'}
                   </button>
                 </form>
 
@@ -432,19 +570,68 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
                         Back to sign in
                       </button>
                     </>
-                  ) : (
+                  ) :
+                  dialogMode === 'forgot-password' ||
+                  dialogMode === 'verify-reset-code' ||
+                  dialogMode === 'set-new-password' ? (
                     <button
                       type="button"
                       onClick={() => {
-                        setDialogMode(dialogMode === 'register' ? 'sign-in' : 'register');
+                        setDialogMode('sign-in');
+                        setPassword('');
+                        setConfirmPassword('');
+                        setConfirmPasswordVisible(false);
+                        setResetCode('');
+                        setResetToken('');
                         setPasswordVisible(false);
                         setError('');
                         setMessage('');
                       }}
-                      className="text-emerald-300 hover:text-emerald-200"
+                      className="text-slate-400 hover:text-white cursor-pointer"
                     >
-                      {dialogMode === 'register' ? 'Already have an account? Sign in' : 'Create an account'}
+                      Back to sign in
                     </button>
+                  ) : dialogMode === 'register' ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDialogMode('sign-in');
+                        setPasswordVisible(false);
+                        setError('');
+                        setMessage('');
+                      }}
+                      className="text-emerald-300 hover:text-emerald-200 cursor-pointer"
+                    >
+                      Already have an account? Sign in
+                    </button>
+                  ) : (
+                    <div className="flex w-full items-center justify-between gap-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDialogMode('register');
+                          setPasswordVisible(false);
+                          setError('');
+                          setMessage('');
+                        }}
+                        className="text-emerald-300 hover:text-emerald-200 cursor-pointer"
+                      >
+                        Create an account
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDialogMode('forgot-password');
+                          setPassword('');
+                          setPasswordVisible(false);
+                          setError('');
+                          setMessage('');
+                        }}
+                        className="text-slate-400 hover:text-white cursor-pointer"
+                      >
+                        Forgot password?
+                      </button>
+                    </div>
                   )}
                 </div>
               </>
