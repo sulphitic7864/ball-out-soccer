@@ -83,9 +83,11 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
     splitCode?: string;
     registrationStatus?: 'Pending Payment' | 'Complete';
     teamRegistrationStatus?: 'Pending Payment' | 'Complete';
+    teamConfirmed?: boolean;
     pendingAmount?: number;
     friendInvite?: FreeAgentFriendInvite;
     requiresCardSetup?: boolean;
+    checkoutUrl?: string;
   } | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -232,6 +234,40 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
     }
   };
 
+  const pendingSplitPlayerFees = matchedSplitTeam
+    ? db.players
+        .filter(
+          (player) =>
+            player.teamId === matchedSplitTeam.id &&
+            player.registrationStatus === 'Pending Payment'
+        )
+        .reduce((total, player) => {
+          const expectedShare =
+            matchedSplitTeam.paymentMode === 'full' && player.isCaptain
+              ? matchedSplitTeam.totalFee
+              : matchedSplitTeam.totalFee / Math.max(1, matchedSplitTeam.splitTargetPlayers);
+          return total + Math.max(0, expectedShare - (player.registrationPaidAmount || 0));
+        }, 0)
+    : 0;
+  const pendingSplitInviteFees = matchedSplitTeam
+    ? db.teamInvites
+        .filter(
+          (invite) =>
+            invite.teamId === matchedSplitTeam.id &&
+            invite.source === 'program-registration' &&
+            (invite.status === 'Pending' || invite.status === 'Payment Pending')
+        )
+        .reduce((total, invite) => total + Math.max(0, invite.feeDue || 0), 0)
+    : 0;
+  const unallocatedSplitFee = matchedSplitTeam
+    ? Math.max(
+        0,
+        matchedSplitTeam.totalFee -
+          matchedSplitTeam.amountPaid -
+          pendingSplitPlayerFees -
+          pendingSplitInviteFees
+      )
+    : 0;
   const checkoutAmountDue =
     mode === 'team'
       ? 0
@@ -240,7 +276,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
         ? matchedSplitTeam.amountPaid >= matchedSplitTeam.totalFee
           ? 0
           : Math.min(
-              Math.max(0, matchedSplitTeam.totalFee - matchedSplitTeam.amountPaid),
+              unallocatedSplitFee,
               Math.round((matchedSplitTeam.totalFee / Math.max(1, matchedSplitTeam.splitTargetPlayers)) * 100) /
                 100
             )
@@ -331,37 +367,41 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
         });
         const data = await res.json();
         if (!res.ok) {
-          if (data.db && data.team && data.checkoutUrl) {
+          if (data.db && data.team && data.captain) {
             onDatabaseUpdate(data.db);
             setSuccessResult({
               title: `${data.team.name} — Team saved`,
               subtitle: data.error || 'Team created, but invitation email delivery needs attention.',
               teamId: data.team.id,
-              requiresCardSetup: true,
+              splitCode: data.team.splitPayCode,
+              registrationStatus: data.captain.registrationStatus,
+              teamRegistrationStatus: data.team.registrationStatus,
+              teamConfirmed: data.team.isConfirmed,
+              requiresCardSetup: Boolean(data.checkoutUrl),
+              checkoutUrl: data.checkoutUrl || undefined,
             });
             return;
           }
           throw new Error(data.error || 'Team registration failed');
         }
         onDatabaseUpdate(data.db);
-        if (data.checkoutUrl) {
-          window.location.assign(data.checkoutUrl);
-          return;
-        }
         const capStatus: 'Pending Payment' | 'Complete' = data.captain.registrationStatus || 'Pending Payment';
         const teamStatus: 'Pending Payment' | 'Complete' = data.team.registrationStatus || 'Pending Payment';
         setSuccessResult({
           title: `${data.team.name} — Team created`,
           subtitle:
             data.team.totalFee > 0
-              ? `Your team is saved. Complete card setup to authorize the remaining team balance to be collected when the season starts. Invited players will receive a secure payment link.`
+              ? `Your team is created. Share the invite code now so players can join and pay their shares. The team stays unconfirmed until the full fee is received and the roster minimum is met. Set up the captain card to cover any remaining balance at season start.`
               : `Your team is registered with no team balance due.`,
           teamId: data.team.id,
           playerId: data.captain.id,
           splitCode: data.team.splitPayCode,
           registrationStatus: capStatus,
           teamRegistrationStatus: teamStatus,
-          pendingAmount: checkoutAmountDue,
+          teamConfirmed: data.team.isConfirmed,
+          pendingAmount: 0,
+          requiresCardSetup: Boolean(data.checkoutUrl),
+          checkoutUrl: data.checkoutUrl || undefined,
         });
       } else if (mode === 'split') {
         const token = await auth.getToken();
@@ -387,6 +427,10 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
           }
           throw new Error(data.error || 'Split-pay join failed');
         }
+        if (data.checkoutUrl) {
+          window.location.assign(data.checkoutUrl);
+          return;
+        }
         onDatabaseUpdate(data.db);
         const pStatus: 'Pending Payment' | 'Complete' = data.player.registrationStatus || 'Pending Payment';
         const tStatus: 'Pending Payment' | 'Complete' = data.team.registrationStatus || 'Pending Payment';
@@ -403,12 +447,17 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
               : data.paidShare === 0
               ? `Team Paid in Full ($0 Free Join)! Registration Complete${data.autoFlippedCoEd ? ' (Co-Ed 4M/7F Auto-Flip activated!)' : ''}.`
               : `Your even team split ($${formatMoney(data.paidShare)}) is paid — player registration is Complete${
-                  tStatus === 'Complete' ? ' (Team Paid in Full & Complete!)' : ''
+                  data.team.isConfirmed
+                    ? ' The team is confirmed.'
+                    : tStatus === 'Complete'
+                    ? ' The team fee is paid; confirmation is pending the league roster minimum.'
+                    : ''
                 }.${data.autoFlippedCoEd ? ' (Co-Ed 4M/7F Auto-Flip activated!)' : ''}`,
           teamId: data.team.id,
           playerId: data.player.id,
           registrationStatus: pStatus,
           teamRegistrationStatus: tStatus,
+          teamConfirmed: data.team.isConfirmed,
           pendingAmount: checkoutAmountDue,
         });
       } else {
@@ -568,6 +617,16 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                   </span>
                 )}
               </div>
+              {successResult.teamRegistrationStatus && (
+                <p className="mt-3 text-xs text-slate-300">
+                  Team confirmation:{' '}
+                  <span className={successResult.teamConfirmed ? 'font-semibold text-emerald-300' : 'font-semibold text-amber-300'}>
+                    {successResult.teamConfirmed ? 'Confirmed' : 'Pending'}
+                  </span>
+                  {!successResult.teamConfirmed &&
+                    ' — confirmation requires the full team fee and the league minimum roster.'}
+                </p>
+              )}
 
               {successResult.registrationStatus === 'Pending Payment' &&
                 successResult.playerId &&
@@ -598,6 +657,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                                   subtitle: `Payment of $${formatMoney(prev.pendingAmount || 0)} processed! Registration is now Complete.`,
                                   registrationStatus: 'Complete',
                                   teamRegistrationStatus: d.team.registrationStatus,
+                                  teamConfirmed: d.team.isConfirmed,
                                 }
                               : null
                           );
@@ -667,8 +727,11 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
               {successResult.splitCode && (
                 <div className="mt-4 pt-4 border-t border-emerald-500/20 space-y-2">
                   <p className="text-xs font-medium text-slate-300">
-                    Shareable Split-Pay Link (Code:{' '}
+                    Team invite code — share now (Code:{' '}
                     <span className="font-mono-num text-amber-400">{successResult.splitCode}</span>)
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    The invite link is available as soon as the team is created. The team remains pending until its full fee is paid and the league roster minimum is met.
                   </p>
                   <div className="flex items-center gap-2">
                     <input
@@ -708,6 +771,10 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                   type="button"
                   onClick={async () => {
                     if (successResult.requiresCardSetup) {
+                      if (successResult.checkoutUrl) {
+                        window.location.assign(successResult.checkoutUrl);
+                        return;
+                      }
                       try {
                         const token = await auth.getToken();
                         if (!token) throw new Error('Sign in again before setting up your card.');
@@ -905,9 +972,9 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                         <span className="text-emerald-400">
                           {matchedSplitTeam.amountPaid >= matchedSplitTeam.totalFee
                             ? '$0 Free Join (Team Paid in Full)'
-                            : `Split Share: $${Math.round(
-                                matchedSplitTeam.totalFee / matchedSplitTeam.splitTargetPlayers
-                              )}`}
+                            : matchedSplitTeam.paymentMode === 'full'
+                            ? 'No player fee (captain covers team fee)'
+                            : `Split Share: $${formatMoney(checkoutAmountDue)}`}
                         </span>
                       </span>
                       <span className="font-mono-num text-slate-300">
@@ -916,6 +983,16 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                           ? ` · ${splitEvaluation.maleCount}/${splitEvaluation.maleCap}M · ${splitEvaluation.femaleCount}/${splitEvaluation.femaleCap}F`
                           : ''}
                       </span>
+                    </div>
+                    {matchedSplitTeam.paymentMode !== 'full' &&
+                      matchedSplitTeam.amountPaid < matchedSplitTeam.totalFee &&
+                      unallocatedSplitFee <= 0 && (
+                        <div className="pt-1 text-amber-200">
+                          The remaining team fee is already assigned to pending players or invitations.
+                        </div>
+                      )}
+                    <div className="text-[11px] text-slate-400">
+                      Team status: {matchedSplitTeam.isConfirmed ? 'Confirmed' : 'Pending payment or roster minimum.'}
                     </div>
                     {splitEvaluation.shouldAutoFlipTo4M7F && (
                       <div className="text-amber-300 font-medium">

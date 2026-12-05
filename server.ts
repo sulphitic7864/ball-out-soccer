@@ -263,6 +263,18 @@ function normalizeLeagueDatabase(state: LeagueDatabase): LeagueDatabase {
       ),
     };
   });
+  state.teams = (state.teams || []).map((team) => {
+    const league = state.leagues.find((entry) => entry.id === team.leagueId);
+    if (!league) return team;
+    const minimumRoster = Math.max(1, league.minPlayersToConfirm || 1);
+    const rosterCount = (state.players || []).filter((player) => player.teamId === team.id).length;
+    const totalFee = Math.max(0, Number(team.totalFee) || 0);
+    const amountPaid = Math.max(0, Number(team.amountPaid) || 0);
+    return {
+      ...team,
+      isConfirmed: rosterCount >= minimumRoster && amountPaid >= totalFee,
+    };
+  });
   state.stripeProcessedEventIds = state.stripeProcessedEventIds || [];
   return state;
 }
@@ -707,9 +719,37 @@ export async function createApp() {
     }
     return stripe;
   };
-  const setTeamConfirmation = (team: Team, league: League) => {
+  const teamMeetsMinimumRoster = (team: Team, league: League) => {
     const rosterCount = db.players.filter((player) => player.teamId === team.id).length;
-    team.isConfirmed = rosterCount >= Math.max(1, league.minPlayersToConfirm || 1);
+    return rosterCount >= Math.max(1, league.minPlayersToConfirm || 1);
+  };
+  const setTeamConfirmation = (team: Team, league: League) => {
+    team.isConfirmed =
+      teamMeetsMinimumRoster(team, league) &&
+      Math.max(0, Number(team.amountPaid) || 0) >= Math.max(0, Number(team.totalFee) || 0);
+  };
+  const teamUnallocatedFee = (team: Team) => {
+    const pendingPlayerShares = db.players
+      .filter((player) => player.teamId === team.id && player.registrationStatus === 'Pending Payment')
+      .reduce((total, player) => {
+        const expectedShare =
+          team.paymentMode === 'full' && player.isCaptain
+            ? team.totalFee
+            : Math.round((team.totalFee / Math.max(1, team.splitTargetPlayers)) * 100) / 100;
+        return total + Math.max(0, expectedShare - (player.registrationPaidAmount || 0));
+      }, 0);
+    const pendingInviteShares = db.teamInvites
+      .filter(
+        (invite) =>
+          invite.teamId === team.id &&
+          invite.source === 'program-registration' &&
+          (invite.status === 'Pending' || invite.status === 'Payment Pending')
+      )
+      .reduce((total, invite) => total + Math.max(0, invite.feeDue || 0), 0);
+    return Math.max(
+      0,
+      Math.round((team.totalFee - team.amountPaid - pendingPlayerShares - pendingInviteShares) * 100) / 100
+    );
   };
   const remainingTeamGames = (teamId: string, leagueId: string) =>
     db.matches.filter(
@@ -1346,7 +1386,7 @@ export async function createApp() {
                   team.leagueCreditBalance = (team.leagueCreditBalance || 0) + paidAmount;
                 }
               } else {
-                team.amountPaid += paidAmount;
+                team.amountPaid = Math.min(team.totalFee, team.amountPaid + paidAmount);
                 team.registrationStatus =
                   team.amountPaid >= team.totalFee ? 'Complete' : 'Pending Payment';
                 if (team.registrationStatus === 'Complete') team.registrationCompletedAt = nowIso;
@@ -1800,7 +1840,7 @@ export async function createApp() {
     const chargeResults: Array<{ teamId: string; teamName: string; status: string; amount?: number; error?: string }> = [];
     for (const team of db.teams.filter((entry) => entry.leagueId === league.id)) {
       setTeamConfirmation(team, league);
-      if (!team.isConfirmed) {
+      if (!teamMeetsMinimumRoster(team, league)) {
         chargeResults.push({ teamId: team.id, teamName: team.name, status: 'below-minimum-roster' });
         continue;
       }
@@ -1843,6 +1883,7 @@ export async function createApp() {
         team.seasonFeeSettled = true;
         team.registrationStatus = 'Complete';
         team.registrationCompletedAt = new Date().toISOString();
+        setTeamConfirmation(team, league);
         const captain = db.players.find((player) => player.id === team.captainId);
         if (captain) {
           captain.registrationPaidAmount = amountDue;
@@ -3168,7 +3209,6 @@ export async function createApp() {
     }
     newTeam.stripeCustomerId = stripeCustomerId;
     newTeam.captainSetupSessionId = captainSetupSessionId;
-    setTeamConfirmation(newTeam, league);
 
     const splitShare = Math.round((totalFee / targetPlayers) * 100) / 100;
     let unallocatedFee = totalFee;
@@ -3195,6 +3235,7 @@ export async function createApp() {
 
     db.teams.push(newTeam);
     db.players.push(newCaptain);
+    setTeamConfirmation(newTeam, league);
     db.teamInvites.unshift(...createdInvites);
     if (discount > 0 && promoCode?.trim()) {
       const promo = db.promoCodes.find(
@@ -3281,16 +3322,43 @@ export async function createApp() {
     if (playerEmail.trim().toLowerCase() !== identity.email) {
       return res.status(403).json({ error: 'Player email must match your verified account email.' });
     }
-    if (team.stripeCustomerId || team.isConfirmed === false) {
-      return res.status(409).json({ error: 'This team uses paid roster invitations. Join through the emailed invitation instead.' });
-    }
     if (!waiverSigned || !waiverSignatureName?.trim()) {
       return res.status(400).json({ error: 'Digital liability waiver signature is required' });
     }
 
     const incomingGender: 'Male' | 'Female' = gender === 'Female' ? 'Female' : 'Male';
     const rosterPlayers = db.players.filter((p) => p.teamId === team.id);
-    const evalRes = evaluateTeamRosterAddition(team, league, rosterPlayers, incomingGender);
+    if (db.players.some((player) => player.email.trim().toLowerCase() === identity.email)) {
+      return res.status(409).json({ error: 'This account already has a player profile. Use that profile or contact the team captain.' });
+    }
+    const pendingTeamInvites = db.teamInvites.filter(
+      (invite) =>
+        invite.teamId === team.id &&
+        (invite.status === 'Pending' || invite.status === 'Payment Pending')
+    );
+    if (pendingTeamInvites.some(
+      (invite) => invite.invitedEmail?.trim().toLowerCase() === identity.email
+    )) {
+      return res.status(409).json({ error: 'You already have a pending invitation to this team. Open it from your account dashboard to continue.' });
+    }
+    const rosterCap = Math.min(team.rosterLimit || league.rosterMaxCap || 11, league.rosterMaxCap || 22);
+    const captain = rosterPlayers.find((player) => player.isCaptain) || rosterPlayers[0];
+    const reservedRoster = captain
+      ? pendingTeamInvites.map((invite, index) => ({
+          ...captain,
+          id: `pending_split_invite_${index}`,
+          gender: invite.invitedGender,
+        }))
+      : [];
+    if (rosterPlayers.length + reservedRoster.length >= rosterCap) {
+      return res.status(409).json({ error: 'This team has no open roster spots.' });
+    }
+    const evalRes = evaluateTeamRosterAddition(
+      team,
+      league,
+      [...rosterPlayers, ...reservedRoster],
+      incomingGender
+    );
     if (!evalRes.allowed) {
       return res.status(400).json({ error: evalRes.reason, standbyRecommended: evalRes.standbyRecommended });
     }
@@ -3302,7 +3370,69 @@ export async function createApp() {
 
     const isPaidInFull = team.amountPaid >= team.totalFee;
     const rawShare = Math.round((team.totalFee / Math.max(1, team.splitTargetPlayers)) * 100) / 100;
-    const expectedShare = isPaidInFull ? 0 : Math.min(Math.max(0, team.totalFee - team.amountPaid), rawShare);
+    const expectedShare =
+      isPaidInFull || team.paymentMode === 'full'
+        ? 0
+        : Math.min(teamUnallocatedFee(team), rawShare);
+    if (!isPaidInFull && team.paymentMode !== 'full' && expectedShare <= 0) {
+      return res.status(409).json({
+        error: 'All remaining team-fee shares are already assigned to pending players or invitations.',
+      });
+    }
+
+    if (team.stripeCustomerId && expectedShare > 0) {
+      const paymentClient = requireStripe(res);
+      if (!paymentClient) return;
+      const invite: TeamInvite = {
+        id: uid('inv'),
+        teamId: team.id,
+        teamName: team.name,
+        leagueId: team.leagueId,
+        leagueName: league.name,
+        invitedName: playerName.trim(),
+        invitedEmail: identity.email,
+        invitedGender: incomingGender,
+        position: position || 'MID',
+        isPaidInFullFreeJoin: false,
+        status: 'Payment Pending',
+        createdAt: new Date().toISOString(),
+        source: 'program-registration',
+        feeDue: expectedShare,
+      };
+      try {
+        const session = await paymentClient.checkout.sessions.create({
+          mode: 'payment',
+          customer_email: identity.email,
+          allowed_payment_method_types: ['card'],
+          line_items: [
+            {
+              quantity: 1,
+              price_data: {
+                currency: (process.env.STRIPE_CURRENCY || 'cad').toLowerCase(),
+                unit_amount: Math.round(expectedShare * 100),
+                product_data: { name: `${team.name} team registration share` },
+              },
+            },
+          ],
+          metadata: {
+            purpose: 'roster_invite_payment',
+            teamInviteId: invite.id,
+            teamId: team.id,
+          },
+          success_url: `${appBaseUrl()}/programs?invitePayment=success`,
+          cancel_url: `${appBaseUrl()}/programs?invitePayment=cancelled`,
+        });
+        if (!session.url) throw new Error('Stripe did not return a payment URL.');
+        invite.checkoutSessionId = session.id;
+        db.teamInvites.unshift(invite);
+        saveDatabase(db);
+        return res.json({ checkoutUrl: session.url, db, team, invite, amountDue: expectedShare });
+      } catch (error) {
+        console.error(`Unable to create split-pay checkout for team ${team.id}.`, error);
+        return res.status(502).json({ error: 'Could not start secure checkout. Please try again.' });
+      }
+    }
+
     const isPaymentDone = isPaidInFull || expectedShare === 0 || paymentProcessed === true;
     const splitShare = isPaymentDone ? expectedShare : 0;
     team.amountPaid = Math.min(team.totalFee, Math.round((team.amountPaid + splitShare) * 100) / 100);
@@ -3349,6 +3479,7 @@ export async function createApp() {
     };
     db.players.push(newPlayer);
     markTeamRosterChanged(team, nowIso);
+    setTeamConfirmation(team, league);
     saveDatabase(db);
     res.json({
       db,
@@ -3509,6 +3640,7 @@ export async function createApp() {
       registrationCompletedAt: isPaymentDone ? nowIso : undefined,
     };
     db.players.push(newPlayer);
+    setTeamConfirmation(houseTeam, league);
     if (!isNewHouseTeam) markTeamRosterChanged(houseTeam, nowIso);
     db.doneDeals.unshift({
       id: uid('dd'),
@@ -3725,6 +3857,7 @@ export async function createApp() {
 
     db.players.push(friendPlayer);
     if (!createdTargetTeam) markTeamRosterChanged(targetTeam, nowIso);
+    setTeamConfirmation(targetTeam, league);
     db.doneDeals.unshift({
       id: uid('dd'),
       leagueId: league.id,
@@ -3771,6 +3904,7 @@ export async function createApp() {
       team.registrationStatus = 'Complete';
       team.registrationCompletedAt = team.registrationCompletedAt || nowIso;
     }
+    setTeamConfirmation(team, league);
 
     saveDatabase(db);
     res.json({ db, player, team });
@@ -4150,6 +4284,8 @@ export async function createApp() {
   app.post('/api/teams/:id/captain-contribution', (req, res) => {
     const team = db.teams.find((entry) => entry.id === req.params.id);
     if (!team) return res.status(404).json({ error: 'Team not found.' });
+    const league = db.leagues.find((entry) => entry.id === team.leagueId);
+    if (!league) return res.status(404).json({ error: 'League not found.' });
     const { playerId, amount } = req.body as { playerId: string; amount: number };
     const captain = db.players.find(
       (player) => player.id === playerId && player.teamId === team.id && player.isCaptain
@@ -4169,6 +4305,7 @@ export async function createApp() {
       team.registrationStatus = 'Complete';
       team.registrationCompletedAt = team.registrationCompletedAt || new Date().toISOString();
     }
+    setTeamConfirmation(team, league);
     saveDatabase(db);
     res.json(db);
   });
@@ -4528,6 +4665,8 @@ export async function createApp() {
     } else {
       team.registrationStatus = 'Pending Payment';
     }
+    const league = db.leagues.find((entry) => entry.id === team.leagueId);
+    if (league) setTeamConfirmation(team, league);
     saveDatabase(db);
     res.json(db);
   });
