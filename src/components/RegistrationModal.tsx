@@ -513,10 +513,10 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
         <div className="flex shrink-0 items-start justify-between gap-4 border-b border-white/10 pb-3 sm:pb-4">
           <div>
             <h2 className="font-display text-xl font-bold text-white tracking-tight sm:text-2xl">
-              Registration, Split-Pay & Early-Bird Waitlist
+              Create or Join a Team
             </h2>
             <p className="mt-0.5 hidden text-sm text-slate-400 sm:block">
-              Enter a full squad, join via split-pay link, sign up solo, or reserve an early-bird waitlist spot.
+              Create a team first, then share its join link so teammates can join and split the fee.
             </p>
           </div>
           <button
@@ -739,8 +739,8 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
             {/* Registration Mode Selector */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-xl bg-[#090D12] p-1.5 border border-white/10">
               {[
-                { id: 'team' as const, label: 'Full Team', icon: <Users className="h-3.5 w-3.5" /> },
-                { id: 'split' as const, label: 'Split-Pay Link', icon: <Link2 className="h-3.5 w-3.5" /> },
+                { id: 'team' as const, label: 'Create Full Team', icon: <Users className="h-3.5 w-3.5" /> },
+                { id: 'split' as const, label: 'Join Existing Team', icon: <Link2 className="h-3.5 w-3.5" /> },
                 { id: 'solo' as const, label: 'Solo Agent', icon: <UserPlus className="h-3.5 w-3.5" /> },
                 { id: 'waitlist' as const, label: 'Early-Bird List', icon: <BookmarkCheck className="h-3.5 w-3.5" /> },
               ].map((opt) => (
@@ -866,13 +866,16 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
             ) : (
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                  Team Split-Pay / Friend Invite Code
+                  Existing Team Code or Join Link
                 </label>
+                <p className="mb-2 text-[11px] text-slate-400">
+                  The team captain must create the full team first and share its code or link with you. This option joins that existing team; it does not create a new team.
+                </p>
                 <div className="flex gap-2">
                   <input
                     type="text"
                     required
-                    placeholder="e.g. METR77 or APEX77"
+                    placeholder="Enter the code shared by the captain"
                     value={splitCode}
                     onChange={(e) => setSplitCode(e.target.value.toUpperCase())}
                     className="w-full rounded-lg border border-white/10 bg-[#090D12] px-3 py-2.5 text-sm font-mono text-white placeholder:text-slate-500"

@@ -165,9 +165,18 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
   );
 
   if (!league || !activePlayer || !activeTeam) {
+    const emptyFeatures = [
+      { id: 'board' as const, label: 'Transfer Market', detail: 'Self-listing and player transfer listings become available when a team and player are registered.' },
+      { id: 'roster' as const, label: 'Roster Invites', detail: 'Open roster spots appear after teams post available positions.' },
+      { id: 'requests' as const, label: 'Swaps & 4-Game Loans', detail: 'Transfer proposals require registered teams, eligible players, and an open transfer window.' },
+      { id: 'subs' as const, label: 'Emergency Sub Board', detail: 'Sub requests require a team and an upcoming regular-season match.' },
+      { id: 'deals' as const, label: 'Done Deals', detail: 'Completed transfers and sub claims will appear here.' },
+      { id: 'news' as const, label: 'Division News & Polls', detail: 'League news and polls become available after a league is published.' },
+    ];
     return (
       <div className="mx-auto max-w-4xl px-4 sm:px-6 py-16 pb-24">
-        <div className="rounded-2xl border border-white/10 bg-[#111821] p-8 sm:p-10 text-center space-y-4">
+        <div className="rounded-2xl border border-white/10 bg-[#111821] p-8 sm:p-10 space-y-5">
+          <div className="text-center space-y-4">
           <ArrowLeftRight className="h-10 w-10 text-emerald-400 mx-auto" />
           <h1 className="font-display text-3xl font-bold text-white">
             Transfer Market &amp; Emergency Sub Board Standby
@@ -177,6 +186,28 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
               ? 'No active leagues are running yet. Check back when leagues open to access 1-for-1 swaps, 4-game loans, and emergency sub requests.'
               : `${league.name} has ${leagueTeams.length} registered squad(s). Once squads and players register, players can list for swaps, 4-game loans, and sub cover here.`}
           </p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {emptyFeatures.map((feature) => (
+              <button
+                key={feature.id}
+                type="button"
+                onClick={() => {
+                  setMarketTab(feature.id);
+                  setFeedback({ type: 'err', msg: feature.detail });
+                }}
+                className="rounded-xl border border-white/10 bg-[#090D12] p-4 text-left hover:border-emerald-500/40 hover:bg-white/5 cursor-pointer"
+              >
+                <span className="block text-sm font-semibold text-white">{feature.label}</span>
+                <span className="mt-1 block text-xs text-slate-400">{feature.detail}</span>
+              </button>
+            ))}
+          </div>
+          {feedback && (
+            <p role="status" className="rounded-lg border border-amber-400/25 bg-amber-400/5 px-4 py-3 text-xs text-amber-200">
+              {feedback.msg}
+            </p>
+          )}
         </div>
       </div>
     );
@@ -204,6 +235,35 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
     setOfferedPlayerId(myRoster[0]?.id || '');
     setProposalNote('');
     setFeedback(null);
+  };
+
+  const moveBlockedReason = () => {
+    if (!transferWindowOpen) {
+      return `The transfer window is currently closed. It opens in week ${league.transferWindowOpenWeek ?? 1} and closes after week ${transferDeadline}.`;
+    }
+    if (!activePlayer.isCaptain && !isStrugglingTeam) {
+      return 'Only a team captain can initiate moves unless the team qualifies for the 8th–10th place lifeline.';
+    }
+    if (!activePlayer.isCaptain && !teamLifelineCooldown.unlocked) {
+      return `The struggling-team lifeline is on cooldown (${teamLifelineCooldown.label}).`;
+    }
+    return 'This move is not currently eligible. Check the transfer window and team/player eligibility.';
+  };
+
+  const requestSwap = (teamId?: string, playerId?: string) => {
+    if (!canInitiateMove) {
+      setFeedback({ type: 'err', msg: moveBlockedReason() });
+      return;
+    }
+    openSwapProposal(teamId, playerId);
+  };
+
+  const requestLoan = (teamId?: string, playerId?: string) => {
+    if (!canInitiateMove) {
+      setFeedback({ type: 'err', msg: moveBlockedReason() });
+      return;
+    }
+    openLoanProposal(teamId, playerId);
   };
 
   const openLoanProposal = (prefLendingTeamId?: string, prefLoanPlayerId?: string) => {
@@ -417,6 +477,10 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
 
   const handlePostSub = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (league.isPlayoffsActive) {
+      setFeedback({ type: 'err', msg: 'Emergency sub requests are unavailable during cash-prize playoffs.' });
+      return;
+    }
     const matchIdToUse = subMatchId || myUpcomingMatches[0]?.id;
     if (!matchIdToUse) {
       setFeedback({ type: 'err', msg: 'No upcoming regular-season match found for your team.' });
@@ -556,18 +620,21 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
             ) : (
               <button
                 type="button"
-                disabled={!playerCooldown.unlocked || Boolean(activePlayer.activeLoanId)}
                 onClick={() => {
+                  if (activePlayer.activeLoanId) {
+                    setFeedback({ type: 'err', msg: 'Players on an active 4-game loan cannot be listed until the loan ends.' });
+                    return;
+                  }
+                  if (!playerCooldown.unlocked) {
+                    setFeedback({ type: 'err', msg: `Self-listing is available after the market cooldown (${playerCooldown.label}).` });
+                    return;
+                  }
                   setListPos(activePlayer.position);
                   setShowListForm((prev) => !prev);
                 }}
-                className="min-h-[44px] rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                className="min-h-[44px] rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 cursor-pointer"
               >
-                {activePlayer.activeLoanId
-                  ? 'Locked on 4-Game Loan'
-                  : playerCooldown.unlocked
-                  ? 'List Myself for Transfer / Loan'
-                  : `Self-List Locked (${playerCooldown.label})`}
+                List Myself for Transfer / Loan
               </button>
             )}
           </div>
@@ -616,9 +683,8 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <button
               type="button"
-              disabled={!canInitiateMove}
-              onClick={() => openSwapProposal()}
-              className="min-h-[42px] rounded-lg border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              onClick={() => requestSwap()}
+              className="min-h-[42px] rounded-lg border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/10 cursor-pointer"
             >
               {isStrugglingTeam && !activePlayer.isCaptain
                 ? 'Request Reinforcement (Swap)'
@@ -626,9 +692,8 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
             </button>
             <button
               type="button"
-              disabled={!canInitiateMove}
-              onClick={() => openLoanProposal()}
-              className="min-h-[42px] rounded-lg bg-amber-400 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-300 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              onClick={() => requestLoan()}
+              className="min-h-[42px] rounded-lg bg-amber-400 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-300 cursor-pointer"
             >
               {isStrugglingTeam && !activePlayer.isCaptain
                 ? 'Request Reinforcement (4-Game Loan)'
@@ -863,9 +928,23 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
                 <p className="text-xs text-emerald-300">Posted roster fee: ${opening.fee} · {gamesRemaining} games remain</p>
               )}
               {openingTeam?.stripeCustomerId ? (
-                <p className="rounded-lg border border-white/10 bg-[#090D12] p-3 text-xs text-slate-300">
-                  This team fills open spots through secure email invitations. Contact {openingTeam.captainName} to invite your email address.
-                </p>
+                <div className="space-y-2">
+                  <p className="rounded-lg border border-white/10 bg-[#090D12] p-3 text-xs text-slate-300">
+                    This team fills open spots through secure email invitations. Contact {openingTeam.captainName} to invite your email address.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFeedback({
+                        type: 'err',
+                        msg: `This spot requires a secure invitation from ${openingTeam.captainName}. Contact the captain with the email on your verified account.`,
+                      })
+                    }
+                    className="w-full rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/5 cursor-pointer"
+                  >
+                    Request Secure Invitation
+                  </button>
+                </div>
               ) : replacementOpeningId === opening.id ? (
                 <form onSubmit={handleReplacementJoin} className="space-y-2 border-t border-white/10 pt-3">
                   <input
@@ -977,22 +1056,33 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
                   <div className="flex items-center gap-2 pt-3 border-t border-white/10">
                     <button
                       type="button"
-                      disabled={isOwnTeam || !canInitiateMove || listing.mode === '4-Game Loan'}
-                      onClick={() => openSwapProposal(pl.teamId, pl.id)}
-                      className="flex-1 min-h-[40px] rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/10 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                      onClick={() => {
+                        if (isOwnTeam) {
+                          setFeedback({ type: 'err', msg: 'You cannot propose a move for a player on your own team.' });
+                        } else if (listing.mode === '4-Game Loan') {
+                          setFeedback({ type: 'err', msg: 'This player is listed for a 4-game loan, not a swap.' });
+                        } else {
+                          requestSwap(pl.teamId, pl.id);
+                        }
+                      }}
+                      className="flex-1 min-h-[40px] rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/10 cursor-pointer"
                     >
                       1-for-1 Swap
                     </button>
                     <button
                       type="button"
-                      disabled={
-                        isOwnTeam ||
-                        !canInitiateMove ||
-                        listing.mode === 'Swap Transfer' ||
-                        pl.loansUsedThisSeason >= 1
-                      }
-                      onClick={() => openLoanProposal(pl.teamId, pl.id)}
-                      className="flex-1 min-h-[40px] rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-300 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                      onClick={() => {
+                        if (isOwnTeam) {
+                          setFeedback({ type: 'err', msg: 'You cannot propose a move for a player on your own team.' });
+                        } else if (listing.mode === 'Swap Transfer') {
+                          setFeedback({ type: 'err', msg: 'This player is listed for a swap, not a 4-game loan.' });
+                        } else if (pl.loansUsedThisSeason >= 1) {
+                          setFeedback({ type: 'err', msg: `${pl.name} has already used the season loan limit.` });
+                        } else {
+                          requestLoan(pl.teamId, pl.id);
+                        }
+                      }}
+                      className="flex-1 min-h-[40px] rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-300 cursor-pointer"
                     >
                       {pl.loansUsedThisSeason >= 1 ? 'Loan Limit Used' : '4-Game Loan'}
                     </button>
@@ -1267,15 +1357,14 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
               </h2>
             </div>
             <p className="text-xs text-slate-400 leading-relaxed">
-              For single-game emergency coverage when RSVPs drop below full strength. Automatically disabled during cash-prize playoffs to prevent ringers.
+              For single-game emergency coverage when RSVPs drop below full strength. The server checks match and playoff eligibility when you post.
             </p>
-
-            {league.isPlayoffsActive ? (
-              <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-xs text-rose-300">
-                Playoffs Active: Single-game sub requests are locked during cash-prize playoff rounds.
-              </div>
-            ) : (
-              <form onSubmit={handlePostSub} className="space-y-3">
+            {league.isPlayoffsActive && (
+              <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-xs text-rose-300">
+                Playoffs are active. You can open the request form, but the server will not accept a new sub request until playoffs end.
+              </p>
+            )}
+            <form onSubmit={handlePostSub} className="space-y-3">
                 <div>
                   <label className="block text-[11px] text-slate-400 mb-1">
                     Upcoming Match ({activeTeam.name})
@@ -1328,13 +1417,12 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
 
                 <button
                   type="submit"
-                  disabled={busy || myUpcomingMatches.length === 0}
+                  disabled={busy}
                   className="w-full min-h-[42px] rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40 cursor-pointer"
                 >
                   Post 1-Click Sub Request
                 </button>
               </form>
-            )}
           </div>
 
           <div className="lg:col-span-7 space-y-3">
@@ -1377,8 +1465,14 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
                   {sub.status === 'Open' && (
                     <button
                       type="button"
-                      disabled={busy || sub.teamId === activeTeam.id}
-                      onClick={() => handleClaimSub(sub.id)}
+                      disabled={busy}
+                      onClick={() => {
+                        if (sub.teamId === activeTeam.id) {
+                          setFeedback({ type: 'err', msg: 'You are already on this team roster and cannot claim its sub spot.' });
+                          return;
+                        }
+                        handleClaimSub(sub.id);
+                      }}
                       className="min-h-[42px] shrink-0 rounded-lg bg-amber-400 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-300 disabled:opacity-40 cursor-pointer"
                     >
                       {sub.teamId === activeTeam.id ? 'Your Team Post' : 'Claim Sub Spot'}

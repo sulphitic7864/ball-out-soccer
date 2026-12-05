@@ -134,9 +134,19 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
 
   if (!team || !league || !actingPlayer) {
     const firstLeague = db.leagues[0];
+    const clubhouseFeatures = [
+      { label: 'Locker Room', description: 'Team chat, direct messages, RSVP, polls, and player awards.' },
+      { label: 'Press Room', description: 'Team news, match interviews, and league updates.' },
+      { label: 'Honors & Stats', description: 'Player records, awards, and season achievements.' },
+      { label: 'Opponent Lobby', description: 'Matchday chat and coordination with the opposing team.' },
+      { label: 'Ride Hub', description: 'Post or accept matchday rides and coordinate pickups.' },
+      { label: 'Roster & Fees', description: 'Manage teammates, invitations, roster openings, and team fees.' },
+      { label: 'Team Studio', description: 'Customize team identity, kits, lineup, and player cards.' },
+    ];
     return (
       <div className="mx-auto max-w-4xl px-4 sm:px-6 py-16">
-        <div className="rounded-2xl border border-white/10 bg-[#111821] p-8 sm:p-10 text-center space-y-5">
+        <div className="rounded-2xl border border-white/10 bg-[#111821] p-8 sm:p-10 space-y-5">
+          <div className="text-center space-y-5">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-400">
             <Shield className="h-6 w-6" />
           </div>
@@ -172,6 +182,36 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                 Free Agent (${firstLeague.entryFeeSolo})
               </button>
             </div>
+          )}
+          </div>
+          <div>
+            <h2 className="mb-3 text-center text-xs font-semibold uppercase tracking-wide text-slate-400">
+              Clubhouse Features
+            </h2>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {clubhouseFeatures.map((feature) => (
+                <button
+                  key={feature.label}
+                  type="button"
+                  onClick={() =>
+                    setStatusFeedback(
+                      firstLeague
+                        ? `${feature.label} is ready to use after you register or join a team in ${firstLeague.name}.`
+                        : `${feature.label} becomes available when an administrator publishes a league.`
+                    )
+                  }
+                  className="rounded-xl border border-white/10 bg-[#090D12] p-4 text-left hover:border-emerald-500/40 hover:bg-white/5 cursor-pointer"
+                >
+                  <span className="block text-sm font-semibold text-white">{feature.label}</span>
+                  <span className="mt-1 block text-xs text-slate-400">{feature.description}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+          {statusFeedback && (
+            <p role="status" className="rounded-lg border border-amber-400/25 bg-amber-400/5 px-4 py-3 text-center text-xs text-amber-200">
+              {statusFeedback}
+            </p>
           )}
         </div>
       </div>
@@ -487,8 +527,6 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
   const selectedRosterOpening =
     inviteableRosterOpenings.find((opening) => opening.id === rosterInviteOpeningId) ||
     inviteableRosterOpenings[0];
-  const canCaptainPostRosterRequest =
-    !team.stripeCustomerId || (auth.isSignedIn && auth.emailVerified);
   const incomingTeamInvites = db.teamInvites.filter(
     (invite) =>
       invite.status === 'Pending' &&
@@ -1534,8 +1572,11 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                     />
                     <button
                       type="button"
-                      disabled={actingPlayer.id === ride.riderPlayerId}
                       onClick={async () => {
+                        if (actingPlayer.id === ride.riderPlayerId) {
+                          setStatusFeedback('You cannot accept your own ride request. Another player can accept it.');
+                          return;
+                        }
                         try {
                           const res = await fetch(`/api/rides/${ride.id}/accept`, {
                             method: 'POST',
@@ -1554,7 +1595,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                           setStatusFeedback(error instanceof Error ? error.message : 'Could not accept this ride.');
                         }
                       }}
-                      className="min-h-[36px] rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                      className="min-h-[36px] rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 cursor-pointer"
                     >
                       {actingPlayer.id === ride.riderPlayerId ? 'Your Ride Request' : 'Accept Pickup'}
                     </button>
@@ -1817,10 +1858,15 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                   </form>
                 )}
 
-                {actingPlayer.isCaptain && balanceDue === 0 && openSlots > 0 && team.stripeCustomerId && !auth.configured && (
+                {actingPlayer.isCaptain && openSlots > 0 && balanceDue > 0 && (
+                  <p className="text-xs text-amber-200">
+                    The team balance must be paid before a roster request can be accepted. You can still submit the request to see the current requirements.
+                  </p>
+                )}
+                {actingPlayer.isCaptain && openSlots > 0 && team.stripeCustomerId && !auth.configured && (
                   <p className="text-xs text-amber-200">Secure sign-in is not configured for this team.</p>
                 )}
-                {actingPlayer.isCaptain && balanceDue === 0 && openSlots > 0 && team.stripeCustomerId && auth.configured && !auth.isSignedIn && (
+                {actingPlayer.isCaptain && openSlots > 0 && team.stripeCustomerId && auth.configured && !auth.isSignedIn && (
                   <div className="rounded-xl border border-amber-400/20 bg-amber-400/5 p-3 text-xs text-amber-100">
                     Sign in as the team captain to post a paid roster request.
                     <SignInButton mode="modal">
@@ -1830,13 +1876,13 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                     </SignInButton>
                   </div>
                 )}
-                {actingPlayer.isCaptain && balanceDue === 0 && openSlots > 0 && team.stripeCustomerId && auth.isSignedIn && !auth.emailVerified && (
+                {actingPlayer.isCaptain && openSlots > 0 && team.stripeCustomerId && auth.isSignedIn && !auth.emailVerified && (
                   <p className="text-xs text-amber-200">Verify the captain account email before posting roster requests.</p>
                 )}
-                {actingPlayer.isCaptain && balanceDue === 0 && openSlots > 0 && teamGamesRemaining < 4 && (
+                {actingPlayer.isCaptain && openSlots > 0 && teamGamesRemaining < 4 && (
                   <p className="text-xs text-amber-200">New roster requests require at least 4 scheduled games to remain.</p>
                 )}
-                {actingPlayer.isCaptain && balanceDue === 0 && openSlots > 0 && canCaptainPostRosterRequest && teamGamesRemaining >= 4 && (
+                {actingPlayer.isCaptain && openSlots > 0 && (
                   <form
                     onSubmit={async (event) => {
                       event.preventDefault();
@@ -1918,13 +1964,33 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                         <option>Female</option>
                       </select>
                     </div>
-                    <button type="submit" disabled={teamGamesRemaining < 4} className="w-full rounded-lg bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950 disabled:cursor-not-allowed disabled:opacity-50">
+                    <button type="submit" className="w-full rounded-lg bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950 cursor-pointer">
                       Post Roster Request
                     </button>
                     {teamGamesRemaining < 4 && (
                       <p className="text-[11px] text-amber-200">New roster requests close when fewer than 4 scheduled games remain.</p>
                     )}
                   </form>
+                )}
+                {actingPlayer.isCaptain && openSlots === 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setStatusFeedback('There are no unreserved roster spots available. An administrator must raise the team roster limit before more players can be requested.')
+                    }
+                    className="w-full rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/5 cursor-pointer"
+                  >
+                    Post Roster Request
+                  </button>
+                )}
+                {!actingPlayer.isCaptain && (
+                  <button
+                    type="button"
+                    onClick={() => setStatusFeedback('Only the team captain can post roster requests.')}
+                    className="w-full rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/5 cursor-pointer"
+                  >
+                    Post Roster Request
+                  </button>
                 )}
 
                 <div className="rounded-xl border border-white/10 bg-[#090D12] p-3 text-xs">
@@ -2168,7 +2234,6 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                         {!p.isCaptain && (
                           <button
                             type="button"
-                            disabled={p.gamesPlayed > 0}
                             title={
                               p.gamesPlayed > 0
                                 ? 'Only players who have not played this season can be released.'
@@ -2202,7 +2267,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                                 setStatusFeedback(data.error || 'Could not remove player');
                               }
                             }}
-                            className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                            className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20 cursor-pointer"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>

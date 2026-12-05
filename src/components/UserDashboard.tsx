@@ -303,12 +303,10 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
             </button>
             <button
               type="button"
-              disabled={!primaryPlayer}
               onClick={() =>
-                primaryPlayer &&
-                onOpenMarket('requests', primaryPlayer.leagueId, primaryPlayer.id)
+                onOpenMarket('requests', primaryPlayer?.leagueId, primaryPlayer?.id)
               }
-              className="flex min-h-16 items-center gap-3 rounded-xl border border-white/10 bg-[#111821] p-4 text-left hover:border-emerald-500/30 hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-50"
+              className="flex min-h-16 items-center gap-3 rounded-xl border border-white/10 bg-[#111821] p-4 text-left hover:border-emerald-500/30 hover:bg-white/5"
             >
               <ArrowLeftRight className="h-5 w-5 shrink-0 text-emerald-400" aria-hidden="true" />
               <span>
@@ -318,11 +316,10 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
             </button>
             <button
               type="button"
-              disabled={!primaryPlayer}
               onClick={() =>
-                primaryPlayer && onOpenMarket('subs', primaryPlayer.leagueId, primaryPlayer.id)
+                onOpenMarket('subs', primaryPlayer?.leagueId, primaryPlayer?.id)
               }
-              className="flex min-h-16 items-center gap-3 rounded-xl border border-white/10 bg-[#111821] p-4 text-left hover:border-emerald-500/30 hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-50"
+              className="flex min-h-16 items-center gap-3 rounded-xl border border-white/10 bg-[#111821] p-4 text-left hover:border-emerald-500/30 hover:bg-white/5"
             >
               <Users className="h-5 w-5 shrink-0 text-emerald-400" aria-hidden="true" />
               <span>

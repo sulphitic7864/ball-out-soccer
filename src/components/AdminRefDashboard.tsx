@@ -595,7 +595,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
         customPrizeText: lg.customPrizeText,
         imageUrl: lg.imageUrl,
         rosterMaxCap: lg.rosterMaxCap || 11,
-        minPlayersToConfirm: lg.minPlayersToConfirm || 7,
+        minPlayersToConfirm: lg.minPlayersToConfirm ?? 7,
         coedMaleCap: lg.coedMaleCap ?? 7,
         coedFemaleCap: lg.coedFemaleCap ?? 4,
         autoFlipEnabled: lg.autoFlipEnabled ?? false,
@@ -1097,8 +1097,8 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  if (!Number.isInteger(newLeagueMaxTeams) || newLeagueMaxTeams < 2 || newLeagueMaxTeams > 128) {
-                    setStatusMsg('Set competition capacity between 2 and 128 teams. The competition can still start with zero registered teams.');
+                  if (!Number.isInteger(newLeagueMaxTeams) || newLeagueMaxTeams < 0 || newLeagueMaxTeams > 128) {
+                    setStatusMsg('Set competition capacity between 0 and 128 teams. Increase capacity before accepting registrations.');
                     return;
                   }
                   if (
@@ -1112,6 +1112,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                   }
                   if (
                     newCompetitionStructure !== 'league-only' &&
+                    newLeagueMaxTeams >= 2 &&
                     (!Number.isInteger(newKnockoutTeamCount) ||
                       newKnockoutTeamCount < 2 ||
                       newKnockoutTeamCount > newLeagueMaxTeams)
@@ -1240,14 +1241,14 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                       <input
                         type="number"
                         min={2}
-                        max={newLeagueMaxTeams}
+                        max={Math.max(2, newLeagueMaxTeams)}
                         step={1}
                         value={newKnockoutTeamCount}
                         onChange={(e) => setNewKnockoutTeamCount(Number(e.target.value))}
                         className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs text-white"
                       />
                       <p className="mt-1 text-[10px] text-slate-500">
-                        Custom qualifier count; brackets add automatic byes when needed.
+                        Custom qualifier count; brackets add automatic byes when needed. Increase competition capacity to accept registrations.
                       </p>
                     </div>
                   )}
@@ -1419,7 +1420,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                     <label className="block text-[10px] text-slate-400 mb-1">Max Teams</label>
                     <input
                       type="number"
-                      min={2}
+                      min={0}
                       max={128}
                       step={1}
                       required
@@ -1436,19 +1437,22 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                       className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs font-mono-num text-white"
                     />
                     <p className="mt-1 text-[10px] text-slate-500">
-                      This is the signup capacity. You can publish with 0 teams registered; fixtures need 2 confirmed teams.
+                      Enter 0 to create an empty league. Set a capacity of at least 2 before accepting teams or generating fixtures.
                     </p>
                   </div>
                   <div>
                     <label className="block text-[10px] text-slate-400 mb-1">Players to Confirm</label>
                     <input
                       type="number"
-                      min={1}
+                      min={0}
                       max={11}
                       value={newLeagueMinPlayers}
-                      onChange={(e) => setNewLeagueMinPlayers(Math.max(1, Number(e.target.value) || 1))}
+                      onChange={(e) => setNewLeagueMinPlayers(Math.max(0, Number(e.target.value) || 0))}
                       className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs font-mono-num text-white"
                     />
+                    <p className="mt-1 text-[10px] text-slate-500">
+                      Enter 0 for no roster threshold; a registered team still needs its captain.
+                    </p>
                   </div>
                 </div>
 
@@ -2175,7 +2179,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                             <label className="block text-[10px] text-slate-400 mb-1">Max Teams</label>
                             <input
                               type="number"
-                              min={2}
+                              min={0}
                               max={128}
                               step={1}
                               required
@@ -2195,7 +2199,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                               className="w-full rounded-lg border border-white/15 bg-[#111821] px-2.5 py-1.5 font-mono-num text-white"
                             />
                             <p className="mt-1 text-[10px] text-slate-500">
-                              Capacity is at least 2; registered team count can be 0.
+                              Enter 0 for an empty league. Set at least 2 before accepting teams or generating fixtures.
                             </p>
                           </div>
                           <div>
@@ -2257,7 +2261,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                             <label className="block text-[10px] text-slate-400 mb-1">Players to Confirm</label>
                             <input
                               type="number"
-                              min={1}
+                              min={0}
                               max={Number(draft.rosterMaxCap ?? 11)}
                               value={Number(draft.minPlayersToConfirm ?? 7)}
                               onChange={(e) => updateLeagueDraftField(lg.id, 'minPlayersToConfirm', Number(e.target.value))}

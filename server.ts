@@ -251,11 +251,15 @@ function normalizeLeagueDatabase(state: LeagueDatabase): LeagueDatabase {
   state.leagues = (state.leagues || []).map((league) => {
     const defaultMinimum =
       league.format === '5v5' ? 5 : league.format === '6v6' ? 6 : league.format === '11v11' ? 11 : 7;
+    const storedMinimum = Number(league.minPlayersToConfirm);
     return {
       ...league,
       minPlayersToConfirm: Math.min(
-        Math.max(1, league.rosterMaxCap || 11),
-        Math.max(1, Math.floor(Number(league.minPlayersToConfirm) || defaultMinimum))
+        Math.max(0, league.rosterMaxCap || 11),
+        Math.max(
+          0,
+          Math.floor(Number.isFinite(storedMinimum) ? storedMinimum : defaultMinimum)
+        )
       ),
     };
   });
@@ -2105,11 +2109,13 @@ export async function createApp() {
     }
     const competitionStructure = body.competitionStructure ?? (body.leagueType === 'Tournament' ? 'knockout-only' : 'league-only');
     const maxTeams = Number(body.maxTeams ?? 10);
-    if (!Number.isInteger(maxTeams) || maxTeams < 2 || maxTeams > 128) {
-      return res.status(400).json({ error: 'Tournament and league capacity must be between 2 and 128 teams.' });
+    if (!Number.isInteger(maxTeams) || maxTeams < 0 || maxTeams > 128) {
+      return res.status(400).json({ error: 'Tournament and league capacity must be between 0 and 128 teams.' });
     }
-    const requestedKnockoutTeamCount = Number(body.knockoutTeamCount ?? Math.min(4, maxTeams));
-    if (competitionStructure !== 'league-only' && (
+    const requestedKnockoutTeamCount = Number(
+      body.knockoutTeamCount ?? Math.max(2, Math.min(4, maxTeams))
+    );
+    if (competitionStructure !== 'league-only' && maxTeams >= 2 && (
       !Number.isInteger(requestedKnockoutTeamCount) ||
       requestedKnockoutTeamCount < 2 ||
       requestedKnockoutTeamCount > 128 ||
@@ -2120,9 +2126,11 @@ export async function createApp() {
     const knockoutTeamCount =
       competitionStructure === 'league-only'
         ? Number.isInteger(requestedKnockoutTeamCount) && requestedKnockoutTeamCount >= 2
-          ? Math.min(requestedKnockoutTeamCount, maxTeams)
-          : Math.min(4, maxTeams)
-        : requestedKnockoutTeamCount;
+          ? Math.max(2, Math.min(requestedKnockoutTeamCount, maxTeams))
+          : Math.max(2, Math.min(4, maxTeams))
+        : maxTeams < 2
+          ? Math.max(2, requestedKnockoutTeamCount || 2)
+          : requestedKnockoutTeamCount;
     for (const [field, value] of [
       ['Team entry fee', body.entryFeeTeam],
       ['Solo entry fee', body.entryFeeSolo],
@@ -2180,15 +2188,18 @@ export async function createApp() {
         ? Number(body.entryFeeSolo)
         : 250;
     const rosterMaxCap = Math.max(5, Number(body.rosterMaxCap) || 11);
+    const defaultMinimum =
+      body.format === '5v5' ? 5 : body.format === '6v6' ? 6 : body.format === '11v11' ? 11 : 7;
+    const requestedMinimum =
+      body.minPlayersToConfirm === undefined
+        ? defaultMinimum
+        : Number(body.minPlayersToConfirm);
+    if (!Number.isInteger(requestedMinimum) || requestedMinimum < 0 || requestedMinimum > rosterMaxCap) {
+      return res.status(400).json({ error: `Minimum roster must be between 0 and ${rosterMaxCap} players.` });
+    }
     const minPlayersToConfirm = Math.min(
       rosterMaxCap,
-      Math.max(
-        1,
-        Math.floor(
-          Number(body.minPlayersToConfirm) ||
-            (body.format === '5v5' ? 5 : body.format === '6v6' ? 6 : body.format === '11v11' ? 11 : 7)
-        )
-      )
+      requestedMinimum
     );
     const transferWindowOpenWeek = Math.min(
       gameWeeks,
@@ -2274,9 +2285,9 @@ export async function createApp() {
     const updatedMaxTeams = Number(body.maxTeams ?? league.maxTeams);
     if (
       body.maxTeams !== undefined &&
-      (!Number.isInteger(updatedMaxTeams) || updatedMaxTeams < 2 || updatedMaxTeams > 128)
+      (!Number.isInteger(updatedMaxTeams) || updatedMaxTeams < 0 || updatedMaxTeams > 128)
     ) {
-      return res.status(400).json({ error: 'Tournament and league capacity must be between 2 and 128 teams.' });
+      return res.status(400).json({ error: 'Tournament and league capacity must be between 0 and 128 teams.' });
     }
     if (
       body.maxTeams !== undefined &&
@@ -2313,7 +2324,11 @@ export async function createApp() {
     }
     const existingCompetitionStructure = league.competitionStructure ?? (league.leagueType === 'Tournament' ? 'knockout-only' : 'league-only');
     const updatedCompetitionStructure = body.competitionStructure ?? existingCompetitionStructure;
-    const requestedKnockoutTeamCount = Number(body.knockoutTeamCount ?? league.knockoutTeamCount ?? Math.min(4, updatedMaxTeams));
+    const requestedKnockoutTeamCount = Number(
+      body.knockoutTeamCount ??
+        league.knockoutTeamCount ??
+        Math.max(2, Math.min(4, updatedMaxTeams))
+    );
     const hasKnockoutConfigurationChange =
       body.competitionStructure !== undefined ||
       body.knockoutTeamCount !== undefined ||
@@ -2323,6 +2338,7 @@ export async function createApp() {
     }
     if (
       updatedCompetitionStructure !== 'league-only' &&
+      updatedMaxTeams >= 2 &&
       hasKnockoutConfigurationChange &&
       (!Number.isInteger(requestedKnockoutTeamCount) ||
         requestedKnockoutTeamCount < 2 ||
@@ -2334,9 +2350,11 @@ export async function createApp() {
     const updatedKnockoutTeamCount =
       updatedCompetitionStructure === 'league-only'
         ? Number.isInteger(requestedKnockoutTeamCount) && requestedKnockoutTeamCount >= 2
-          ? Math.min(requestedKnockoutTeamCount, updatedMaxTeams)
-          : Math.min(4, updatedMaxTeams)
-        : requestedKnockoutTeamCount;
+          ? Math.max(2, Math.min(requestedKnockoutTeamCount, updatedMaxTeams))
+          : Math.max(2, Math.min(4, updatedMaxTeams))
+        : updatedMaxTeams < 2
+          ? Math.max(2, requestedKnockoutTeamCount || 2)
+          : requestedKnockoutTeamCount;
     const hasGeneratedMatches = db.matches.some((match) => match.leagueId === league.id);
     if (
       hasGeneratedMatches &&
@@ -2346,17 +2364,18 @@ export async function createApp() {
       return res.status(409).json({ error: 'Competition phases and bracket size cannot be changed after fixtures are generated.' });
     }
     const updatedRosterMax = Math.max(1, Math.floor(Number(body.rosterMaxCap ?? league.rosterMaxCap) || 11));
+    const defaultMinimum =
+      league.format === '5v5' ? 5 : league.format === '6v6' ? 6 : league.format === '11v11' ? 11 : 7;
     const requestedMinimum = Math.floor(
-      Number(body.minPlayersToConfirm ?? league.minPlayersToConfirm) ||
-        (league.format === '5v5' ? 5 : league.format === '6v6' ? 6 : league.format === '11v11' ? 11 : 7)
+      Number(body.minPlayersToConfirm ?? league.minPlayersToConfirm ?? defaultMinimum)
     );
     if (
       body.minPlayersToConfirm !== undefined &&
       (!Number.isInteger(Number(body.minPlayersToConfirm)) ||
-        Number(body.minPlayersToConfirm) < 1 ||
+        Number(body.minPlayersToConfirm) < 0 ||
         Number(body.minPlayersToConfirm) > updatedRosterMax)
     ) {
-      return res.status(400).json({ error: `Minimum roster must be between 1 and ${updatedRosterMax} players.` });
+      return res.status(400).json({ error: `Minimum roster must be between 0 and ${updatedRosterMax} players.` });
     }
     if (
       body.transferWindowOpenWeek !== undefined ||
@@ -3013,7 +3032,11 @@ export async function createApp() {
     }
     const existingCount = db.teams.filter((team) => team.leagueId === leagueId).length;
     if (existingCount >= league.maxTeams) {
-      return res.status(409).json({ error: 'League has reached maximum team capacity.' });
+      return res.status(409).json({
+        error: league.maxTeams === 0
+          ? 'This competition has a capacity of 0 teams. An administrator must increase capacity before team registration can open.'
+          : 'League has reached maximum team capacity.',
+      });
     }
 
     let discount = 0;
