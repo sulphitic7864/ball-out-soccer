@@ -5,6 +5,7 @@ export type PlayerPosition = 'GK' | 'DEF' | 'MID' | 'FWD';
 export type MarketMode = 'Swap Transfer' | '4-Game Loan' | 'Both';
 export type LeagueStatus = 'TESTING' | 'OPEN' | 'LIVE' | 'COMPLETED';
 export type LeagueType = 'League' | 'Tournament';
+export type RegistrationAudience = 'free-agents-only' | 'teams-and-free-agents';
 export type CompetitionStructure = 'league-only' | 'knockout-only' | 'league-and-knockout';
 export type RegistrationStatus = 'Pending Payment' | 'Complete';
 
@@ -48,6 +49,7 @@ export interface League {
   description?: string;
   rulesSummary?: string;
   leagueType: LeagueType;
+  registrationAudience?: RegistrationAudience;
   competitionStructure?: CompetitionStructure;
   knockoutTeamCount?: number;
   tournamentEventDates?: string[];

@@ -35,6 +35,7 @@ import type {
   LeagueFormat,
   LeagueStatus,
   LeagueType,
+  RegistrationAudience,
   Match,
   MatchEvent,
   Partner,
@@ -173,6 +174,8 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const [newLeagueDescription, setNewLeagueDescription] = useState('');
   const [newLeagueRules, setNewLeagueRules] = useState('');
   const [newLeagueType, setNewLeagueType] = useState<LeagueType>('League');
+  const [newLeagueRegistrationAudience, setNewLeagueRegistrationAudience] =
+    useState<RegistrationAudience>('teams-and-free-agents');
   const [newCompetitionStructure, setNewCompetitionStructure] = useState<CompetitionStructure>('league-only');
   const [newKnockoutTeamCount, setNewKnockoutTeamCount] = useState(4);
   const [newLeagueDay, setNewLeagueDay] = useState<League['dayOfWeek']>('Sunday');
@@ -661,6 +664,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
         description: lg.description || '',
         rulesSummary: lg.rulesSummary || '',
         leagueType: lg.leagueType,
+        registrationAudience: lg.registrationAudience || 'teams-and-free-agents',
         competitionStructure: lg.competitionStructure || (lg.leagueType === 'Tournament' ? 'knockout-only' : 'league-only'),
         knockoutTeamCount: lg.knockoutTeamCount ?? 4,
         tournamentEventDatesText: (lg.tournamentEventDates || []).join('\n'),
@@ -1230,6 +1234,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                       description: newLeagueDescription,
                       rulesSummary: newLeagueRules,
                       leagueType: newLeagueType,
+                      registrationAudience: newLeagueRegistrationAudience,
                       competitionStructure: newCompetitionStructure,
                       knockoutTeamCount: newKnockoutTeamCount,
                       tournamentEventDates: newTournamentEventDatesText
@@ -1283,7 +1288,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                 <h3 className="font-display text-xl font-bold text-white">
                   League &amp; Tournament Builder
                 </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                   <input
                     type="text"
                     required
@@ -1303,6 +1308,17 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                   >
                     <option value="League">Regular League</option>
                     <option value="Tournament">Tournament</option>
+                  </select>
+                  <select
+                    value={newLeagueRegistrationAudience}
+                    onChange={(e) =>
+                      setNewLeagueRegistrationAudience(e.target.value as RegistrationAudience)
+                    }
+                    aria-label="Who can register for this event"
+                    className="rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs text-white"
+                  >
+                    <option value="free-agents-only">Free Agents Only</option>
+                    <option value="teams-and-free-agents">Teams &amp; Free Agents</option>
                   </select>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2055,7 +2071,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                           </button>
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                           <div className="sm:col-span-2">
                             <label className="block text-[10px] text-slate-400 mb-1">
                               {String(draft.leagueType ?? lg.leagueType) === 'Tournament' ? 'Tournament Title' : 'League Title'}
@@ -2076,6 +2092,19 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                             >
                               <option value="League">Regular League</option>
                               <option value="Tournament">Tournament</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-slate-400 mb-1">Who Can Register</label>
+                            <select
+                              value={String(draft.registrationAudience ?? 'teams-and-free-agents')}
+                              onChange={(e) =>
+                                updateLeagueDraftField(lg.id, 'registrationAudience', e.target.value)
+                              }
+                              className="w-full rounded-lg border border-white/15 bg-[#111821] px-3 py-1.5 text-white"
+                            >
+                              <option value="free-agents-only">Free Agents Only</option>
+                              <option value="teams-and-free-agents">Teams &amp; Free Agents</option>
                             </select>
                           </div>
                         </div>

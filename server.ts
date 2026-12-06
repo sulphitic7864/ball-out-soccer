@@ -2699,6 +2699,13 @@ export async function createApp() {
     if (!body.name?.trim()) {
       return res.status(400).json({ error: 'League title is required' });
     }
+    if (
+      body.registrationAudience !== undefined &&
+      body.registrationAudience !== 'free-agents-only' &&
+      body.registrationAudience !== 'teams-and-free-agents'
+    ) {
+      return res.status(400).json({ error: 'Choose a valid event registration audience.' });
+    }
     if (body.division !== undefined && !['Male', 'Female', 'Co-Ed'].includes(body.division)) {
       return res.status(400).json({ error: 'Choose a valid league division.' });
     }
@@ -2820,6 +2827,7 @@ export async function createApp() {
       description: body.description || '',
       rulesSummary: body.rulesSummary || '',
       leagueType: body.leagueType || 'League',
+      registrationAudience: body.registrationAudience || 'teams-and-free-agents',
       competitionStructure,
       knockoutTeamCount,
       status: body.status || 'TESTING',
@@ -2881,6 +2889,13 @@ export async function createApp() {
       venueFields?: string[];
       entryFeeDeposit?: number;
     };
+    if (
+      body.registrationAudience !== undefined &&
+      body.registrationAudience !== 'free-agents-only' &&
+      body.registrationAudience !== 'teams-and-free-agents'
+    ) {
+      return res.status(400).json({ error: 'Choose a valid event registration audience.' });
+    }
     const updatedGameWeeks = Number(body.gameWeeks ?? league.gameWeeks);
     const updatedMaxTeams = Number(body.maxTeams ?? league.maxTeams);
     if (
@@ -3540,8 +3555,17 @@ export async function createApp() {
     ) {
       return res.status(400).json({ error: 'Enter your name, a valid email address, and a valid waitlist type.' });
     }
-    if (leagueId && !db.leagues.some((league) => league.id === leagueId)) {
+    const targetLeague = leagueId
+      ? db.leagues.find((league) => league.id === leagueId)
+      : undefined;
+    if (leagueId && !targetLeague) {
       return res.status(404).json({ error: 'The selected league was not found.' });
+    }
+    if (
+      targetLeague?.registrationAudience === 'free-agents-only' &&
+      entryType === 'Team Captain'
+    ) {
+      return res.status(409).json({ error: 'This event waitlist is open to free agents only.' });
     }
     db.waitlist.unshift({
       id: uid('wl'),
@@ -3595,6 +3619,9 @@ export async function createApp() {
 
     const league = db.leagues.find((entry) => entry.id === leagueId);
     if (!league) return res.status(404).json({ error: 'League not found.' });
+    if (league.registrationAudience === 'free-agents-only') {
+      return res.status(409).json({ error: 'This event is open to free-agent registrations only.' });
+    }
     if (!teamName?.trim() || !captainName?.trim() || !captainEmail?.trim()) {
       return res.status(400).json({ error: 'Team name, captain name, and verified captain email are required.' });
     }
@@ -3891,6 +3918,9 @@ export async function createApp() {
     if (!team) return res.status(404).json({ error: 'Split-pay team code not found' });
     const league = db.leagues.find((l) => l.id === team.leagueId);
     if (!league) return res.status(404).json({ error: 'League not found' });
+    if (league.registrationAudience === 'free-agents-only') {
+      return res.status(409).json({ error: 'This event is open to free-agent registrations only; team-code registration is disabled.' });
+    }
     if (!playerName?.trim() || !playerEmail?.trim() || !playerEmail.includes('@')) {
       return res.status(400).json({ error: 'Player full name and valid email are required.' });
     }

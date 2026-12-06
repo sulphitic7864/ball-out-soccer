@@ -140,6 +140,17 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
     setSplitTargetPlayers((current) => Math.min(maxPlayers, Math.max(minPlayers, current)));
   }, [selectedLeague?.id, selectedLeague?.minPlayersToConfirm, selectedLeague?.rosterMaxCap]);
 
+  useEffect(() => {
+    if (selectedLeague?.registrationAudience === 'free-agents-only') {
+      setWaitlistType('Solo Player');
+      if (mode === 'team') {
+        setMode('solo');
+        setRegistrationStep(0);
+        setError('');
+      }
+    }
+  }, [selectedLeague?.id, selectedLeague?.registrationAudience, mode]);
+
   if (!isOpen) return null;
 
   const matchedSplitTeam: Team | undefined = db.teams.find(
@@ -148,6 +159,17 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   const splitLeague: League | undefined = matchedSplitTeam
     ? db.leagues.find((l) => l.id === matchedSplitTeam.leagueId)
     : undefined;
+  const registrationModes = [
+    ...(selectedLeague?.registrationAudience === 'free-agents-only'
+      ? []
+      : [{ id: 'team' as const, label: 'Create Full Team', icon: <Users className="h-3.5 w-3.5" /> }]),
+    ...(selectedLeague?.registrationAudience === 'free-agents-only' ||
+    splitLeague?.registrationAudience === 'free-agents-only'
+      ? []
+      : [{ id: 'split' as const, label: 'Join Existing Team', icon: <Link2 className="h-3.5 w-3.5" /> }]),
+    { id: 'solo' as const, label: 'Solo Agent', icon: <UserPlus className="h-3.5 w-3.5" /> },
+    { id: 'waitlist' as const, label: 'Early-Bird List', icon: <BookmarkCheck className="h-3.5 w-3.5" /> },
+  ];
   const standbyFee = splitLeague?.entryFeeSolo ?? selectedLeague?.entryFeeSolo ?? 250;
   const activeTargetLeague = mode === 'split' ? splitLeague : selectedLeague;
   const activeVenue = activeTargetLeague
@@ -294,6 +316,14 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
 
     if (mode !== 'waitlist' && !genderEligibility.allowed) {
       setError(genderEligibility.reason);
+      return;
+    }
+    if (mode === 'team' && selectedLeague?.registrationAudience === 'free-agents-only') {
+      setError('This event is open to free-agent registrations only.');
+      return;
+    }
+    if (mode === 'split' && splitLeague?.registrationAudience === 'free-agents-only') {
+      setError('This event is open to free-agent registrations only; team-code registration is disabled.');
       return;
     }
 
@@ -804,13 +834,8 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
           <form onSubmit={handleSubmit} className="mt-3 flex min-h-0 flex-1 flex-col">
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain pr-1">
             {/* Registration Mode Selector */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-xl bg-[#090D12] p-1.5 border border-white/10">
-              {[
-                { id: 'team' as const, label: 'Create Full Team', icon: <Users className="h-3.5 w-3.5" /> },
-                { id: 'split' as const, label: 'Join Existing Team', icon: <Link2 className="h-3.5 w-3.5" /> },
-                { id: 'solo' as const, label: 'Solo Agent', icon: <UserPlus className="h-3.5 w-3.5" /> },
-                { id: 'waitlist' as const, label: 'Early-Bird List', icon: <BookmarkCheck className="h-3.5 w-3.5" /> },
-              ].map((opt) => (
+            <div className={`grid grid-cols-2 ${registrationModes.length === 4 ? 'sm:grid-cols-4' : registrationModes.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-1.5 rounded-xl bg-[#090D12] p-1.5 border border-white/10`}>
+              {registrationModes.map((opt) => (
                 <button
                   key={opt.id}
                   type="button"
@@ -938,6 +963,11 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                 <p className="mb-2 text-[11px] text-slate-400">
                   The team captain must create the full team first and share its code or link with you. This option joins that existing team; it does not create a new team.
                 </p>
+                {splitLeague?.registrationAudience === 'free-agents-only' && (
+                  <p role="alert" className="mb-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                    {splitLeague.name} is set to Free Agents Only, so joining an existing team is not available.
+                  </p>
+                )}
                 <div className="flex gap-2">
                   <input
                     type="text"
@@ -1374,7 +1404,9 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                       onChange={(e) => setWaitlistType(e.target.value as 'Team Captain' | 'Solo Player')}
                       className="w-full rounded-lg border border-white/10 bg-[#090D12] px-3 py-2.5 text-sm text-white"
                     >
-                      <option value="Team Captain">Team Captain (Reserve Spot)</option>
+                        {selectedLeague?.registrationAudience !== 'free-agents-only' && (
+                          <option value="Team Captain">Team Captain (Reserve Spot)</option>
+                        )}
                       <option value="Solo Player">Solo Free Agent</option>
                     </select>
                   </div>
@@ -1644,6 +1676,8 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                     disabled={
                       submitting ||
                       (mode !== 'waitlist' && !genderEligibility.allowed) ||
+                      (mode === 'team' && selectedLeague?.registrationAudience === 'free-agents-only') ||
+                      (mode === 'split' && splitLeague?.registrationAudience === 'free-agents-only') ||
                       (mode !== 'waitlist' &&
                         checkoutAmountDue > 0 &&
                         !paymentAuthorized &&
