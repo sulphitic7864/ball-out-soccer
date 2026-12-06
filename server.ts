@@ -350,12 +350,9 @@ async function ensureMariaDbSchema(pool: Pool): Promise<void> {
   if (adminEmails.length > 0) {
     const placeholders = adminEmails.map(() => '?').join(', ');
     await pool.execute(
-      `UPDATE ball_out_users
-       SET role = CASE WHEN LOWER(email) IN (${placeholders}) THEN 'admin' ELSE 'user' END`,
+      `UPDATE ball_out_users SET role = 'admin' WHERE LOWER(email) IN (${placeholders})`,
       adminEmails
     );
-  } else {
-    await pool.query("UPDATE ball_out_users SET role = 'user'");
   }
   await pool.query('DELETE FROM ball_out_auth_sessions WHERE expires_at <= UTC_TIMESTAMP()');
 }
@@ -1563,6 +1560,149 @@ export async function createApp() {
     } catch (error) {
       console.error('Unable to sign out of the database account.', error);
       return res.status(503).json({ error: 'Unable to sign out right now. Please try again.' });
+    }
+  });
+
+  app.post('/api/admin/account/change-password', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Administrator access is required to change this password.' });
+    }
+
+    const currentPassword = String(req.body?.currentPassword || '');
+    const newPassword = String(req.body?.newPassword || '');
+    const confirmPassword = String(req.body?.confirmPassword || '');
+    if (!currentPassword || currentPassword.length > 128) {
+      return res.status(400).json({ error: 'Enter your current password.' });
+    }
+    if (newPassword.length < 12 || newPassword.length > 128) {
+      return res.status(400).json({ error: 'Use a new password between 12 and 128 characters.' });
+    }
+    if (newPassword !== confirmPassword) {
+      return res.status(400).json({ error: 'The new passwords do not match.' });
+    }
+    if (newPassword === currentPassword) {
+      return res.status(400).json({ error: 'Choose a password different from your current password.' });
+    }
+
+    let connection: PoolConnection | undefined;
+    try {
+      connection = await getMariaDbPool().getConnection();
+      await connection.beginTransaction();
+      const [rows] = await connection.execute<RowDataPacket[]>(
+        'SELECT password_hash FROM ball_out_users WHERE id = ? AND role = ? LIMIT 1',
+        [identity.userId, 'admin']
+      );
+      const account = rows[0] as (RowDataPacket & { password_hash: string }) | undefined;
+      if (!account || !(await verifyPassword(currentPassword, account.password_hash))) {
+        await connection.rollback();
+        return res.status(400).json({ error: 'Your current password is incorrect.' });
+      }
+
+      const token = getSessionTokenFromRequest(req);
+      if (!token) {
+        await connection.rollback();
+        return res.status(401).json({ error: 'Sign in again before changing your password.' });
+      }
+      const passwordHash = await hashPassword(newPassword);
+      await connection.execute(
+        `UPDATE ball_out_users
+         SET password_hash = ?, login_failed_attempts = 0, login_locked_until = NULL
+         WHERE id = ?`,
+        [passwordHash, identity.userId]
+      );
+      await connection.execute(
+        'DELETE FROM ball_out_auth_sessions WHERE user_id = ? AND token_hash <> ?',
+        [identity.userId, hashAuthValue(token)]
+      );
+      await connection.commit();
+      return res.json({ ok: true, message: 'Your admin password has been updated. Other active sessions were signed out.' });
+    } catch (error) {
+      if (connection) {
+        await connection.rollback().catch((rollbackError: unknown) =>
+          console.error('Unable to roll back administrator password change.', rollbackError)
+        );
+      }
+      console.error(`Unable to change administrator password for ${identity.userId}.`, error);
+      return res.status(503).json({ error: 'Unable to change your password right now. Please try again.' });
+    } finally {
+      connection?.release();
+    }
+  });
+
+  app.post('/api/admin/accounts/grant-access', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Only a verified administrator can grant admin access.' });
+    }
+
+    const name = String(req.body?.name || '').trim();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
+    if (!name || name.length > 100) {
+      return res.status(400).json({ error: 'Enter a name between 1 and 100 characters.' });
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+      return res.status(400).json({ error: 'Enter a valid email address.' });
+    }
+    if (password.length < 12 || password.length > 128) {
+      return res.status(400).json({ error: 'Use an admin password between 12 and 128 characters.' });
+    }
+    if (email === identity.email) {
+      return res.status(400).json({ error: 'Use the password-change form to update your own admin password.' });
+    }
+
+    let connection: PoolConnection | undefined;
+    try {
+      connection = await getMariaDbPool().getConnection();
+      await connection.beginTransaction();
+      const passwordHash = await hashPassword(password);
+      const [rows] = await connection.execute<RowDataPacket[]>(
+        'SELECT id FROM ball_out_users WHERE email = ? LIMIT 1',
+        [email]
+      );
+      const existingUser = rows[0] as (RowDataPacket & { id: string }) | undefined;
+      let userId: string;
+      if (existingUser) {
+        userId = existingUser.id;
+        await connection.execute(
+          `UPDATE ball_out_users
+           SET password_hash = ?, email_verified_at = COALESCE(email_verified_at, UTC_TIMESTAMP()),
+               role = 'admin', login_failed_attempts = 0, login_locked_until = NULL
+           WHERE id = ?`,
+          [passwordHash, userId]
+        );
+      } else {
+        userId = randomBytes(16).toString('hex');
+        await connection.execute(
+          `INSERT INTO ball_out_users
+            (id, email, password_hash, email_verified_at, role)
+           VALUES (?, ?, ?, UTC_TIMESTAMP(), 'admin')`,
+          [userId, email, passwordHash]
+        );
+      }
+      await connection.execute('DELETE FROM ball_out_auth_sessions WHERE user_id = ?', [userId]);
+      await connection.execute('DELETE FROM ball_out_password_resets WHERE user_id = ?', [userId]);
+      await connection.commit();
+      return res.status(existingUser ? 200 : 201).json({
+        ok: true,
+        message: existingUser
+          ? `Admin access and a new password were set for ${email}.`
+          : `Admin account created for ${email}.`,
+        user: { id: userId, name, email, role: 'admin' },
+      });
+    } catch (error) {
+      if (connection) {
+        await connection.rollback().catch((rollbackError: unknown) =>
+          console.error('Unable to roll back administrator access provisioning.', rollbackError)
+        );
+      }
+      console.error(`Unable to grant administrator access to ${email}.`, error);
+      return res.status(503).json({ error: 'Unable to grant admin access right now. Please try again.' });
+    } finally {
+      connection?.release();
     }
   });
 

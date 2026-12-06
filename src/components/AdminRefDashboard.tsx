@@ -202,6 +202,14 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const [staffEmail, setStaffEmail] = useState('');
   const [staffRole, setStaffRole] = useState<StaffMember['role']>('COO');
   const [staffPerms, setStaffPerms] = useState('League Ops, Manage Schedules');
+  const [newAdminName, setNewAdminName] = useState('');
+  const [newAdminEmail, setNewAdminEmail] = useState('');
+  const [newAdminPassword, setNewAdminPassword] = useState('');
+  const [currentAdminPassword, setCurrentAdminPassword] = useState('');
+  const [newOwnAdminPassword, setNewOwnAdminPassword] = useState('');
+  const [confirmOwnAdminPassword, setConfirmOwnAdminPassword] = useState('');
+  const [adminSecurityBusy, setAdminSecurityBusy] = useState(false);
+  const [adminSecurityMessage, setAdminSecurityMessage] = useState('');
   const [ptName, setPtName] = useState('');
   const [ptCategory, setPtCategory] = useState<Partner['category']>('Local Sponsor');
   const [ptTagline, setPtTagline] = useState('');
@@ -247,6 +255,72 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   );
   const [rosterPlayerPosition, setRosterPlayerPosition] = useState<Player['position']>('MID');
   const [rosterNotice, setRosterNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  const handleChangeAdminPassword = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setAdminSecurityBusy(true);
+    setAdminSecurityMessage('');
+    try {
+      const token = await account.getToken();
+      if (!token) throw new Error('Sign in with your admin account before changing its password.');
+      const response = await fetch('/api/admin/account/change-password', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          currentPassword: currentAdminPassword,
+          newPassword: newOwnAdminPassword,
+          confirmPassword: confirmOwnAdminPassword,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not change your admin password.');
+      setCurrentAdminPassword('');
+      setNewOwnAdminPassword('');
+      setConfirmOwnAdminPassword('');
+      setAdminSecurityMessage(data.message || 'Your admin password has been updated.');
+    } catch (error) {
+      setAdminSecurityMessage(error instanceof Error ? error.message : 'Could not change your admin password.');
+    } finally {
+      setAdminSecurityBusy(false);
+    }
+  };
+
+  const handleGrantAdminAccess = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setAdminSecurityBusy(true);
+    setAdminSecurityMessage('');
+    try {
+      const token = await account.getToken();
+      if (!token) throw new Error('Sign in with your admin account before granting access.');
+      const response = await fetch('/api/admin/accounts/grant-access', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          name: newAdminName,
+          email: newAdminEmail,
+          password: newAdminPassword,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not grant admin access.');
+      setNewAdminName('');
+      setNewAdminEmail('');
+      setNewAdminPassword('');
+      setAdminSecurityMessage(
+        `${data.message} Share the password securely and ask them to change it after signing in.`
+      );
+    } catch (error) {
+      setAdminSecurityMessage(error instanceof Error ? error.message : 'Could not grant admin access.');
+    } finally {
+      setAdminSecurityBusy(false);
+    }
+  };
 
   const handleAdminLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -2858,6 +2932,119 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
       {/* 4. STAFF, COO & PARTNER MANAGER */}
       {section === 'staff' && authRole === 'admin' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <section className="lg:col-span-2 rounded-2xl border border-emerald-400/20 bg-[#111821] p-6 space-y-5">
+            <div className="flex items-center gap-2">
+              <Lock className="h-5 w-5 text-emerald-400" />
+              <div>
+                <h2 className="font-display text-xl font-bold text-white">Admin Access & Passwords</h2>
+                <p className="mt-1 text-xs text-slate-400">
+                  Manage your password or provision an admin account. Passwords are stored as secure hashes.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid gap-5 md:grid-cols-2">
+              <form onSubmit={handleChangeAdminPassword} className="space-y-3 rounded-xl border border-white/10 bg-[#090D12] p-4">
+                <h3 className="text-sm font-semibold text-white">Change your admin password</h3>
+                <input
+                  type="password"
+                  required
+                  maxLength={128}
+                  autoComplete="current-password"
+                  placeholder="Current password"
+                  aria-label="Current admin password"
+                  value={currentAdminPassword}
+                  onChange={(event) => setCurrentAdminPassword(event.target.value)}
+                  className="w-full rounded-lg border border-white/15 bg-[#111821] px-3 py-2.5 text-sm text-white"
+                />
+                <input
+                  type="password"
+                  required
+                  minLength={12}
+                  maxLength={128}
+                  autoComplete="new-password"
+                  placeholder="New password (12–128 characters)"
+                  aria-label="New admin password"
+                  value={newOwnAdminPassword}
+                  onChange={(event) => setNewOwnAdminPassword(event.target.value)}
+                  className="w-full rounded-lg border border-white/15 bg-[#111821] px-3 py-2.5 text-sm text-white"
+                />
+                <input
+                  type="password"
+                  required
+                  minLength={12}
+                  maxLength={128}
+                  autoComplete="new-password"
+                  placeholder="Confirm new password"
+                  aria-label="Confirm new admin password"
+                  value={confirmOwnAdminPassword}
+                  onChange={(event) => setConfirmOwnAdminPassword(event.target.value)}
+                  className="w-full rounded-lg border border-white/15 bg-[#111821] px-3 py-2.5 text-sm text-white"
+                />
+                <button
+                  type="submit"
+                  disabled={adminSecurityBusy}
+                  className="w-full rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 disabled:opacity-50 cursor-pointer"
+                >
+                  Change Password
+                </button>
+              </form>
+
+              <form onSubmit={handleGrantAdminAccess} className="space-y-3 rounded-xl border border-white/10 bg-[#090D12] p-4">
+                <h3 className="text-sm font-semibold text-white">Give someone admin access</h3>
+                <input
+                  type="text"
+                  required
+                  maxLength={100}
+                  autoComplete="name"
+                  placeholder="Full name"
+                  aria-label="New administrator name"
+                  value={newAdminName}
+                  onChange={(event) => setNewAdminName(event.target.value)}
+                  className="w-full rounded-lg border border-white/15 bg-[#111821] px-3 py-2.5 text-sm text-white"
+                />
+                <input
+                  type="email"
+                  required
+                  maxLength={254}
+                  autoComplete="email"
+                  placeholder="Email address"
+                  aria-label="New administrator email"
+                  value={newAdminEmail}
+                  onChange={(event) => setNewAdminEmail(event.target.value)}
+                  className="w-full rounded-lg border border-white/15 bg-[#111821] px-3 py-2.5 text-sm text-white"
+                />
+                <input
+                  type="password"
+                  required
+                  minLength={12}
+                  maxLength={128}
+                  autoComplete="new-password"
+                  placeholder="Initial password (12–128 characters)"
+                  aria-label="Initial password for new administrator"
+                  value={newAdminPassword}
+                  onChange={(event) => setNewAdminPassword(event.target.value)}
+                  className="w-full rounded-lg border border-white/15 bg-[#111821] px-3 py-2.5 text-sm text-white"
+                />
+                <p className="text-xs text-slate-400">
+                  Creates the account or promotes the existing account, sets this password, and signs out its other sessions. Share the password securely.
+                </p>
+                <button
+                  type="submit"
+                  disabled={adminSecurityBusy}
+                  className="w-full rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 disabled:opacity-50 cursor-pointer"
+                >
+                  Create Admin Access
+                </button>
+              </form>
+            </div>
+            {adminSecurityMessage && (
+              <p role="status" className="rounded-lg border border-white/10 bg-[#090D12] px-3 py-2 text-sm text-slate-200">
+                {adminSecurityMessage}
+              </p>
+            )}
+          </section>
+
           {/* Staff & Roles */}
           <div className="rounded-2xl border border-white/10 bg-[#111821] p-6 space-y-4">
             <div className="flex items-center gap-2">
