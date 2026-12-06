@@ -71,6 +71,7 @@ jobs:
           envs: DEPLOY_PATH
           script: |
             set -eu
+            export PATH="$HOME/.nvm/versions/node/v22.23.5/bin:$PATH"
             case "$DEPLOY_PATH" in
               /*) ;;
               *) DEPLOY_PATH="$HOME/$DEPLOY_PATH" ;;

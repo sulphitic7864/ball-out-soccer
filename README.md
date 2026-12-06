@@ -33,7 +33,7 @@ The app stores competition and community data in the JSON payload in `ball_out_s
 
 ## GitHub Actions CI/CD
 
-The [deployment workflow](./.github/workflows/deploy.yml) type-checks and builds on pull requests and pushes to `main`. A successful push to `main` deploys over SSH, updates the server checkout, installs dependencies, and builds the frontend. After the build, it stops the app's `node server.ts` process so Hosting.com's supervisor can restart it automatically. The process match is scoped to this app's start command rather than every Node.js process on the hosting account.
+The [deployment workflow](./.github/workflows/deploy.yml) type-checks and builds on pull requests and pushes to `main`. A successful push to `main` deploys over SSH, updates the server checkout, installs dependencies, and builds the frontend. On Hosting.com it adds Node.js v22.23.5 from `$HOME/.nvm/versions/node/v22.23.5/bin` to the remote shell's `PATH`. After the build, it stops the app's `node server.ts` process so Hosting.com's supervisor can restart it automatically. The process match is scoped to this app's start command rather than every Node.js process on the hosting account.
 
 Configure these GitHub repository **Actions secrets**:
 
