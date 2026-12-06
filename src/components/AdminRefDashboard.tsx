@@ -242,6 +242,8 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const [promoCodeInput, setPromoCodeInput] = useState('');
   const [promoDiscount, setPromoDiscount] = useState(50);
   const [promoDesc, setPromoDesc] = useState('Early-Bird Pre-Season Team Discount');
+  const [promoBusy, setPromoBusy] = useState(false);
+  const [promoStatus, setPromoStatus] = useState('');
   const [blastType, setBlastType] = useState<'schedule' | 'weather' | 'spots'>('spots');
   const [copiedBlast, setCopiedBlast] = useState(false);
 
@@ -3606,18 +3608,30 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                const r = await fetch('/api/promos', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    code: promoCodeInput,
-                    discountAmount: promoDiscount,
-                    description: promoDesc,
-                  }),
-                });
-                if (r.ok) {
-                  onDatabaseUpdate(await r.json());
+                setPromoBusy(true);
+                setPromoStatus('');
+                try {
+                  const r = await fetch('/api/promos', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      code: promoCodeInput,
+                      discountAmount: promoDiscount,
+                      description: promoDesc,
+                    }),
+                  });
+                  const data = await r.json();
+                  if (!r.ok) {
+                    setPromoStatus(data.error || 'Could not create the promo code.');
+                    return;
+                  }
+                  onDatabaseUpdate(data);
                   setPromoCodeInput('');
+                  setPromoStatus('Promo code added.');
+                } catch {
+                  setPromoStatus('Could not reach the server. Please try again.');
+                } finally {
+                  setPromoBusy(false);
                 }
               }}
               className="flex flex-wrap gap-2"
@@ -3625,6 +3639,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
               <input
                 type="text"
                 required
+                maxLength={64}
                 placeholder="CODE (e.g. WINTER75)"
                 value={promoCodeInput}
                 onChange={(e) => setPromoCodeInput(e.target.value.toUpperCase())}
@@ -3632,43 +3647,100 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
               />
               <input
                 type="number"
+                min={0.01}
+                step={0.01}
+                required
                 value={promoDiscount}
                 onChange={(e) => setPromoDiscount(Number(e.target.value))}
                 className="w-20 rounded-lg border border-white/15 bg-[#090D12] px-2 py-2 text-xs font-mono-num text-white"
               />
               <button
                 type="submit"
-                className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 cursor-pointer"
+                disabled={promoBusy}
+                className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
               >
-                Create
+                {promoBusy ? 'Saving…' : 'Create'}
               </button>
             </form>
 
+            {promoStatus && (
+              <p role="status" aria-live="polite" className="text-xs text-slate-300">
+                {promoStatus}
+              </p>
+            )}
+
             <div className="divide-y divide-white/10">
               {db.promoCodes.map((pr) => (
-                <div key={pr.id} className="py-2.5 flex items-center justify-between text-xs">
+                <div key={pr.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
                   <div>
                     <span className="font-mono font-bold text-amber-300">{pr.code}</span>
                     <span className="text-slate-400 ml-2">
                       -${pr.discountAmount} · {pr.uses} uses
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const r = await fetch(`/api/promos/${pr.id}`, {
-                        method: 'PATCH',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ active: !pr.active }),
-                      });
-                      if (r.ok) onDatabaseUpdate(await r.json());
-                    }}
-                    className={`rounded px-2.5 py-1 font-semibold cursor-pointer ${
-                      pr.active ? 'bg-emerald-500/15 text-emerald-300' : 'bg-white/10 text-slate-400'
-                    }`}
-                  >
-                    {pr.active ? 'Active' : 'Paused'}
-                  </button>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={promoBusy}
+                      onClick={async () => {
+                        setPromoBusy(true);
+                        setPromoStatus('');
+                        try {
+                          const r = await fetch(`/api/promos/${pr.id}`, {
+                            method: 'PATCH',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ active: !pr.active }),
+                          });
+                          const data = await r.json();
+                          if (!r.ok) {
+                            setPromoStatus(data.error || 'Could not update the promo code.');
+                            return;
+                          }
+                          onDatabaseUpdate(data);
+                          setPromoStatus(`${pr.code} ${pr.active ? 'paused' : 'activated'}.`);
+                        } catch {
+                          setPromoStatus('Could not reach the server. Please try again.');
+                        } finally {
+                          setPromoBusy(false);
+                        }
+                      }}
+                      className={`rounded px-2.5 py-1 font-semibold cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${
+                        pr.active ? 'bg-emerald-500/15 text-emerald-300' : 'bg-white/10 text-slate-400'
+                      }`}
+                    >
+                      {pr.active ? 'Active' : 'Paused'}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Delete promo code ${pr.code}`}
+                      title={`Delete ${pr.code}`}
+                      disabled={promoBusy}
+                      onClick={async () => {
+                        if (!window.confirm(`Delete promo code ${pr.code}? It will no longer be available for registrations.`)) {
+                          return;
+                        }
+                        setPromoBusy(true);
+                        setPromoStatus('');
+                        try {
+                          const r = await fetch(`/api/promos/${pr.id}`, { method: 'DELETE' });
+                          const data = await r.json();
+                          if (!r.ok) {
+                            setPromoStatus(data.error || 'Could not delete the promo code.');
+                            return;
+                          }
+                          onDatabaseUpdate(data);
+                          setPromoStatus(`${pr.code} deleted.`);
+                        } catch {
+                          setPromoStatus('Could not reach the server. Please try again.');
+                        } finally {
+                          setPromoBusy(false);
+                        }
+                      }}
+                      className="rounded p-1 text-rose-400 hover:bg-rose-500/10 hover:text-rose-300 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>

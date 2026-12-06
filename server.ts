@@ -5686,25 +5686,68 @@ export async function createApp() {
   });
 
   // Promo Codes
-  app.post('/api/promos', (req, res) => {
-    const { code, discountAmount, description } = req.body as Partial<PromoCode>;
-    if (!code || !discountAmount) return res.status(400).json({ error: 'Code and discount required' });
-    db.promoCodes.push({
+  app.post('/api/promos', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Administrator access is required.' });
+    }
+
+    const rawCode = req.body?.code;
+    const code = typeof rawCode === 'string' ? rawCode.trim().toUpperCase() : '';
+    const discountAmount = Number(req.body?.discountAmount);
+    const description =
+      typeof req.body?.description === 'string' ? req.body.description.trim() : '';
+    if (!code || code.length > 64) {
+      return res.status(400).json({ error: 'Enter a promo code up to 64 characters long.' });
+    }
+    if (!Number.isFinite(discountAmount) || discountAmount <= 0) {
+      return res.status(400).json({ error: 'Enter a discount amount greater than zero.' });
+    }
+    if (db.promoCodes.some((promo) => promo.code.toUpperCase() === code)) {
+      return res.status(409).json({ error: 'That promo code already exists.' });
+    }
+
+    const promo: PromoCode = {
       id: uid('pr'),
-      code: code.trim().toUpperCase(),
-      discountAmount: Number(discountAmount),
+      code,
+      discountAmount,
       description: description || `$${discountAmount} off entry`,
       active: true,
       uses: 0,
-    });
+    };
+    db.promoCodes.push(promo);
     saveDatabase(db);
     res.json(db);
   });
 
-  app.patch('/api/promos/:id', (req, res) => {
+  app.patch('/api/promos/:id', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Administrator access is required.' });
+    }
+
     const pr = db.promoCodes.find((p) => p.id === req.params.id);
     if (!pr) return res.status(404).json({ error: 'Promo not found' });
-    Object.assign(pr, req.body);
+    if (typeof req.body?.active !== 'boolean') {
+      return res.status(400).json({ error: 'Choose whether the promo code is active or paused.' });
+    }
+    pr.active = req.body.active;
+    saveDatabase(db);
+    res.json(db);
+  });
+
+  app.delete('/api/promos/:id', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Administrator access is required.' });
+    }
+
+    const promoIndex = db.promoCodes.findIndex((promo) => promo.id === req.params.id);
+    if (promoIndex === -1) return res.status(404).json({ error: 'Promo not found' });
+    db.promoCodes.splice(promoIndex, 1);
     saveDatabase(db);
     res.json(db);
   });
