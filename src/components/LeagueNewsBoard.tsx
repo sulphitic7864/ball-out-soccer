@@ -84,10 +84,10 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
     }
   };
 
-  if (!league || !player) {
+  if (!league) {
     return (
       <div className="rounded-2xl border border-white/10 bg-[#111821] p-6 text-sm text-slate-400">
-        Join a team in this league to post, reply, react, or vote as yourself.
+        Select a league to browse its community.
       </div>
     );
   }
@@ -110,7 +110,12 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
           </span>
         </div>
 
-        <form onSubmit={createPost} className="mt-4 space-y-3 rounded-xl border border-white/10 bg-[#090D12] p-3">
+        {!player && (
+          <p className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/5 px-3 py-2 text-xs text-amber-200">
+            Community posts are open to browse. Join this league to post, reply, react, or vote as yourself.
+          </p>
+        )}
+        {player && <form onSubmit={createPost} className="mt-4 space-y-3 rounded-xl border border-white/10 bg-[#090D12] p-3">
           <div className="flex gap-2">
             {(['message', 'poll'] as const).map((nextKind) => (
               <button
@@ -180,7 +185,7 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
             {kind === 'poll' ? <Vote className="h-3.5 w-3.5" /> : <Send className="h-3.5 w-3.5" />}
             Publish {kind === 'poll' ? 'Poll' : 'Post'}
           </button>
-        </form>
+        </form>}
         {feedback && <p role="status" className="mt-3 text-xs text-rose-300">{feedback}</p>}
       </div>
 
@@ -207,8 +212,9 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
                     <button
                       key={option.id}
                       type="button"
-                      onClick={() => void update(`/api/news/${post.id}/vote`, { playerId: player.id, optionId: option.id })}
-                      className="flex w-full items-center justify-between rounded-lg border border-white/10 bg-[#090D12] px-3 py-2 text-xs text-slate-200 hover:border-emerald-400/40"
+                      disabled={!player}
+                      onClick={() => void update(`/api/news/${post.id}/vote`, { playerId: player?.id, optionId: option.id })}
+                      className="flex w-full items-center justify-between rounded-lg border border-white/10 bg-[#090D12] px-3 py-2 text-xs text-slate-200 hover:border-emerald-400/40 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       <span>{option.label}</span>
                       <span className="font-mono-num text-emerald-300">{option.voterIds.length}</span>
@@ -224,8 +230,9 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
                     <button
                       key={emoji}
                       type="button"
-                      onClick={() => void update(`/api/news/${post.id}/reaction`, { playerId: player.id, emoji })}
-                      className="rounded-lg border border-white/10 bg-[#090D12] px-2.5 py-1.5 text-xs text-slate-200"
+                      disabled={!player}
+                      onClick={() => void update(`/api/news/${post.id}/reaction`, { playerId: player?.id, emoji })}
+                      className="rounded-lg border border-white/10 bg-[#090D12] px-2.5 py-1.5 text-xs text-slate-200 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       {emoji} {reaction?.playerIds.length || 0}
                     </button>
@@ -240,7 +247,7 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
                     <span className="text-slate-200">{comment.text}</span>
                   </div>
                 ))}
-                <form
+                {player && <form
                   onSubmit={async (event) => {
                     event.preventDefault();
                     const comment = comments[post.id]?.trim();
@@ -259,7 +266,7 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
                     className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#090D12] px-3 py-2 text-xs text-white"
                   />
                   <button type="submit" className="rounded-lg border border-white/10 px-3 py-2 text-xs font-semibold text-slate-200">Reply</button>
-                </form>
+                </form>}
               </div>
             </article>
           ))}

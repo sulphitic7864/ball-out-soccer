@@ -68,6 +68,9 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
   >({});
 
   const league = db.leagues.find((l) => l.id === selectedLeagueId) || db.leagues[0];
+  const isOneDayEvent =
+    league?.tournamentEventFormat === 'pickup-soccer' ||
+    league?.tournamentEventFormat === 'two-team-event';
   const leagueTeams = useMemo(
     () => (league ? db.teams.filter((team) => team.leagueId === league.id) : []),
     [league, db.teams]
@@ -78,6 +81,9 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
     () => (league ? computeStandings(league.id, db.teams, db.matches) : []),
     [league, db.teams, db.matches]
   );
+  useEffect(() => {
+    if (isOneDayEvent && section !== 'schedule') setSection('schedule');
+  }, [isOneDayEvent, section]);
   const chemistryByTeam = useMemo(() => {
     if (!league) return new Map<string, ReturnType<typeof computeSquadChemistry>>();
     return new Map(
@@ -245,9 +251,13 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
         {/* Sub-Navigation */}
         <div className="flex items-center gap-2 overflow-x-auto pt-2 border-t border-white/10">
           {[
-            { id: 'standings' as const, label: 'Standings', icon: <Trophy className="h-4 w-4" /> },
+            ...(!isOneDayEvent
+              ? [{ id: 'standings' as const, label: 'Standings', icon: <Trophy className="h-4 w-4" /> }]
+              : []),
             { id: 'schedule' as const, label: 'Schedule & Scores', icon: <Calendar className="h-4 w-4" /> },
-            { id: 'bracket' as const, label: 'Playoff Bracket', icon: <GitBranch className="h-4 w-4" /> },
+            ...(!isOneDayEvent
+              ? [{ id: 'bracket' as const, label: 'Playoff Bracket', icon: <GitBranch className="h-4 w-4" /> }]
+              : []),
           ].map((tab) => (
             <button
               key={tab.id}
@@ -279,7 +289,7 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
       )}
 
       {/* Section Content */}
-      {section === 'standings' && (
+      {section === 'standings' && !isOneDayEvent && (
         <div className="rounded-2xl border border-white/10 bg-[#111821] overflow-hidden">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-5 py-4 border-b border-white/10">
             <div>
@@ -804,7 +814,7 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
         </div>
       )}
 
-      {section === 'bracket' && (
+      {section === 'bracket' && !isOneDayEvent && (
         <div className="rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6 space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10 pb-4">
             <div>

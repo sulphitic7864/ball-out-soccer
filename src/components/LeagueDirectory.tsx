@@ -19,6 +19,7 @@ import {
 import { TeamRegistrationInvites } from './TeamRegistrationInvites.tsx';
 
 type RegistrationFilter = 'team' | 'freeAgent' | 'friends';
+type DirectoryType = LeagueType | 'Pickup Soccer';
 const registrationFilterOptions: { id: RegistrationFilter; label: string }[] = [
   { id: 'team', label: 'Full Team' },
   { id: 'freeAgent', label: 'Free Agents' },
@@ -27,8 +28,8 @@ const registrationFilterOptions: { id: RegistrationFilter; label: string }[] = [
 
 interface LeagueDirectoryProps {
   db: LeagueDatabase;
-  selectedLeagueType: 'All' | 'League' | 'Tournament';
-  onSelectLeagueType: (type: 'All' | 'League' | 'Tournament') => void;
+  selectedLeagueType: 'All' | 'League' | 'Tournament' | 'Pickup Soccer';
+  onSelectLeagueType: (type: 'All' | 'League' | 'Tournament' | 'Pickup Soccer') => void;
   onRegisterLeague: (leagueId: string, mode?: 'team' | 'split' | 'solo' | 'waitlist') => void;
   onOpenHub: (leagueId: string) => void;
   onDatabaseUpdate: (db: LeagueDatabase) => void;
@@ -42,8 +43,12 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
   onOpenHub,
   onDatabaseUpdate,
 }) => {
-  const [typeFilter, setTypeFilter] = useState<LeagueType>(
-    selectedLeagueType === 'Tournament' ? 'Tournament' : 'League'
+  const [typeFilter, setTypeFilter] = useState<DirectoryType>(
+    selectedLeagueType === 'Pickup Soccer'
+      ? 'Pickup Soccer'
+      : selectedLeagueType === 'Tournament'
+        ? 'Tournament'
+        : 'League'
   );
   const [registrationFilters, setRegistrationFilters] = useState<RegistrationFilter[]>([]);
   const [dayFilter, setDayFilter] = useState<string>('All');
@@ -62,7 +67,13 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
   const [partnerSubmitted, setPartnerSubmitted] = useState(false);
 
   useEffect(() => {
-    setTypeFilter(selectedLeagueType === 'Tournament' ? 'Tournament' : 'League');
+    setTypeFilter(
+      selectedLeagueType === 'Pickup Soccer'
+        ? 'Pickup Soccer'
+        : selectedLeagueType === 'Tournament'
+          ? 'Tournament'
+          : 'League'
+    );
   }, [selectedLeagueType]);
 
   useEffect(() => {
@@ -85,12 +96,17 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
 
   const filteredLeagues = useMemo(() => {
     return db.leagues.filter((lg) => {
-      if (lg.leagueType !== typeFilter) return false;
+      if (typeFilter === 'Pickup Soccer') {
+        if (lg.tournamentEventFormat !== 'pickup-soccer') return false;
+      } else if (lg.leagueType !== typeFilter || lg.tournamentEventFormat === 'pickup-soccer') {
+        return false;
+      }
       if (dayFilter !== 'All' && lg.dayOfWeek !== dayFilter) return false;
       if (skillFilter !== 'All' && lg.skillLevel !== skillFilter) return false;
       if (registrationFilters.length > 0) {
         const canRegisterTeam =
           lg.status !== 'COMPLETED' &&
+          lg.registrationAudience !== 'free-agents-only' &&
           db.teams.filter((team) => team.leagueId === lg.id).length < lg.maxTeams;
         const registrationTypeAvailable = registrationFilters.some((registrationType) => {
           if (lg.status === 'COMPLETED') return false;
@@ -420,7 +436,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
               role="group"
               aria-label="Listing type"
             >
-              {(['League', 'Tournament'] as const).map((tp) => (
+              {(['League', 'Tournament', 'Pickup Soccer'] as const).map((tp) => (
                 <button
                   key={tp}
                   type="button"
@@ -435,7 +451,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
                       : 'text-slate-300 hover:text-white'
                   }`}
                 >
-                  {tp === 'League' ? 'Leagues' : 'Tournaments'}
+                  {tp === 'League' ? 'Leagues' : tp === 'Tournament' ? 'Tournaments' : 'Pickup Soccer'}
                 </button>
               ))}
             </div>
@@ -553,7 +569,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
             </div>
             <div className="space-y-1.5 max-w-xl mx-auto">
               <h3 className="font-display text-2xl font-bold text-white">
-                No {typeFilter === 'League' ? 'leagues' : 'tournaments'} yet
+                No {typeFilter === 'League' ? 'leagues' : typeFilter === 'Pickup Soccer' ? 'pickup games' : 'tournaments'} yet
               </h3>
               <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
                 Check back soon for upcoming listings, or join the waitlist for updates.
@@ -574,8 +590,8 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
           <div className="rounded-2xl border border-white/10 bg-[#111821] p-8 text-center space-y-3">
             <div className="font-display text-xl font-bold text-white">
               {hasActiveFilters
-                ? `No ${typeFilter === 'League' ? 'leagues' : 'tournaments'} match these filters`
-                : `No ${typeFilter === 'League' ? 'leagues' : 'tournaments'} available yet`}
+                ? `No ${typeFilter === 'League' ? 'leagues' : typeFilter === 'Pickup Soccer' ? 'pickup games' : 'tournaments'} match these filters`
+                : `No ${typeFilter === 'League' ? 'leagues' : typeFilter === 'Pickup Soccer' ? 'pickup games' : 'tournaments'} available yet`}
             </div>
             <p className="text-xs text-slate-400">
               {hasActiveFilters ? 'Clear one or more filters to see more listings.' : 'Try the other listing type.'}
@@ -630,7 +646,11 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
                       {getStatusLabel(league.status)}
                     </span>
                     <span className="rounded-md border border-white/20 bg-[#090D12]/75 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur">
-                      {league.leagueType}
+                      {league.tournamentEventFormat === 'pickup-soccer'
+                        ? 'Pickup Soccer'
+                        : league.tournamentEventFormat === 'two-team-event'
+                          ? 'Two-Team Event'
+                          : league.leagueType}
                     </span>
                   </div>
                 </div>
@@ -650,7 +670,11 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
                       <span className="inline-flex items-center gap-1.5">
                         <Calendar className="h-3.5 w-3.5 text-emerald-400" />
-                        {league.dayOfWeek}s
+                        {league.tournamentEventFormat !== undefined &&
+                        league.tournamentEventFormat !== 'standard' &&
+                        league.tournamentEventDates?.[0]
+                          ? league.tournamentEventDates[0]
+                          : `${league.dayOfWeek}s`}
                       </span>
                       <span>{league.format} · {league.division}</span>
                       <span className="text-emerald-300">{league.skillLevel}</span>
@@ -660,11 +684,16 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
                   <div className="flex flex-wrap items-center gap-2 border-t border-white/10 pt-3">
                     <button
                       type="button"
-                      onClick={() => onRegisterLeague(league.id, 'team')}
+                      onClick={() =>
+                        onRegisterLeague(
+                          league.id,
+                          league.tournamentEventFormat === 'pickup-soccer' ? 'solo' : 'team'
+                        )
+                      }
                       style={{ backgroundColor: db.brand.primaryColor }}
                       className="min-h-[40px] flex-1 rounded-lg px-4 py-2 text-xs font-semibold text-slate-950 hover:opacity-90 cursor-pointer whitespace-nowrap"
                     >
-                      Register
+                      {league.tournamentEventFormat === 'pickup-soccer' ? 'Join Pickup' : 'Register'}
                     </button>
                     <button
                       type="button"

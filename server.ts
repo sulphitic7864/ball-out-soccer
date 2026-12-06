@@ -2706,6 +2706,19 @@ export async function createApp() {
     ) {
       return res.status(400).json({ error: 'Choose a valid event registration audience.' });
     }
+    if (
+      body.tournamentEventFormat !== undefined &&
+      !['standard', 'pickup-soccer', 'two-team-event'].includes(body.tournamentEventFormat)
+    ) {
+      return res.status(400).json({ error: 'Choose a valid tournament event format.' });
+    }
+    if (
+      body.tournamentEventFormat !== undefined &&
+      body.tournamentEventFormat !== 'standard' &&
+      body.leagueType !== 'Tournament'
+    ) {
+      return res.status(400).json({ error: 'One-day event formats require the Tournament type.' });
+    }
     if (body.division !== undefined && !['Male', 'Female', 'Co-Ed'].includes(body.division)) {
       return res.status(400).json({ error: 'Choose a valid league division.' });
     }
@@ -2827,6 +2840,8 @@ export async function createApp() {
       description: body.description || '',
       rulesSummary: body.rulesSummary || '',
       leagueType: body.leagueType || 'League',
+      tournamentEventFormat:
+        body.leagueType === 'Tournament' ? body.tournamentEventFormat || 'standard' : undefined,
       registrationAudience: body.registrationAudience || 'teams-and-free-agents',
       competitionStructure,
       knockoutTeamCount,
@@ -2895,6 +2910,19 @@ export async function createApp() {
       body.registrationAudience !== 'teams-and-free-agents'
     ) {
       return res.status(400).json({ error: 'Choose a valid event registration audience.' });
+    }
+    if (
+      body.tournamentEventFormat !== undefined &&
+      !['standard', 'pickup-soccer', 'two-team-event'].includes(body.tournamentEventFormat)
+    ) {
+      return res.status(400).json({ error: 'Choose a valid tournament event format.' });
+    }
+    if (
+      body.tournamentEventFormat !== undefined &&
+      body.tournamentEventFormat !== 'standard' &&
+      (body.leagueType ?? league.leagueType) !== 'Tournament'
+    ) {
+      return res.status(400).json({ error: 'One-day event formats require the Tournament type.' });
     }
     const updatedGameWeeks = Number(body.gameWeeks ?? league.gameWeeks);
     const updatedMaxTeams = Number(body.maxTeams ?? league.maxTeams);

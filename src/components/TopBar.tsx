@@ -9,9 +9,9 @@ interface TopBarProps {
   brand: BrandConfig;
   activeTab: AppTab;
   activePath: string;
-  selectedLeagueType: 'All' | 'League' | 'Tournament';
+  selectedLeagueType: 'All' | 'League' | 'Tournament' | 'Pickup Soccer';
   onSelectTab: (tab: AppTab) => void;
-  onSelectLeagueType: (type: 'All' | 'League' | 'Tournament') => void;
+  onSelectLeagueType: (type: 'All' | 'League' | 'Tournament' | 'Pickup Soccer') => void;
   onNavigateToPartnerships: () => void;
   onOpenLogin: () => void;
   onNavigateToDashboard: () => void;
@@ -44,6 +44,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       isActive:
         activeTab === 'leagues' &&
         selectedLeagueType !== 'Tournament' &&
+        selectedLeagueType !== 'Pickup Soccer' &&
         activePath !== '/partnerships',
       onClick: () => onSelectLeagueType('All'),
     },
@@ -52,6 +53,12 @@ export const TopBar: React.FC<TopBarProps> = ({
       href: '/tournaments',
       isActive: activeTab === 'leagues' && selectedLeagueType === 'Tournament',
       onClick: () => onSelectLeagueType('Tournament'),
+    },
+    {
+      label: 'Pickup Soccer',
+      href: '/pickup-soccer',
+      isActive: activeTab === 'leagues' && selectedLeagueType === 'Pickup Soccer',
+      onClick: () => onSelectLeagueType('Pickup Soccer'),
     },
     {
       label: 'Schedule',
@@ -237,7 +244,7 @@ export const MobileBottomBar: React.FC<{
   brand: BrandConfig;
   activeTab: AppTab;
   onSelectTab: (tab: AppTab) => void;
-  onSelectLeagueType: (type: 'All' | 'League' | 'Tournament') => void;
+  onSelectLeagueType: (type: 'All' | 'League' | 'Tournament' | 'Pickup Soccer') => void;
 }> = ({ brand, activeTab, onSelectTab, onSelectLeagueType }) => {
   const items: { id: AppTab; label: string; icon: React.ReactNode; href: string }[] = [
     { id: 'leagues', label: 'Leagues', icon: <Trophy className="h-5 w-5" />, href: '/programs' },

@@ -13,7 +13,7 @@ import { useAppAuth } from './auth/AuthProvider.tsx';
 
 function getRouteState(): {
   tab: AppTab;
-  leagueType: 'All' | 'League' | 'Tournament';
+  leagueType: 'All' | 'League' | 'Tournament' | 'Pickup Soccer';
   adminSection: AdminSection;
 } {
   const pathname = window.location.pathname.replace(/\/+$/, '') || '/';
@@ -46,7 +46,13 @@ function getRouteState(): {
   return {
     tab: 'leagues',
     leagueType:
-      pathname === '/tournaments' ? 'Tournament' : pathname === '/leagues' ? 'League' : 'All',
+      pathname === '/pickup-soccer'
+        ? 'Pickup Soccer'
+        : pathname === '/tournaments'
+          ? 'Tournament'
+          : pathname === '/leagues'
+            ? 'League'
+            : 'All',
     adminSection: 'leagues',
   };
 }
@@ -79,11 +85,13 @@ export default function App() {
   const navigateToTab = (tab: AppTab) => {
     const routes: Record<AppTab, string> = {
       leagues:
-        selectedLeagueType === 'Tournament'
-          ? '/tournaments'
-          : selectedLeagueType === 'League'
-            ? '/leagues'
-            : '/programs',
+        selectedLeagueType === 'Pickup Soccer'
+          ? '/pickup-soccer'
+          : selectedLeagueType === 'Tournament'
+            ? '/tournaments'
+            : selectedLeagueType === 'League'
+              ? '/leagues'
+              : '/programs',
       hub: '/schedule',
       market: '/market',
       clubhouse: '/teams',
@@ -103,13 +111,19 @@ export default function App() {
     navigateToTab('community');
   };
 
-  const navigateToLeagueType = (type: 'All' | 'League' | 'Tournament') => {
+  const navigateToLeagueType = (type: 'All' | 'League' | 'Tournament' | 'Pickup Soccer') => {
     const alreadyBrowsingLeagues =
       activeTab === 'leagues' ||
-      ['/programs', '/leagues', '/tournaments'].includes(window.location.pathname);
+      ['/programs', '/leagues', '/tournaments', '/pickup-soccer'].includes(window.location.pathname);
     const currentScrollY = window.scrollY;
     const nextPath =
-      type === 'Tournament' ? '/tournaments' : type === 'League' ? '/leagues' : '/programs';
+      type === 'Pickup Soccer'
+        ? '/pickup-soccer'
+        : type === 'Tournament'
+          ? '/tournaments'
+          : type === 'League'
+            ? '/leagues'
+            : '/programs';
     setSelectedLeagueType(type);
     setActiveTab('leagues');
     if (window.location.pathname !== nextPath) window.history.pushState({}, '', nextPath);
@@ -362,12 +376,6 @@ export default function App() {
             db={db}
             onDatabaseUpdate={handleDatabaseUpdate}
             onBrowseLeagues={() => navigateToLeagueType('All')}
-            onOpenRegister={(leagueId, mode = 'team') => {
-              setRegLeagueId(leagueId);
-              setRegMode(mode);
-              setRegSplitCode('');
-              setRegModalOpen(true);
-            }}
             onOpenMarket={(tab, leagueId) => {
               setSelectedLeagueId(leagueId);
               setMarketSubTab(tab);
@@ -423,7 +431,7 @@ export default function App() {
                 onClick={() => navigateToTab('clubhouse')}
                 className="hover:text-slate-300 cursor-pointer"
               >
-                Clubhouse & Ride Hub
+                Clubhouse
               </button>
               <button
                 type="button"

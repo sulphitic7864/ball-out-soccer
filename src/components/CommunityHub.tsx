@@ -11,7 +11,6 @@ interface CommunityHubProps {
   db: LeagueDatabase;
   onDatabaseUpdate: (db: LeagueDatabase) => void;
   onBrowseLeagues: () => void;
-  onOpenRegister: (leagueId: string, mode?: 'team' | 'split' | 'solo' | 'waitlist') => void;
   onOpenMarket: (tab: 'deals', leagueId: string) => void;
   initialSection?: CommunitySection;
 }
@@ -29,7 +28,6 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   db,
   onDatabaseUpdate,
   onBrowseLeagues,
-  onOpenRegister,
   onOpenMarket,
   initialSection = 'chat',
 }) => {
@@ -45,18 +43,6 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   const [subMatchId, setSubMatchId] = useState('');
   const [subPosition, setSubPosition] = useState<PlayerPosition | 'ANY'>('ANY');
   const [subFee, setSubFee] = useState('Free / Covered by Team');
-  const [openingId, setOpeningId] = useState('');
-  const [teamOpeningId, setTeamOpeningId] = useState('');
-  const [openingName, setOpeningName] = useState('');
-  const [openingEmail, setOpeningEmail] = useState('');
-  const [openingSignature, setOpeningSignature] = useState('');
-  const [waiverAccepted, setWaiverAccepted] = useState(false);
-  const [rosterPlayersNeeded, setRosterPlayersNeeded] = useState(1);
-  const [rosterOpeningFee, setRosterOpeningFee] = useState('');
-  const [rosterInviteName, setRosterInviteName] = useState('');
-  const [rosterInviteEmail, setRosterInviteEmail] = useState('');
-  const [rosterInvitePosition, setRosterInvitePosition] = useState<PlayerPosition>('MID');
-  const [rosterInviteGender, setRosterInviteGender] = useState<'Male' | 'Female'>('Male');
   const [feedback, setFeedback] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -126,83 +112,16 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       invite.source !== 'open-roster' &&
       invite.source !== 'open-roster-application'
   );
-  const teamOpenings = (db.rosterOpenings || []).filter(
-    (opening) =>
-      opening.teamId === team?.id &&
-      opening.status === 'Open' &&
-      hasOpenSpots(opening)
-  );
-  const rosterApplications = db.teamInvites.filter(
-    (invite) =>
-      invite.leagueId === league?.id &&
-      invite.teamId === team?.id &&
-      invite.source === 'open-roster-application' &&
-      invite.status === 'Pending'
-  );
-  const myRosterApplications = db.teamInvites.filter(
-    (invite) =>
-      invite.leagueId === league?.id &&
-      invite.source === 'open-roster-application' &&
-      invite.invitedEmail?.trim().toLowerCase() === accountEmail &&
-      invite.status !== 'Accepted'
-  );
   const leagueDeals = useMemo(
     () => db.doneDeals.filter((deal) => deal.leagueId === league?.id),
     [db.doneDeals, league?.id]
   );
-  const reservedOpeningSlots = team
-    ? (db.rosterOpenings || [])
-        .filter((opening) => opening.teamId === team.id && opening.status === 'Open')
-        .reduce(
-          (total, opening) =>
-            total +
-            Math.max(
-              0,
-              Math.max(1, opening.playersNeeded ?? 1) -
-                (opening.playersJoined ?? (opening.filledByPlayerId ? 1 : 0))
-            ),
-          0
-        )
-    : 0;
-  const pendingNonOpeningInvites = team
-    ? db.teamInvites.filter(
-        (invite) =>
-          invite.teamId === team.id &&
-          (!invite.rosterOpeningId ||
-            !(db.rosterOpenings || []).some(
-              (opening) =>
-                opening.id === invite.rosterOpeningId &&
-                opening.status === 'Open'
-            )) &&
-          isPendingInvite(invite)
-      ).length
-    : 0;
-  const rosterCapacity = team
-    ? Math.max(
-        0,
-        Math.min(team.rosterLimit || league?.rosterMaxCap || 0, league?.rosterMaxCap || 0) -
-          db.players.filter((entry) => entry.teamId === team.id).length -
-          reservedOpeningSlots -
-          pendingNonOpeningInvites
-      )
-    : 0;
-  const canManageTeamRoster = Boolean(team && player?.isCaptain);
 
   useEffect(() => {
     if (!peerPlayers.some((entry) => entry.id === peerId)) setPeerId(peerPlayers[0]?.id || '');
     if (!teamMatches.some((match) => match.id === rideMatchId)) setRideMatchId(teamMatches[0]?.id || '');
     if (!teamMatches.some((match) => match.id === subMatchId)) setSubMatchId(teamMatches[0]?.id || '');
   }, [peerPlayers, peerId, teamMatches, rideMatchId, subMatchId]);
-
-  useEffect(() => {
-    if (!teamOpenings.some((opening) => opening.id === teamOpeningId)) {
-      setTeamOpeningId(teamOpenings[0]?.id || '');
-    }
-  }, [teamOpenings, teamOpeningId]);
-
-  useEffect(() => {
-    if (auth.email && !openingEmail) setOpeningEmail(auth.email);
-  }, [auth.email, openingEmail]);
 
   useEffect(() => {
     if (!leagueId && db.leagues[0]) setLeagueId(db.leagues[0].id);
@@ -321,99 +240,6 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     }, true);
   };
 
-  const joinRosterOpening = async (event: React.FormEvent) => {
-    event.preventDefault();
-    const opening = openings.find((entry) => entry.id === openingId);
-    if (!opening) {
-      setFeedback('Choose an open roster spot first.');
-      return;
-    }
-    const joined = await request(`/api/roster-openings/${opening.id}/join`, {
-      name: openingName,
-      email: openingEmail,
-      position: opening.position,
-      gender: opening.gender,
-      waiverSigned: waiverAccepted,
-      waiverSignatureName: openingSignature,
-    }, true);
-    if (joined) {
-      setOpeningName('');
-      setOpeningEmail('');
-      setOpeningSignature('');
-      setWaiverAccepted(false);
-      setFeedback('Your application was sent to the team captain for approval.');
-    }
-  };
-
-  const respondToRosterApplication = async (
-    applicationId: string,
-    decision: 'accept' | 'decline'
-  ) => {
-    const updated = await request(
-      `/api/roster-applications/${applicationId}/respond`,
-      { decision },
-      true
-    );
-    if (updated) {
-      setFeedback(decision === 'accept' ? 'Player application approved.' : 'Player application declined.');
-    }
-  };
-
-  const postRosterOpening = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!team || !player || !player.isCaptain) {
-      setFeedback('Only the captain of your selected team can post an open roster spot.');
-      return;
-    }
-    const fee = Number(rosterOpeningFee || league?.entryFeeTeam || 0);
-    const posted = await request(
-      `/api/teams/${team.id}/roster-openings`,
-      {
-        playerId: player.id,
-        playersNeeded: rosterPlayersNeeded,
-        fee,
-        position: rosterInvitePosition,
-        gender: rosterInviteGender,
-      },
-      Boolean(team.stripeCustomerId)
-    );
-    if (posted) {
-      setRosterPlayersNeeded(1);
-      setRosterOpeningFee('');
-    }
-  };
-
-  const invitePlayerToRoster = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!team || !player || !player.isCaptain || !rosterInviteName.trim() || !rosterInviteEmail.trim()) {
-      setFeedback('A captain must provide the invited player’s name and email.');
-      return;
-    }
-    const opening = teamOpenings.find((entry) => entry.id === teamOpeningId);
-    if (team.stripeCustomerId && !opening) {
-      setFeedback('Select an open roster spot before sending a secure invitation.');
-      return;
-    }
-    const url = team.stripeCustomerId && opening
-      ? `/api/teams/${team.id}/roster-openings/${opening.id}/invites`
-      : `/api/teams/${team.id}/invite`;
-    const invited = await request(
-      url,
-      {
-        invitedName: rosterInviteName,
-        invitedEmail: rosterInviteEmail,
-        invitedByPlayerId: player.id,
-        invitedGender: rosterInviteGender,
-        position: rosterInvitePosition,
-      },
-      Boolean(team.stripeCustomerId)
-    );
-    if (invited) {
-      setRosterInviteName('');
-      setRosterInviteEmail('');
-    }
-  };
-
   const respondToInvite = async (inviteId: string, decision: 'accept' | 'decline') => {
     const responseDecision = decision === 'accept' ? 'Accepted' : 'Declined';
     const result = await request(
@@ -477,28 +303,25 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
         </p>
       )}
 
-      {!league || !player ? (
+      {!league ? (
         <section className="rounded-2xl border border-white/10 bg-[#111821] p-6 sm:p-8">
           <div className="mx-auto max-w-xl text-center">
             <Users className="mx-auto h-9 w-9 text-emerald-400" />
             <p className="mt-3 text-xs font-semibold uppercase tracking-wide text-emerald-400">
               {sectionInfo?.label || 'Community'}
             </p>
-            <h2 className="mt-2 font-display text-2xl font-bold text-white">
-              {league ? `Register for ${league.name} to use this feature` : 'Register for a league to join the community'}
-            </h2>
+            <h2 className="mt-2 font-display text-2xl font-bold text-white">Browse the community</h2>
             <p className="mx-auto mt-2 max-w-lg text-sm text-slate-400">
-              {sectionInfo?.description}
+              {db.leagues.length > 0
+                ? 'Select a league above to browse its community features.'
+                : 'Community features will appear when leagues are available.'}
             </p>
             <button
               type="button"
-              onClick={() => {
-                if (league) onOpenRegister(league.id, 'team');
-                else onBrowseLeagues();
-              }}
+              onClick={onBrowseLeagues}
               className="mt-5 min-h-11 rounded-lg bg-emerald-500 px-5 py-2.5 text-sm font-bold text-slate-950 cursor-pointer"
             >
-              {league ? 'Register for a League' : 'Browse Leagues'}
+              Browse Leagues
             </button>
           </div>
         </section>
@@ -507,9 +330,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#111821] px-4 py-3">
             <div className="text-sm font-semibold text-white">{league.name}</div>
             <span className="text-xs text-slate-400">
-              {player
-                ? `Signed in as ${player.name}`
-                : 'Join a team in this league to post and message as yourself.'}
+              {player ? `Signed in as ${player.name}` : 'Browse community content without a league. Join to participate.'}
             </span>
           </div>
 
@@ -726,190 +547,19 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                     <Users className="h-5 w-5 text-emerald-400" />
                     <h2 className="font-display text-xl font-bold text-white">Open Roster Spots</h2>
                   </div>
-                  <p className="mt-1 text-xs text-slate-400">Browse recruitment openings posted by teams in {league.name}.</p>
+                  <p className="mt-1 text-xs text-slate-400">Browse available openings. Team recruitment and invitations are managed in the Clubhouse.</p>
                 </div>
                 {openings.length ? openings.map((opening) => (
-                  <button key={opening.id} type="button" onClick={() => setOpeningId(opening.id)} className={`w-full rounded-xl border p-4 text-left cursor-pointer ${openingId === opening.id ? 'border-emerald-400/40 bg-emerald-500/5' : 'border-white/10 bg-[#111821]'}`}>
+                  <article key={opening.id} className="w-full rounded-xl border border-white/10 bg-[#111821] p-4">
                     <span className="block font-semibold text-white">{opening.teamName} · {opening.position}</span>
                     <span className="mt-1 block text-xs text-slate-400">{opening.gender} · {opening.playersJoined || 0}/{opening.playersNeeded || 1} spots filled · Fee ${opening.fee}</span>
-                  </button>
+                  </article>
                 )) : <p className="rounded-xl border border-white/10 bg-[#111821] p-6 text-center text-sm text-slate-400">No open roster spots in this league.</p>}
-                {myRosterApplications.map((application) => (
-                  <p
-                    key={application.id}
-                    className={`rounded-lg border px-3 py-2 text-xs ${
-                      application.status === 'Pending'
-                        ? 'border-amber-400/25 bg-amber-400/5 text-amber-200'
-                        : 'border-rose-400/25 bg-rose-400/5 text-rose-200'
-                    }`}
-                  >
-                    Your request to join {application.teamName}: {application.status === 'Pending' ? 'waiting for captain approval' : 'declined'}.
-                  </p>
-                ))}
-                {openingId && (
-                  <form onSubmit={joinRosterOpening} className="space-y-2 rounded-xl border border-white/10 bg-[#111821] p-4">
-                    <h3 className="text-sm font-bold text-white">Apply for an open spot</h3>
-                    <p className="text-xs text-slate-400">
-                      The team captain must approve your request before you join.
-                    </p>
-                    {openings.find((opening) => opening.id === openingId)?.fee ? (
-                      <p className="text-xs text-amber-200">
-                        This spot requires payment. Ask the team for a secure invitation to complete registration and payment.
-                      </p>
-                    ) : null}
-                    <input required value={openingName} onChange={(event) => setOpeningName(event.target.value)} placeholder="Full name" className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-sm text-white" />
-                    <input required type="email" value={openingEmail} onChange={(event) => setOpeningEmail(event.target.value)} placeholder="Email" className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-sm text-white" />
-                    <input required value={openingSignature} onChange={(event) => setOpeningSignature(event.target.value)} placeholder="Type your name to sign the waiver" className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-sm text-white" />
-                    <label className="flex gap-2 text-xs text-slate-300">
-                      <input type="checkbox" checked={waiverAccepted} onChange={(event) => setWaiverAccepted(event.target.checked)} />
-                      I agree to the player waiver and this team’s roster requirements.
-                    </label>
-                    <button
-                      disabled={busy || !waiverAccepted || !auth.isSignedIn || !auth.emailVerified || Boolean(openings.find((opening) => opening.id === openingId)?.fee)}
-                      className="rounded-lg bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950 disabled:opacity-50 cursor-pointer"
-                    >
-                      {openings.find((opening) => opening.id === openingId)?.fee
-                        ? 'Secure invitation required'
-                        : auth.isSignedIn && auth.emailVerified
-                          ? 'Request Captain Approval'
-                          : 'Sign in to Apply'}
-                    </button>
-                  </form>
-                )}
+                <a href="/teams" className="inline-flex min-h-10 items-center rounded-lg border border-white/15 px-4 py-2 text-xs font-semibold text-slate-200 hover:text-white">
+                  Manage team recruitment in Clubhouse
+                </a>
               </section>
               <section className="rounded-2xl border border-white/10 bg-[#111821] p-5">
-                {canManageTeamRoster && team && player && (
-                  <div className="mb-5 space-y-4 rounded-xl border border-emerald-400/20 bg-emerald-500/5 p-4">
-                    <div>
-                      <h3 className="font-display text-lg font-bold text-white">Manage {team.name} roster opportunities</h3>
-                      <p className="mt-1 text-xs text-slate-400">Post open spots and invite players directly from Community.</p>
-                    </div>
-                    <form onSubmit={postRosterOpening} className="space-y-2 border-b border-white/10 pb-4">
-                      <label className="block text-xs text-slate-300">
-                        Players needed (up to {rosterCapacity} available)
-                        <input
-                          required
-                          type="number"
-                          min={1}
-                          max={rosterCapacity}
-                          value={rosterPlayersNeeded}
-                          onChange={(event) => setRosterPlayersNeeded(Number(event.target.value))}
-                          className="mt-1 block min-h-9 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white"
-                        />
-                      </label>
-                      <label className="block text-xs text-slate-300">
-                        Fee per player
-                        <input
-                          type="number"
-                          min={0}
-                          max={league.entryFeeTeam}
-                          step="0.01"
-                          value={rosterOpeningFee || league.entryFeeTeam}
-                          onChange={(event) => setRosterOpeningFee(event.target.value)}
-                          className="mt-1 block min-h-9 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white"
-                        />
-                      </label>
-                      <button
-                        type="submit"
-                        disabled={busy || rosterCapacity === 0 || !player.isCaptain}
-                        className="rounded-lg bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950 disabled:opacity-50 cursor-pointer"
-                      >
-                        Post Open Spot
-                      </button>
-                    </form>
-                    <form onSubmit={invitePlayerToRoster} className="space-y-2">
-                      <h4 className="text-sm font-semibold text-white">Invite a player</h4>
-                      {team.stripeCustomerId && (
-                        <select
-                          required
-                          value={teamOpeningId}
-                          onChange={(event) => setTeamOpeningId(event.target.value)}
-                          className="min-h-9 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white"
-                        >
-                          <option value="">Select an open roster spot</option>
-                          {teamOpenings.map((opening) => (
-                            <option key={opening.id} value={opening.id}>{opening.position} · {opening.gender} · ${opening.fee}</option>
-                          ))}
-                        </select>
-                      )}
-                      <input
-                        required
-                        value={rosterInviteName}
-                        onChange={(event) => setRosterInviteName(event.target.value)}
-                        placeholder="Player name"
-                        className="min-h-9 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white"
-                      />
-                      <input
-                        required
-                        type="email"
-                        value={rosterInviteEmail}
-                        onChange={(event) => setRosterInviteEmail(event.target.value)}
-                        placeholder="Player email"
-                        className="min-h-9 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white"
-                      />
-                      <div className="grid grid-cols-2 gap-2">
-                        <select
-                          value={rosterInvitePosition}
-                          onChange={(event) => setRosterInvitePosition(event.target.value as PlayerPosition)}
-                          className="min-h-9 rounded-lg border border-white/15 bg-[#090D12] px-2 text-xs text-white"
-                        >
-                          {(['GK', 'DEF', 'MID', 'FWD'] as const).map((position) => <option key={position} value={position}>{position}</option>)}
-                        </select>
-                        <select
-                          value={rosterInviteGender}
-                          onChange={(event) => setRosterInviteGender(event.target.value as 'Male' | 'Female')}
-                          className="min-h-9 rounded-lg border border-white/15 bg-[#090D12] px-2 text-xs text-white"
-                        >
-                          <option value="Male">Male</option>
-                          <option value="Female">Female</option>
-                        </select>
-                      </div>
-                      <button
-                        type="submit"
-                        disabled={busy || !player.isCaptain || (Boolean(team.stripeCustomerId) && !teamOpeningId)}
-                        className="rounded-lg border border-emerald-400/30 px-3 py-2 text-xs font-semibold text-emerald-300 disabled:opacity-50 cursor-pointer"
-                      >
-                        Send Team Invitation
-                      </button>
-                    </form>
-                  </div>
-                )}
-                {canManageTeamRoster && rosterApplications.length > 0 && (
-                  <section className="mb-5 rounded-xl border border-amber-400/25 bg-amber-400/5 p-4">
-                    <h3 className="font-display text-lg font-bold text-white">Player requests to join {team?.name}</h3>
-                    <p className="mt-1 text-xs text-slate-400">
-                      Applicants have agreed to join; approve or decline each request for your team.
-                    </p>
-                    <div className="mt-3 space-y-3">
-                      {rosterApplications.map((application) => (
-                        <article key={application.id} className="rounded-lg border border-white/10 bg-[#090D12] p-3">
-                          <p className="font-semibold text-white">{application.invitedName}</p>
-                          <p className="mt-1 text-xs text-slate-400">
-                            {application.position} · {application.invitedGender} · {application.invitedEmail}
-                          </p>
-                          <div className="mt-3 flex gap-2">
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void respondToRosterApplication(application.id, 'accept')}
-                              className="rounded-lg bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950 disabled:opacity-50 cursor-pointer"
-                            >
-                              Approve &amp; Add Player
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void respondToRosterApplication(application.id, 'decline')}
-                              className="rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-slate-300 disabled:opacity-50 cursor-pointer"
-                            >
-                              Decline
-                            </button>
-                          </div>
-                        </article>
-                      ))}
-                    </div>
-                  </section>
-                )}
                 <div className="mb-3 flex items-center gap-2">
                   <MessageCircle className="h-5 w-5 text-emerald-400" />
                   <h2 className="font-display text-xl font-bold text-white">Team Invitations</h2>
@@ -931,11 +581,6 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
             </div>
           )}
 
-          {!leaguePlayers.length && section !== 'rosters' && section !== 'ticker' && (
-            <p className="rounded-xl border border-white/10 bg-[#111821] p-4 text-sm text-slate-400">
-              {section === 'chat' ? 'Join this league to post league-wide messages and polls.' : 'Join this league to take part. Community sections remain available while you browse.'}
-            </p>
-          )}
         </>
       )}
     </div>

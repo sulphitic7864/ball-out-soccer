@@ -42,6 +42,7 @@ import type {
   Player,
   SkillLevel,
   StaffMember,
+  TournamentEventFormat,
   Venue,
 } from '../types.ts';
 import {
@@ -174,6 +175,8 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const [newLeagueDescription, setNewLeagueDescription] = useState('');
   const [newLeagueRules, setNewLeagueRules] = useState('');
   const [newLeagueType, setNewLeagueType] = useState<LeagueType>('League');
+  const [newTournamentEventFormat, setNewTournamentEventFormat] =
+    useState<TournamentEventFormat>('standard');
   const [newLeagueRegistrationAudience, setNewLeagueRegistrationAudience] =
     useState<RegistrationAudience>('teams-and-free-agents');
   const [newCompetitionStructure, setNewCompetitionStructure] = useState<CompetitionStructure>('league-only');
@@ -186,6 +189,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const [newLeagueFeeTeam, setNewLeagueFeeTeam] = useState(2500);
   const [newLeagueFeeSolo, setNewLeagueFeeSolo] = useState(250);
   const [newLeagueMaxTeams, setNewLeagueMaxTeams] = useState(10);
+  const [newLeagueRosterCap, setNewLeagueRosterCap] = useState(11);
   const [newLeagueGameWeeks, setNewLeagueGameWeeks] = useState(15);
   const [newLeagueGamesPerWeek, setNewLeagueGamesPerWeek] = useState<1 | 2>(1);
   const [newLeagueStartDate, setNewLeagueStartDate] = useState('Kickoff Date TBD');
@@ -1204,6 +1208,14 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                     return;
                   }
                   if (
+                    newLeagueType === 'Tournament' &&
+                    newTournamentEventFormat !== 'standard' &&
+                    !/^\d{4}-\d{2}-\d{2}$/.test(newTournamentEventDatesText.trim())
+                  ) {
+                    setStatusMsg('Choose one event date for Pickup Soccer and Two-Team events.');
+                    return;
+                  }
+                  if (
                     !Number.isFinite(newLeagueFeeTeam) ||
                     newLeagueFeeTeam < 0 ||
                     !Number.isFinite(newLeagueFeeSolo) ||
@@ -1243,6 +1255,8 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                       description: newLeagueDescription,
                       rulesSummary: newLeagueRules,
                       leagueType: newLeagueType,
+                      tournamentEventFormat:
+                        newLeagueType === 'Tournament' ? newTournamentEventFormat : undefined,
                       registrationAudience: newLeagueRegistrationAudience,
                       competitionStructure: newCompetitionStructure,
                       knockoutTeamCount: newKnockoutTeamCount,
@@ -1253,7 +1267,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                       status: 'TESTING',
                       dayOfWeek: newLeagueDay,
                       format: newLeagueFormat,
-                      rosterMaxCap: 11,
+                      rosterMaxCap: newLeagueRosterCap,
                       minPlayersToConfirm: newLeagueMinPlayers,
                       division: newLeagueDivision,
                       skillLevel: newLeagueSkill,
@@ -1297,7 +1311,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                 <h3 className="font-display text-xl font-bold text-white">
                   League &amp; Tournament Builder
                 </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div className={`grid grid-cols-1 ${newLeagueType === 'Tournament' ? 'sm:grid-cols-5' : 'sm:grid-cols-4'} gap-3`}>
                   <input
                     type="text"
                     required
@@ -1312,12 +1326,46 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                       const nextType = e.target.value as LeagueType;
                       setNewLeagueType(nextType);
                       setNewCompetitionStructure(nextType === 'Tournament' ? 'league-and-knockout' : 'league-only');
+                      if (nextType === 'League') setNewTournamentEventFormat('standard');
                     }}
                     className="rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs text-white"
                   >
                     <option value="League">Regular League</option>
                     <option value="Tournament">Tournament</option>
                   </select>
+                  {newLeagueType === 'Tournament' && (
+                    <select
+                      value={newTournamentEventFormat}
+                      aria-label="Tournament event format"
+                      onChange={(e) => {
+                        const nextFormat = e.target.value as TournamentEventFormat;
+                        setNewTournamentEventFormat(nextFormat);
+                        if (nextFormat !== 'standard') {
+                          setNewCompetitionStructure('league-only');
+                          setNewLeagueMaxTeams(2);
+                          setNewLeagueGameWeeks(1);
+                          setNewTournamentEventDatesText('');
+                          if (nextFormat === 'pickup-soccer') {
+                            setNewLeagueRegistrationAudience('free-agents-only');
+                          } else {
+                            setNewLeagueRegistrationAudience('teams-and-free-agents');
+                          }
+                        } else {
+                          setNewCompetitionStructure('knockout-only');
+                          setNewKnockoutTeamCount(4);
+                          setNewLeagueMaxTeams(10);
+                          setNewLeagueGameWeeks(15);
+                          setNewTournamentEventDatesText('');
+                          setNewLeagueRegistrationAudience('teams-and-free-agents');
+                        }
+                      }}
+                      className="rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs text-white"
+                    >
+                      <option value="standard">Standard Tournament</option>
+                      <option value="pickup-soccer">Pickup Soccer (One Day)</option>
+                      <option value="two-team-event">Two-Team Event (One Day)</option>
+                    </select>
+                  )}
                   <select
                     value={newLeagueRegistrationAudience}
                     onChange={(e) =>
@@ -1330,6 +1378,11 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                     <option value="teams-and-free-agents">Teams &amp; Free Agents</option>
                   </select>
                 </div>
+                {newLeagueType === 'Tournament' && newTournamentEventFormat !== 'standard' ? (
+                  <p className="rounded-lg border border-emerald-400/20 bg-emerald-500/5 px-3 py-2 text-xs text-emerald-200">
+                    One-day event: a single scheduled fixture, without league standings or a playoff bracket.
+                  </p>
+                ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[10px] text-slate-400 mb-1">Competition Phases</label>
@@ -1369,6 +1422,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                     </div>
                   )}
                 </div>
+                )}
 
                 {/* Manual City & Venue / Field Inputs (No Pre-Loaded Venue List) */}
                 <div className="rounded-xl border border-white/10 bg-[#090D12] p-3.5 space-y-3">
@@ -1509,7 +1563,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                 </div>
 
                 {/* Pricing Defaults ($250 Free Agent / $2,500 Full Team — Editable Anytime, No Deposits) */}
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
                   <div>
                     <label className="block text-[10px] text-slate-400 mb-1">Full Team Price ($)</label>
                     <input
@@ -1536,11 +1590,12 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                     <label className="block text-[10px] text-slate-400 mb-1">Max Teams</label>
                     <input
                       type="number"
-                      min={0}
-                      max={128}
+                      min={newTournamentEventFormat === 'standard' ? 0 : 2}
+                      max={newTournamentEventFormat === 'standard' ? 128 : 2}
                       step={1}
                       required
                       value={newLeagueMaxTeams}
+                      disabled={newLeagueType === 'Tournament' && newTournamentEventFormat !== 'standard'}
                       onChange={(e) => {
                         const nextMaxTeams = Number(e.target.value);
                         setNewLeagueMaxTeams(nextMaxTeams);
@@ -1553,15 +1608,35 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                       className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs font-mono-num text-white"
                     />
                     <p className="mt-1 text-[10px] text-slate-500">
-                      Enter 0 to create an empty league. Set a capacity of at least 2 before accepting teams or generating fixtures.
+                      {newLeagueType === 'Tournament' && newTournamentEventFormat !== 'standard'
+                        ? 'One-day event templates are limited to two teams.'
+                        : 'Enter 0 to create an empty league. Set a capacity of at least 2 before accepting teams or generating fixtures.'}
                     </p>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">Players Per Team</label>
+                    <input
+                      type="number"
+                      min={5}
+                      max={30}
+                      step={1}
+                      required
+                      value={newLeagueRosterCap}
+                      onChange={(e) => {
+                        const nextCap = Number(e.target.value);
+                        setNewLeagueRosterCap(nextCap);
+                        setNewLeagueMinPlayers((current) => Math.min(nextCap, current));
+                      }}
+                      className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs font-mono-num text-white"
+                    />
+                    <p className="mt-1 text-[10px] text-slate-500">Maximum roster size for each team.</p>
                   </div>
                   <div>
                     <label className="block text-[10px] text-slate-400 mb-1">Players to Confirm</label>
                     <input
                       type="number"
                       min={0}
-                      max={11}
+                      max={newLeagueRosterCap}
                       value={newLeagueMinPlayers}
                       onChange={(e) => setNewLeagueMinPlayers(Math.max(0, Number(e.target.value) || 0))}
                       className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs font-mono-num text-white"
@@ -1580,7 +1655,10 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                       min={1}
                       max={30}
                       value={newLeagueGameWeeks}
-                      disabled={newCompetitionStructure === 'knockout-only'}
+                      disabled={
+                        newCompetitionStructure === 'knockout-only' ||
+                        (newLeagueType === 'Tournament' && newTournamentEventFormat !== 'standard')
+                      }
                       onChange={(e) => setNewLeagueGameWeeks(Number(e.target.value))}
                       className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs font-mono-num text-white"
                     />
@@ -1618,17 +1696,35 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
 
                 {newLeagueType === 'Tournament' && (
                   <div>
-                    <label className="block text-[10px] text-slate-400 mb-1">Tournament Event Dates</label>
-                    <textarea
-                      rows={3}
-                      value={newTournamentEventDatesText}
-                      onChange={(e) => setNewTournamentEventDatesText(e.target.value)}
-                      placeholder={'2027-01-03\n2027-01-10\n2027-01-17'}
-                      className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs font-mono-num text-white"
-                    />
-                    <p className="mt-1 text-[10px] text-slate-500">
-                      Enter valid dates in order, one per line. Use one date for a one-day event or list each session (for example, three Sundays). League-phase sessions come first, followed by knockouts; the last date is reused for remaining sessions or rounds.
-                    </p>
+                    {newTournamentEventFormat === 'standard' ? (
+                      <>
+                        <label className="block text-[10px] text-slate-400 mb-1">Tournament Event Dates</label>
+                        <textarea
+                          rows={3}
+                          value={newTournamentEventDatesText}
+                          onChange={(e) => setNewTournamentEventDatesText(e.target.value)}
+                          placeholder={'2027-01-03\n2027-01-10\n2027-01-17'}
+                          className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs font-mono-num text-white"
+                        />
+                        <p className="mt-1 text-[10px] text-slate-500">
+                          Enter valid dates in order, one per line. Use one date for a one-day event or list each session.
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <label className="block text-[10px] text-slate-400 mb-1">Event Date</label>
+                        <input
+                          type="date"
+                          required
+                          value={newTournamentEventDatesText.trim()}
+                          onChange={(e) => setNewTournamentEventDatesText(e.target.value)}
+                          className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs font-mono-num text-white"
+                        />
+                        <p className="mt-1 text-[10px] text-slate-500">
+                          Set one date. Event location is controlled by the venue and field details above.
+                        </p>
+                      </>
+                    )}
                   </div>
                 )}
 

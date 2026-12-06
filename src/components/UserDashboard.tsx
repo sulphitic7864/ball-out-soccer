@@ -3,7 +3,6 @@ import {
   ArrowLeftRight,
   ArrowRight,
   CalendarDays,
-  Car,
   CircleDollarSign,
   ClipboardCheck,
   ShieldCheck,
@@ -348,13 +347,6 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                       className="rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/5"
                     >
                       Team space & RSVP
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onOpenTeam(team.id, 'rides')}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/5"
-                    >
-                      <Car className="h-3.5 w-3.5" aria-hidden="true" /> Ride Hub
                     </button>
                     <button
                       type="button"

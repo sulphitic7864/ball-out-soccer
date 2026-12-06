@@ -160,7 +160,6 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
       { id: 'press' as const, label: 'Post-Match Press', detail: 'Share match reports, reactions, and player highlights.' },
       { id: 'honors' as const, label: 'Board & Badges', detail: 'View team achievements, honors, and badges.' },
       { id: 'opponent' as const, label: 'Opponent Match Lobby', detail: 'Connect with the opposing team around an upcoming match.' },
-      { id: 'rides' as const, label: 'Ride Hub', detail: 'Coordinate rides and pickup plans for matchday.' },
       { id: 'roster' as const, label: 'Team Roster & Fees', detail: 'Manage your roster, invitations, and team fees.' },
       { id: 'studio' as const, label: 'Team Studio & QR', detail: 'Customize your team space and share its QR code.' },
     ];
@@ -228,7 +227,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                 onClick={() => onOpenRegister(previewLeague.id, 'team')}
                 className="min-h-[42px] rounded-lg bg-emerald-500 px-5 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
               >
-                Register for a League
+                Create / Join Team
               </button>
             ) : (
               <button
@@ -629,14 +628,6 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
               </select>
             )}
 
-            <button
-              type="button"
-              onClick={() => onOpenRegister(league.id, 'team')}
-              className="min-h-[42px] inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
-            >
-              <UserPlus className="h-3.5 w-3.5" />
-              <span>Create / Join Team</span>
-            </button>
           </div>
         </div>
 

@@ -7,6 +7,7 @@ export type LeagueStatus = 'TESTING' | 'OPEN' | 'LIVE' | 'COMPLETED';
 export type LeagueType = 'League' | 'Tournament';
 export type RegistrationAudience = 'free-agents-only' | 'teams-and-free-agents';
 export type CompetitionStructure = 'league-only' | 'knockout-only' | 'league-and-knockout';
+export type TournamentEventFormat = 'standard' | 'pickup-soccer' | 'two-team-event';
 export type RegistrationStatus = 'Pending Payment' | 'Complete';
 
 export interface BrandConfig {
@@ -49,6 +50,7 @@ export interface League {
   description?: string;
   rulesSummary?: string;
   leagueType: LeagueType;
+  tournamentEventFormat?: TournamentEventFormat;
   registrationAudience?: RegistrationAudience;
   competitionStructure?: CompetitionStructure;
   knockoutTeamCount?: number;
