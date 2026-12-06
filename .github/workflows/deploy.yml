@@ -50,7 +50,7 @@ jobs:
           SSH_USERNAME: ${{ secrets.SSH_USERNAME }}
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           SSH_HOST_FINGERPRINT: ${{ secrets.SSH_HOST_FINGERPRINT }}
-          DEPLOY_PATH: ${{ vars.DEPLOY_PATH }}
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH || secrets.DEPLOY_PATH }}
         run: |
           set -euo pipefail
           for name in SSH_HOST SSH_USERNAME SSH_PRIVATE_KEY SSH_HOST_FINGERPRINT DEPLOY_PATH; do
@@ -63,7 +63,7 @@ jobs:
       - name: Update code and build on Hosting.com
         uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         env:
-          DEPLOY_PATH: ${{ vars.DEPLOY_PATH }}
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH || secrets.DEPLOY_PATH }}
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USERNAME }}
@@ -86,12 +86,17 @@ jobs:
             git pull --ff-only origin main
             npm ci --include=dev
             npm run build
+            pkill -f '[n]ode server\.ts' || status=$?
+            if [ "${status:-0}" -gt 1 ]; then
+              echo "Failed to stop the deployed Node.js worker."
+              exit "$status"
+            fi
 
-      - name: Note manual worker restart
+      - name: Note supervised worker restart
         if: success()
         run: |
           {
             echo "## Hosting.com deployment"
             echo "Code was pulled and the production frontend was built."
-            echo "Restart the Node.js worker from the Enhance panel to activate the new server process."
+            echo "The app's node server.ts process was stopped so Hosting.com's supervisor can restart it automatically."
           } >> "$GITHUB_STEP_SUMMARY"

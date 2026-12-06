@@ -33,7 +33,7 @@ The app stores competition and community data in the JSON payload in `ball_out_s
 
 ## GitHub Actions CI/CD
 
-The [deployment workflow](./.github/workflows/deploy.yml) type-checks and builds on pull requests and pushes to `main`. A successful push to `main` deploys over SSH, updates the server checkout, installs dependencies, and builds the frontend. The workflow currently leaves restarting the Node.js worker to the Enhance panel; restart it there after a successful deployment so server-side changes become active.
+The [deployment workflow](./.github/workflows/deploy.yml) type-checks and builds on pull requests and pushes to `main`. A successful push to `main` deploys over SSH, updates the server checkout, installs dependencies, and builds the frontend. After the build, it stops the app's `node server.ts` process so Hosting.com's supervisor can restart it automatically. The process match is scoped to this app's start command rather than every Node.js process on the hosting account.
 
 Configure these GitHub repository **Actions secrets**:
 
@@ -44,7 +44,7 @@ Configure these GitHub repository **Actions secrets**:
 
 Configure these repository **Actions variables**:
 
-- `DEPLOY_PATH`: remote path to the deployed checkout containing `package.json` (absolute or relative to the SSH home directory). If unset, deployment fails safely instead of guessing the path.
+- `DEPLOY_PATH`: remote path to the deployed checkout containing `package.json` (absolute or relative to the SSH home directory). The workflow also accepts it as a repository secret for existing setups. If unset in both places, deployment fails safely instead of guessing the path.
 - `SSH_PORT`: SSH port; optional, defaults to `22`. It may also be stored as an Actions secret.
 
 Keep the application `.env` on the server; do not commit it or put it in the workflow. The remote checkout must have `origin` pointing to this GitHub repository and be on `main`.
