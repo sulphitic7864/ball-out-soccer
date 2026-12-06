@@ -71,7 +71,6 @@ jobs:
           port: ${{ secrets.SSH_PORT || vars.SSH_PORT || '22' }}
           fingerprint: ${{ secrets.SSH_HOST_FINGERPRINT }}
           envs: DEPLOY_PATH
-          script_stop: true
           script: |
             set -eu
             case "$DEPLOY_PATH" in
