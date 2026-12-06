@@ -11,10 +11,12 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import heroImage from '../assets/images/hero_floodlit_pitch_1795345163452.jpg';
+import { useAppAuth } from '../auth/AuthProvider.tsx';
 import type { League, LeagueDatabase, LeagueType, Partner } from '../types.ts';
 import {
   checkCoEdTeamCompliance,
   computeChampionsCupSeeds,
+  computeStandings,
 } from '../utils/leagueHelpers.ts';
 import { TeamRegistrationInvites } from './TeamRegistrationInvites.tsx';
 
@@ -43,6 +45,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
   onOpenHub,
   onDatabaseUpdate,
 }) => {
+  const auth = useAppAuth();
   const [typeFilter, setTypeFilter] = useState<DirectoryType>(
     selectedLeagueType === 'Pickup Soccer'
       ? 'Pickup Soccer'
@@ -50,11 +53,20 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
         ? 'Tournament'
         : 'League'
   );
+  const [standingsLeagueId, setStandingsLeagueId] = useState(
+    () =>
+      db.leagues.find(
+        (league) =>
+          league.tournamentEventFormat !== 'pickup-soccer' &&
+          league.tournamentEventFormat !== 'two-team-event'
+      )?.id || ''
+  );
   const [registrationFilters, setRegistrationFilters] = useState<RegistrationFilter[]>([]);
   const [dayFilter, setDayFilter] = useState<string>('All');
   const [skillFilter, setSkillFilter] = useState<string>('All');
   const [isFilterMenuOpen, setIsFilterMenuOpen] = useState(false);
   const filterMenuRef = useRef<HTMLDivElement>(null);
+  const autoSelectedMembershipRef = useRef('');
   const [imgErrors, setImgErrors] = useState<Record<string, boolean>>({});
 
   // Become a Partner form
@@ -65,6 +77,48 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
   const [partnerEmail, setPartnerEmail] = useState('');
   const [partnerUrl, setPartnerUrl] = useState('');
   const [partnerSubmitted, setPartnerSubmitted] = useState(false);
+  const accountEmail = auth.email?.trim().toLowerCase();
+  const paidPlayer = useMemo(
+    () =>
+      auth.isSignedIn && auth.emailVerified && accountEmail
+        ? db.players
+            .filter(
+              (player) =>
+                player.email.trim().toLowerCase() === accountEmail &&
+                player.registrationStatus === 'Complete' &&
+                Boolean(player.teamId)
+            )
+            .sort((a, b) =>
+              (b.registrationCompletedAt || b.joinedTeamAt).localeCompare(
+                a.registrationCompletedAt || a.joinedTeamAt
+              )
+            )[0]
+        : undefined,
+    [auth.isSignedIn, auth.emailVerified, accountEmail, db.players]
+  );
+  const standingsLeagues = db.leagues.filter(
+    (league) =>
+      league.tournamentEventFormat !== 'pickup-soccer' &&
+      league.tournamentEventFormat !== 'two-team-event'
+  );
+  const standingsLeague =
+    standingsLeagues.find((league) => league.id === standingsLeagueId) || standingsLeagues[0];
+  const standings = useMemo(
+    () =>
+      standingsLeague
+        ? computeStandings(standingsLeague.id, db.teams, db.matches)
+        : [],
+    [standingsLeague, db.teams, db.matches]
+  );
+  const paidPlayerTeam =
+    paidPlayer?.leagueId === standingsLeague?.id
+      ? db.teams.find((team) => team.id === paidPlayer.teamId)
+      : undefined;
+  const paidPlayerStanding = paidPlayerTeam
+    ? standings.find((row) => row.teamId === paidPlayerTeam.id)
+    : undefined;
+  const visibleStandings =
+    paidPlayer?.leagueId === standingsLeague?.id ? standings : standings.slice(0, 6);
 
   useEffect(() => {
     setTypeFilter(
@@ -75,6 +129,19 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
           : 'League'
     );
   }, [selectedLeagueType]);
+
+  useEffect(() => {
+    if (!auth.isLoaded) return;
+    if (!paidPlayer) {
+      autoSelectedMembershipRef.current = '';
+      return;
+    }
+    const membershipKey = `${paidPlayer.id}:${paidPlayer.registrationCompletedAt || paidPlayer.registrationStatus}`;
+    if (autoSelectedMembershipRef.current !== membershipKey) {
+      autoSelectedMembershipRef.current = membershipKey;
+      setStandingsLeagueId(paidPlayer.leagueId);
+    }
+  }, [auth.isLoaded, paidPlayer]);
 
   useEffect(() => {
     if (!isFilterMenuOpen) return;
@@ -560,6 +627,95 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
             </div>
           </div>
         </div>
+
+        {standingsLeague && (
+          <section
+            aria-labelledby="public-standings-title"
+            className="overflow-hidden rounded-2xl border border-white/10 bg-[#111821]"
+          >
+            <header className="flex flex-col gap-3 border-b border-white/10 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+              <div>
+                <h2 id="public-standings-title" className="font-display text-xl font-bold text-white">
+                  {standingsLeague.name} Standings
+                </h2>
+                <p className="mt-1 text-xs text-slate-400">
+                  {paidPlayer?.leagueId === standingsLeague.id
+                    ? paidPlayerStanding
+                      ? `Your team, ${paidPlayerTeam?.name}, is currently ranked #${paidPlayerStanding.rank}.`
+                      : `Your registration is linked to ${standingsLeague.name}. Official standings appear when teams are confirmed.`
+                    : 'Public preview · Showing the top six teams. Complete registration to personalize this view to your league.'}
+                </p>
+              </div>
+              <label className="text-xs font-semibold text-slate-300">
+                League
+                <select
+                  aria-label="Select league standings"
+                  value={standingsLeague.id}
+                  onChange={(event) => setStandingsLeagueId(event.target.value)}
+                  className="mt-1 block min-h-10 min-w-48 rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white"
+                >
+                  {standingsLeagues.map((league) => (
+                    <option key={league.id} value={league.id}>{league.name}</option>
+                  ))}
+                </select>
+              </label>
+            </header>
+            {visibleStandings.length ? (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-[#090D12] text-[11px] font-semibold text-slate-400">
+                    <tr>
+                      <th className="px-4 py-2.5">#</th>
+                      <th className="px-4 py-2.5">Team</th>
+                      <th className="px-3 py-2.5 text-right">GP</th>
+                      <th className="px-3 py-2.5 text-right">W</th>
+                      <th className="px-3 py-2.5 text-right">D</th>
+                      <th className="px-3 py-2.5 text-right">L</th>
+                      <th className="px-4 py-2.5 text-right">PTS</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {visibleStandings.map((row) => {
+                      const isUserTeam = row.teamId === paidPlayerTeam?.id;
+                      return (
+                        <tr
+                          key={row.teamId}
+                          className={isUserTeam ? 'bg-emerald-500/10 text-white' : 'text-slate-300'}
+                        >
+                          <td className="px-4 py-2.5 font-mono-num text-xs font-bold">{row.rank}</td>
+                          <td className="px-4 py-2.5 font-medium">
+                            <span className="inline-flex items-center gap-2">
+                              <span
+                                aria-hidden="true"
+                                className="h-2.5 w-2.5 rounded-sm"
+                                style={{ backgroundColor: row.kitColor }}
+                              />
+                              {row.teamName}
+                              {isUserTeam && (
+                                <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                                  Your team
+                                </span>
+                              )}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono-num">{row.gp}</td>
+                          <td className="px-3 py-2.5 text-right font-mono-num">{row.w}</td>
+                          <td className="px-3 py-2.5 text-right font-mono-num">{row.d}</td>
+                          <td className="px-3 py-2.5 text-right font-mono-num">{row.l}</td>
+                          <td className="px-4 py-2.5 text-right font-mono-num font-bold">{row.pts}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="px-5 py-6 text-center text-sm text-slate-400">
+                Standings will appear once teams are confirmed for this league.
+              </p>
+            )}
+          </section>
+        )}
 
         {/* League & Tournament Cards */}
         {db.leagues.length === 0 ? (
