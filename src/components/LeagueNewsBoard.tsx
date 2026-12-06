@@ -22,11 +22,14 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
   const auth = useAppAuth();
   const [kind, setKind] = useState<'message' | 'poll'>('message');
   const [text, setText] = useState('');
+  const [displayName, setDisplayName] = useState('');
   const [pollOptions, setPollOptions] = useState(DEFAULT_POLL_OPTIONS);
   const [comments, setComments] = useState<Record<string, string>>({});
   const [feedback, setFeedback] = useState('');
   const league = db.leagues.find((entry) => entry.id === leagueId);
   const player = db.players.find((entry) => entry.id === activePlayerId && entry.leagueId === leagueId);
+  const canParticipate = auth.isSignedIn && auth.emailVerified;
+  const participantName = player?.name || displayName.trim();
   const posts = useMemo(
     () =>
       (db.newsPosts || [])
@@ -43,7 +46,7 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
       const token = await auth.getToken();
       if (!token) {
         auth.openSignIn();
-        throw new Error('Sign in with the player account to continue.');
+        throw new Error('Sign in with a verified account to continue.');
       }
       const response = await fetch(url, {
         method: 'POST',
@@ -66,14 +69,21 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
 
   const createPost = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!player) return;
+    if (!canParticipate) {
+      auth.openSignIn();
+      return;
+    }
+    if (!participantName) {
+      setFeedback('Enter the name you want to use in the community.');
+      return;
+    }
     const options = pollOptions.map((option) => option.trim()).filter(Boolean);
     if (kind === 'poll' && options.length < 2) {
       setFeedback('Add at least two poll responses before publishing.');
       return;
     }
     const saved = await update(`/api/leagues/${leagueId}/news`, {
-      playerId: player.id,
+      authorName: participantName,
       kind,
       text,
       options: kind === 'poll' ? options : undefined,
@@ -101,7 +111,7 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
             <div>
               <h2 className="font-display text-xl font-bold text-white">{league.name} News &amp; Community</h2>
               <p className="text-xs text-slate-400">
-                Chat with teams in your division, post unlimited polls, reply, and react. Polls refresh each game week.
+                Share posts and polls with the community. No team or paid league registration is required to participate.
               </p>
             </div>
           </div>
@@ -110,12 +120,25 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
           </span>
         </div>
 
-        {!player && (
-          <p className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/5 px-3 py-2 text-xs text-amber-200">
-            Community posts are open to browse. Join this league to post, reply, react, or vote as yourself.
-          </p>
+        {!canParticipate && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-400/20 bg-amber-400/5 px-3 py-2 text-xs text-amber-200">
+            <span>Community is open to everyone. Sign in for free to post, reply, react, and vote; no team or paid registration is required.</span>
+            <button type="button" onClick={auth.openSignIn} className="rounded-lg border border-amber-300/30 px-3 py-1.5 font-semibold text-amber-100 hover:bg-amber-400/10">
+              Sign in to participate
+            </button>
+          </div>
         )}
-        {player && <form onSubmit={createPost} className="mt-4 space-y-3 rounded-xl border border-white/10 bg-[#090D12] p-3">
+        {canParticipate && <form onSubmit={createPost} className="mt-4 space-y-3 rounded-xl border border-white/10 bg-[#090D12] p-3">
+          {!player && (
+            <input
+              required
+              maxLength={60}
+              value={displayName}
+              onChange={(event) => setDisplayName(event.target.value)}
+              placeholder="Name to show in the community"
+              className="w-full rounded-lg border border-white/15 bg-[#111821] px-3 py-2 text-xs text-white"
+            />
+          )}
           <div className="flex gap-2">
             {(['message', 'poll'] as const).map((nextKind) => (
               <button
@@ -212,8 +235,8 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
                     <button
                       key={option.id}
                       type="button"
-                      disabled={!player}
-                      onClick={() => void update(`/api/news/${post.id}/vote`, { playerId: player?.id, optionId: option.id })}
+                      disabled={!canParticipate}
+                      onClick={() => void update(`/api/news/${post.id}/vote`, { optionId: option.id })}
                       className="flex w-full items-center justify-between rounded-lg border border-white/10 bg-[#090D12] px-3 py-2 text-xs text-slate-200 hover:border-emerald-400/40 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       <span>{option.label}</span>
@@ -230,8 +253,8 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
                     <button
                       key={emoji}
                       type="button"
-                      disabled={!player}
-                      onClick={() => void update(`/api/news/${post.id}/reaction`, { playerId: player?.id, emoji })}
+                      disabled={!canParticipate}
+                      onClick={() => void update(`/api/news/${post.id}/reaction`, { emoji })}
                       className="rounded-lg border border-white/10 bg-[#090D12] px-2.5 py-1.5 text-xs text-slate-200 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       {emoji} {reaction?.playerIds.length || 0}
@@ -247,17 +270,32 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
                     <span className="text-slate-200">{comment.text}</span>
                   </div>
                 ))}
-                {player && <form
+                {canParticipate && <form
                   onSubmit={async (event) => {
                     event.preventDefault();
                     const comment = comments[post.id]?.trim();
                     if (!comment) return;
-                    const saved = await update(`/api/news/${post.id}/comment`, { playerId: player.id, text: comment });
+                    if (!participantName) {
+                      setFeedback('Enter the name you want to use in the community.');
+                      return;
+                    }
+                    const saved = await update(`/api/news/${post.id}/comment`, { authorName: participantName, text: comment });
                     if (saved) setComments((current) => ({ ...current, [post.id]: '' }));
                   }}
                   className="flex gap-2"
                 >
                   <MessageSquare className="mt-2 h-4 w-4 shrink-0 text-slate-500" />
+                  {!player && (
+                    <input
+                      required
+                      maxLength={60}
+                      value={displayName}
+                      onChange={(event) => setDisplayName(event.target.value)}
+                      placeholder="Name"
+                      aria-label="Name to show in the community"
+                      className="w-28 shrink-0 rounded-lg border border-white/10 bg-[#090D12] px-2 py-2 text-xs text-white"
+                    />
+                  )}
                   <input
                     value={comments[post.id] || ''}
                     onChange={(event) => setComments((current) => ({ ...current, [post.id]: event.target.value }))}

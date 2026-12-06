@@ -6664,8 +6664,8 @@ export async function createApp() {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
     const league = db.leagues.find((entry) => entry.id === req.params.id);
-    const { playerId, kind, text, options } = req.body as {
-      playerId: string;
+    const { authorName, kind, text, options } = req.body as {
+      authorName?: string;
       kind: 'message' | 'poll';
       text: string;
       options?: string[];
@@ -6676,14 +6676,15 @@ export async function createApp() {
           .map((option) => option.trim().slice(0, 100))
           .filter(Boolean)
       : [];
+    if (!league) return res.status(404).json({ error: 'League not found.' });
     const player = db.players.find(
       (entry) =>
-        entry.id === playerId &&
-        entry.leagueId === league?.id &&
+        entry.leagueId === league.id &&
         entry.email.trim().toLowerCase() === identity.email
     );
     const team = db.teams.find((entry) => entry.id === player?.teamId);
-    if (!league || !player || !team) return res.status(403).json({ error: 'Join a team in this league to post.' });
+    const displayName = player?.name || (typeof authorName === 'string' ? authorName.trim().slice(0, 60) : '');
+    if (!displayName) return res.status(400).json({ error: 'Enter a community display name.' });
     if (!text?.trim() || text.trim().length > 1000) {
       return res.status(400).json({ error: 'Write a post of 1–1,000 characters.' });
     }
@@ -6695,10 +6696,10 @@ export async function createApp() {
       id: uid('news'),
       leagueId: league.id,
       week: league.currentWeek,
-      teamId: team.id,
-      teamName: team.name,
-      authorPlayerId: player.id,
-      authorName: player.name,
+      teamId: team?.id || '',
+      teamName: team?.name || 'Community',
+      authorPlayerId: identity.userId,
+      authorName: displayName,
       kind: kind === 'poll' ? 'poll' : 'message',
       text: text.trim(),
       options:
@@ -6722,21 +6723,21 @@ export async function createApp() {
     if (!identity) return;
     const post = (db.newsPosts || []).find((entry) => entry.id === req.params.id);
     if (!post) return res.status(404).json({ error: 'News post not found.' });
-    const { playerId, text } = req.body as { playerId: string; text: string };
+    const { authorName, text } = req.body as { authorName?: string; text: string };
     const player = db.players.find(
       (entry) =>
-        entry.id === playerId &&
         entry.leagueId === post.leagueId &&
         entry.email.trim().toLowerCase() === identity.email
     );
-    if (!player) return res.status(403).json({ error: 'Join a team in this league to reply.' });
+    const displayName = player?.name || (typeof authorName === 'string' ? authorName.trim().slice(0, 60) : '');
+    if (!displayName) return res.status(400).json({ error: 'Enter a community display name.' });
     if (!text?.trim() || text.trim().length > 500) {
       return res.status(400).json({ error: 'Write a reply of 1–500 characters.' });
     }
     post.comments.push({
       id: uid('comment'),
-      playerId: player.id,
-      playerName: player.name,
+      playerId: identity.userId,
+      playerName: displayName,
       text: text.trim(),
       createdAt: new Date().toISOString(),
     });
@@ -6751,20 +6752,13 @@ export async function createApp() {
     if (!post || post.kind !== 'poll' || post.week !== db.leagues.find((entry) => entry.id === post.leagueId)?.currentWeek) {
       return res.status(404).json({ error: 'This poll is closed.' });
     }
-    const { playerId, optionId } = req.body as { playerId: string; optionId: string };
-    const player = db.players.find(
-      (entry) =>
-        entry.id === playerId &&
-        entry.leagueId === post.leagueId &&
-        entry.email.trim().toLowerCase() === identity.email
-    );
-    if (!player) return res.status(403).json({ error: 'Join a team in this league to vote.' });
+    const { optionId } = req.body as { optionId: string };
     if (!post.options?.some((option) => option.id === optionId)) {
       return res.status(400).json({ error: 'Choose a valid poll option.' });
     }
     for (const option of post.options) {
-      option.voterIds = option.voterIds.filter((id) => id !== player.id);
-      if (option.id === optionId) option.voterIds.push(player.id);
+      option.voterIds = option.voterIds.filter((id) => id !== identity.userId);
+      if (option.id === optionId) option.voterIds.push(identity.userId);
     }
     saveDatabase(db);
     res.json(db);
@@ -6775,27 +6769,20 @@ export async function createApp() {
     if (!identity) return;
     const post = (db.newsPosts || []).find((entry) => entry.id === req.params.id);
     if (!post) return res.status(404).json({ error: 'News post not found.' });
-    const { playerId, emoji } = req.body as { playerId: string; emoji: string };
-    const player = db.players.find(
-      (entry) =>
-        entry.id === playerId &&
-        entry.leagueId === post.leagueId &&
-        entry.email.trim().toLowerCase() === identity.email
-    );
-    if (!player) return res.status(403).json({ error: 'Join a team in this league to react.' });
+    const { emoji } = req.body as { emoji: string };
     if (!['👍', '👎', '🔥', '😂', '⚽'].includes(emoji)) {
-      return res.status(400).json({ error: 'Choose a valid reaction as a player in this league.' });
+      return res.status(400).json({ error: 'Choose a supported community reaction.' });
     }
     post.reactions = post.reactions || [];
     for (const reaction of post.reactions) {
-      reaction.playerIds = reaction.playerIds.filter((id) => id !== player.id);
+      reaction.playerIds = reaction.playerIds.filter((id) => id !== identity.userId);
     }
     let reaction = post.reactions.find((entry) => entry.emoji === emoji);
     if (!reaction) {
       reaction = { emoji, playerIds: [] };
       post.reactions.push(reaction);
     }
-    reaction.playerIds.push(player.id);
+    reaction.playerIds.push(identity.userId);
     saveDatabase(db);
     res.json(db);
   });

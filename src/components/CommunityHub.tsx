@@ -16,7 +16,7 @@ interface CommunityHubProps {
 }
 
 const sections: { id: CommunitySection; label: string; description: string }[] = [
-  { id: 'chat', label: 'League Chat & Polls', description: 'Post to your league and create polls with your own response choices.' },
+  { id: 'chat', label: 'Community Chat & Polls', description: 'Post, vote, react, and reply without registering for a league.' },
   { id: 'messages', label: '1-on-1 Messages', description: 'Message players in your selected league privately.' },
   { id: 'rides', label: 'Ride Hub', description: 'Coordinate matchday rides and pickups.' },
   { id: 'subs', label: 'Sub Requests', description: 'Request match cover, apply, and review applications as a team.' },
@@ -330,7 +330,11 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#111821] px-4 py-3">
             <div className="text-sm font-semibold text-white">{league.name}</div>
             <span className="text-xs text-slate-400">
-              {player ? `Signed in as ${player.name}` : 'Browse community content without a league. Join to participate.'}
+              {player
+                ? `Signed in as ${player.name}`
+                : auth.isSignedIn && auth.emailVerified
+                  ? 'Community participation is open. No team registration required.'
+                  : 'Community is open to browse. Sign in to join the conversation.'}
             </span>
           </div>
 
