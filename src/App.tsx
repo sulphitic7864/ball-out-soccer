@@ -435,6 +435,9 @@ export default function App() {
               >
                 Market & Subs
               </button>
+              <a href="mailto:lifeis2fresh@gmail.com" className="hover:text-slate-300">
+                Support
+              </a>
             </div>
           </div>
         </footer>
