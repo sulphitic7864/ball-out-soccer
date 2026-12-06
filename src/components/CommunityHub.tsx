@@ -122,7 +122,8 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   }, [peerPlayers, peerId, teamMatches, rideMatchId]);
 
   useEffect(() => {
-    if (!leagueId && db.leagues[0]) setLeagueId(db.leagues[0].id);
+    if (db.leagues.some((entry) => entry.id === leagueId)) return;
+    setLeagueId(db.leagues[0]?.id || '');
   }, [db.leagues, leagueId]);
 
   const request = async (url: string, body: object, authenticated = false) => {
@@ -250,7 +251,9 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
         <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-emerald-400">Community</p>
-            <h1 className="mt-1 font-display text-3xl font-bold text-white">Your league community</h1>
+            <h1 className="mt-1 font-display text-3xl font-bold text-white">
+              {db.leagues.length ? 'Your league community' : 'Ball Out Soccer Community'}
+            </h1>
             <p className="mt-2 max-w-2xl text-sm text-slate-400">
               League conversations, custom polls, private messages, rides, sub requests, and open roster spots live here.
             </p>
@@ -297,7 +300,15 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
         </p>
       )}
 
-      {!league ? (
+      {!league && section === 'chat' ? (
+        <LeagueNewsBoard
+          db={db}
+          leagueId=""
+          isGlobalBoard
+          activePlayerId=""
+          onDatabaseUpdate={onDatabaseUpdate}
+        />
+      ) : !league ? (
         <section className="rounded-2xl border border-white/10 bg-[#111821] p-6 sm:p-8">
           <div className="mx-auto max-w-xl text-center">
             <Users className="mx-auto h-9 w-9 text-emerald-400" />
@@ -308,7 +319,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
             <p className="mx-auto mt-2 max-w-lg text-sm text-slate-400">
               {db.leagues.length > 0
                 ? 'Select a league above to browse its community features.'
-                : 'Community features will appear when leagues are available.'}
+                : 'Team-specific features will return when leagues and teams are available. Community posts and polls remain here.'}
             </p>
             <button
               type="button"

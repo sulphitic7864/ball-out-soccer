@@ -6,6 +6,7 @@ import { useAppAuth } from '../auth/AuthProvider.tsx';
 interface LeagueNewsBoardProps {
   db: LeagueDatabase;
   leagueId: string;
+  isGlobalBoard?: boolean;
   activePlayerId: string;
   onDatabaseUpdate: (db: LeagueDatabase) => void;
 }
@@ -16,6 +17,7 @@ const DEFAULT_POLL_OPTIONS = ['Yes', 'No', 'Not sure'];
 export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
   db,
   leagueId,
+  isGlobalBoard = false,
   activePlayerId,
   onDatabaseUpdate,
 }) => {
@@ -27,18 +29,29 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
   const [comments, setComments] = useState<Record<string, string>>({});
   const [feedback, setFeedback] = useState('');
   const league = db.leagues.find((entry) => entry.id === leagueId);
+  const globalBoard = isGlobalBoard || !league;
   const player = db.players.find((entry) => entry.id === activePlayerId && entry.leagueId === leagueId);
   const canParticipate = auth.isSignedIn && auth.emailVerified;
   const participantName = player?.name || displayName.trim();
+  const isGlobalPost = (post: LeagueNewsPost) =>
+    Boolean(post.isGlobal) || !db.leagues.some((entry) => entry.id === post.leagueId);
   const posts = useMemo(
     () =>
       (db.newsPosts || [])
-        .filter((post) => post.leagueId === leagueId && post.week === (league?.currentWeek ?? 1))
+        .filter((post) =>
+          globalBoard
+            ? isGlobalPost(post)
+            : isGlobalPost(post) ||
+              (post.leagueId === leagueId && post.week === (league?.currentWeek ?? 1))
+        )
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-    [db.newsPosts, leagueId, league?.currentWeek]
+    [db.newsPosts, db.leagues, globalBoard, leagueId, league?.currentWeek]
   );
   const archivedCount = (db.newsPosts || []).filter(
-    (post) => post.leagueId === leagueId && post.week !== (league?.currentWeek ?? 1)
+    (post) =>
+      !isGlobalPost(post) &&
+      post.leagueId === leagueId &&
+      post.week !== (league?.currentWeek ?? 1)
   ).length;
 
   const update = async (url: string, body: object): Promise<boolean> => {
@@ -82,7 +95,7 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
       setFeedback('Add at least two poll responses before publishing.');
       return;
     }
-    const saved = await update(`/api/leagues/${leagueId}/news`, {
+    const saved = await update(globalBoard ? '/api/community/news' : `/api/leagues/${leagueId}/news`, {
       authorName: participantName,
       kind,
       text,
@@ -94,7 +107,7 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
     }
   };
 
-  if (!league) {
+  if (!league && !globalBoard) {
     return (
       <div className="rounded-2xl border border-white/10 bg-[#111821] p-6 text-sm text-slate-400">
         Select a league to browse its community.
@@ -109,15 +122,19 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
           <div className="flex items-center gap-2">
             <Newspaper className="h-5 w-5 text-emerald-400" />
             <div>
-              <h2 className="font-display text-xl font-bold text-white">{league.name} News &amp; Community</h2>
+              <h2 className="font-display text-xl font-bold text-white">
+                {globalBoard ? 'Ball Out Soccer Community' : `${league?.name} News & Community`}
+              </h2>
               <p className="text-xs text-slate-400">
                 Share posts and polls with the community. No team or paid league registration is required to participate.
               </p>
             </div>
           </div>
-          <span className="rounded-full border border-emerald-400/20 bg-emerald-400/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300">
-            Week {league.currentWeek}
-          </span>
+          {!globalBoard && league && (
+            <span className="rounded-full border border-emerald-400/20 bg-emerald-400/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300">
+              Week {league.currentWeek}
+            </span>
+          )}
         </div>
 
         {!canParticipate && (
@@ -158,7 +175,11 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
             maxLength={1000}
             value={text}
             onChange={(event) => setText(event.target.value)}
-            placeholder={kind === 'poll' ? 'Ask your division a question…' : 'Share league news, a shout-out, or a matchday update…'}
+            placeholder={
+              kind === 'poll'
+                ? globalBoard ? 'Ask the community a question…' : 'Ask your division a question…'
+                : globalBoard ? 'Share something with the soccer community…' : 'Share league news, a shout-out, or a matchday update…'
+            }
             className="min-h-20 w-full rounded-lg border border-white/15 bg-[#111821] p-3 text-sm text-white"
           />
           {kind === 'poll' && (
@@ -214,7 +235,7 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
 
       {posts.length === 0 ? (
         <div className="rounded-2xl border border-white/10 bg-[#111821] p-8 text-center text-sm text-slate-400">
-          No posts this game week yet. Start the division conversation.
+          {globalBoard ? 'No community posts yet. Start the conversation.' : 'No posts this game week yet. Start the division conversation.'}
         </div>
       ) : (
         <div className="space-y-4">
@@ -222,10 +243,16 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
             <article key={post.id} className="rounded-2xl border border-white/10 bg-[#111821] p-5 space-y-4">
               <header className="flex items-start justify-between gap-3">
                 <div>
-                  <div className="text-sm font-semibold text-white">{post.authorName} <span className="text-xs font-normal text-emerald-300">· {post.teamName}</span></div>
-                  <div className="text-[11px] text-slate-500">Week {post.week} · {new Date(post.createdAt).toLocaleString()}</div>
+                  <div className="text-sm font-semibold text-white">{post.authorName} <span className="text-xs font-normal text-emerald-300">· {isGlobalPost(post) ? 'Community' : post.teamName}</span></div>
+                  <div className="text-[11px] text-slate-500">
+                    {isGlobalPost(post) ? 'Community' : `Week ${post.week}`} · {new Date(post.createdAt).toLocaleString()}
+                  </div>
                 </div>
-                {post.kind === 'poll' && <span className="rounded bg-amber-400/10 px-2 py-1 text-[10px] font-semibold text-amber-300">WEEKLY POLL</span>}
+                {post.kind === 'poll' && (
+                  <span className="rounded bg-amber-400/10 px-2 py-1 text-[10px] font-semibold text-amber-300">
+                    {isGlobalPost(post) ? 'COMMUNITY POLL' : 'WEEKLY POLL'}
+                  </span>
+                )}
               </header>
               <p className="whitespace-pre-wrap text-sm text-slate-200">{post.text}</p>
 
@@ -300,7 +327,7 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
                     value={comments[post.id] || ''}
                     onChange={(event) => setComments((current) => ({ ...current, [post.id]: event.target.value }))}
                     maxLength={500}
-                    placeholder="Reply to the division…"
+                    placeholder={isGlobalPost(post) ? 'Reply to the community…' : 'Reply to the division…'}
                     className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#090D12] px-3 py-2 text-xs text-white"
                   />
                   <button type="submit" className="rounded-lg border border-white/10 px-3 py-2 text-xs font-semibold text-slate-200">Reply</button>

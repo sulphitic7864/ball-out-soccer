@@ -2066,10 +2066,26 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                           type="button"
                           title="Delete League"
                           onClick={async () => {
-                            const res = await fetch(`/api/leagues/${lg.id}`, { method: 'DELETE' });
-                            if (res.ok) {
-                              onDatabaseUpdate(await res.json());
-                              setStatusMsg(`Deleted league "${lg.name}".`);
+                            const confirmed = window.confirm(
+                              `Permanently delete "${lg.name}" and its teams, players, matches, Clubhouse polls, and other league data? Community posts and polls will be kept in the Community section.`
+                            );
+                            if (!confirmed) return;
+                            try {
+                              const token = await account.getToken();
+                              if (!token) {
+                                account.openSignIn();
+                                throw new Error('Sign in with the administrator account to delete a league.');
+                              }
+                              const res = await fetch(`/api/leagues/${lg.id}`, {
+                                method: 'DELETE',
+                                headers: { Authorization: `Bearer ${token}` },
+                              });
+                              const data = (await res.json()) as LeagueDatabase & { error?: string };
+                              if (!res.ok) throw new Error(data.error || 'Could not delete the league.');
+                              onDatabaseUpdate(data);
+                              setStatusMsg(`Deleted league "${lg.name}". Community posts and polls were kept.`);
+                            } catch (error) {
+                              setStatusMsg(error instanceof Error ? error.message : 'Could not delete the league.');
                             }
                           }}
                           className="min-h-[38px] inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs text-rose-300 hover:bg-rose-500/20 cursor-pointer"

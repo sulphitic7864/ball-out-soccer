@@ -3160,13 +3160,111 @@ export async function createApp() {
     res.json({ db, waitlistNotification });
   });
 
-  app.delete('/api/leagues/:id', (req, res) => {
+  app.delete('/api/leagues/:id', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Only an administrator can delete a league.' });
+    }
     const lid = req.params.id;
+    const teamIds = new Set(db.teams.filter((team) => team.leagueId === lid).map((team) => team.id));
+    const playerIds = new Set(db.players.filter((player) => player.leagueId === lid).map((player) => player.id));
+    const matchIds = new Set(db.matches.filter((match) => match.leagueId === lid).map((match) => match.id));
+    const openingIds = new Set(
+      (db.rosterOpenings || [])
+        .filter((opening) => opening.leagueId === lid)
+        .map((opening) => opening.id)
+    );
+
     db.leagues = db.leagues.filter((l) => l.id !== lid);
     db.teams = db.teams.filter((t) => t.leagueId !== lid);
     db.players = db.players.filter((p) => p.leagueId !== lid);
     db.matches = db.matches.filter((m) => m.leagueId !== lid);
+    db.transfers = db.transfers.filter(
+      (entry) =>
+        entry.leagueId !== lid &&
+        !teamIds.has(entry.fromTeamId || '') &&
+        !teamIds.has(entry.toTeamId || '') &&
+        !teamIds.has(entry.borrowingTeamId || '') &&
+        !teamIds.has(entry.lendingTeamId || '')
+    );
+    db.doneDeals = db.doneDeals.filter((entry) => entry.leagueId !== lid);
+    db.waitlist = db.waitlist.filter((entry) => entry.leagueId !== lid);
+    db.rides = db.rides.filter(
+      (entry) =>
+        entry.leagueId !== lid &&
+        !playerIds.has(entry.riderPlayerId) &&
+        !playerIds.has(entry.driverPlayerId || '')
+    );
+    db.teamMessages = db.teamMessages.filter((entry) => !teamIds.has(entry.teamId));
+    db.directMessages = db.directMessages.filter(
+      (entry) => !playerIds.has(entry.fromPlayerId) && !playerIds.has(entry.toPlayerId)
+    );
+    db.rsvps = db.rsvps.filter(
+      (entry) =>
+        !matchIds.has(entry.matchId) &&
+        !teamIds.has(entry.teamId) &&
+        !playerIds.has(entry.playerId)
+    );
+    db.polls = db.polls.filter(
+      (entry) => entry.leagueId !== lid && !teamIds.has(entry.teamId)
+    );
+    const activeLeagueIds = new Set(db.leagues.map((league) => league.id));
+    db.newsPosts = (db.newsPosts || []).map((entry) => {
+      if (entry.leagueId === lid || entry.isGlobal || !activeLeagueIds.has(entry.leagueId)) {
+        return { ...entry, isGlobal: true, teamId: '', teamName: 'Community' };
+      }
+      return entry;
+    });
+    db.opponentMessages = db.opponentMessages.filter((entry) => !matchIds.has(entry.matchId));
+    db.subRequests = db.subRequests.filter(
+      (entry) =>
+        entry.leagueId !== lid &&
+        !matchIds.has(entry.matchId) &&
+        !teamIds.has(entry.teamId)
+    );
+    db.motmVotes = db.motmVotes.filter(
+      (entry) =>
+        !matchIds.has(entry.matchId) &&
+        !teamIds.has(entry.teamId) &&
+        !playerIds.has(entry.voterPlayerId) &&
+        !playerIds.has(entry.nomineePlayerId)
+    );
+    db.teamInvites = db.teamInvites.filter(
+      (entry) =>
+        entry.leagueId !== lid &&
+        !teamIds.has(entry.teamId) &&
+        !openingIds.has(entry.rosterOpeningId || '') &&
+        !playerIds.has(entry.invitedPlayerId || '') &&
+        !playerIds.has(entry.invitedByPlayerId || '') &&
+        !playerIds.has(entry.applicantPlayerId || '')
+    );
+    db.freeAgentInvites = db.freeAgentInvites.filter(
+      (entry) =>
+        entry.leagueId !== lid &&
+        !teamIds.has(entry.inviterTeamId) &&
+        !playerIds.has(entry.inviterPlayerId)
+    );
+    db.rosterOpenings = (db.rosterOpenings || []).filter(
+      (entry) => entry.leagueId !== lid && !teamIds.has(entry.teamId)
+    );
+    db.pressConferences = (db.pressConferences || []).filter(
+      (entry) => !matchIds.has(entry.matchId) && !teamIds.has(entry.teamId)
+    );
+    db.matchReactions = (db.matchReactions || []).filter(
+      (entry) => !matchIds.has(entry.matchId) && !playerIds.has(entry.playerId)
+    );
+    db.teamAchievements = (db.teamAchievements || []).filter(
+      (entry) =>
+        entry.leagueId !== lid &&
+        !teamIds.has(entry.teamId) &&
+        !matchIds.has(entry.matchId || '')
+    );
+    db.mutedPlayerIds = db.mutedPlayerIds.filter((id) => !playerIds.has(id));
     db.championsCup.linkedLeagueIds = db.championsCup.linkedLeagueIds.filter((id) => id !== lid);
+    db.championsCup.matches = db.championsCup.matches.filter(
+      (match) => !teamIds.has(match.homeTeamId) && !teamIds.has(match.awayTeamId)
+    );
     saveDatabase(db);
     res.json(db);
   });
@@ -6783,6 +6881,57 @@ export async function createApp() {
     res.json(db);
   });
 
+  app.post('/api/community/news', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const { authorName, kind, text, options } = req.body as {
+      authorName?: string;
+      kind: 'message' | 'poll';
+      text: string;
+      options?: string[];
+    };
+    const pollOptions = Array.isArray(options)
+      ? options
+          .filter((option): option is string => typeof option === 'string')
+          .map((option) => option.trim().slice(0, 100))
+          .filter(Boolean)
+      : [];
+    const displayName = typeof authorName === 'string' ? authorName.trim().slice(0, 60) : '';
+    if (!displayName) return res.status(400).json({ error: 'Enter a community display name.' });
+    if (typeof text !== 'string' || !text.trim() || text.trim().length > 1000) {
+      return res.status(400).json({ error: 'Write a post of 1–1,000 characters.' });
+    }
+    if (kind === 'poll' && pollOptions.length < 2) {
+      return res.status(400).json({ error: 'A poll needs at least two options.' });
+    }
+    db.newsPosts = db.newsPosts || [];
+    db.newsPosts.unshift({
+      id: uid('news'),
+      leagueId: 'community',
+      isGlobal: true,
+      week: 0,
+      teamId: '',
+      teamName: 'Community',
+      authorPlayerId: identity.userId,
+      authorName: displayName,
+      kind: kind === 'poll' ? 'poll' : 'message',
+      text: text.trim(),
+      options:
+        kind === 'poll'
+          ? pollOptions.map((label, index) => ({
+              id: `news_opt_${index}_${Date.now()}`,
+              label,
+              voterIds: [],
+            }))
+          : undefined,
+      comments: [],
+      reactions: [],
+      createdAt: new Date().toISOString(),
+    });
+    saveDatabase(db);
+    res.json(db);
+  });
+
   app.post('/api/news/:id/comment', async (req, res) => {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
@@ -6814,7 +6963,14 @@ export async function createApp() {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
     const post = (db.newsPosts || []).find((entry) => entry.id === req.params.id);
-    if (!post || post.kind !== 'poll' || post.week !== db.leagues.find((entry) => entry.id === post.leagueId)?.currentWeek) {
+    const isGlobalPost =
+      Boolean(post?.isGlobal) ||
+      Boolean(post && !db.leagues.some((entry) => entry.id === post.leagueId));
+    if (
+      !post ||
+      post.kind !== 'poll' ||
+      (!isGlobalPost && post.week !== db.leagues.find((entry) => entry.id === post.leagueId)?.currentWeek)
+    ) {
       return res.status(404).json({ error: 'This poll is closed.' });
     }
     const { optionId } = req.body as { optionId: string };

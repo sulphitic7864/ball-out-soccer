@@ -475,6 +475,7 @@ export interface TeamPoll {
 export interface LeagueNewsPost {
   id: string;
   leagueId: string;
+  isGlobal?: boolean;
   week: number;
   teamId: string;
   teamName: string;
