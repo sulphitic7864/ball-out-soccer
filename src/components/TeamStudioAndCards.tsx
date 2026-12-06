@@ -10,12 +10,14 @@ import {
   Check,
 } from 'lucide-react';
 import type { League, LeagueDatabase, Player, Team } from '../types.ts';
+import { useAppAuth } from '../auth/AuthProvider.tsx';
 import { computePlayerOvr, getEffectiveTeamCaps } from '../utils/leagueHelpers.ts';
 
 interface TeamStudioProps {
   team: Team;
   league: League;
   roster: Player[];
+  captainEmail: string;
   splitLink: string;
   onDatabaseUpdate: (db: LeagueDatabase) => void;
 }
@@ -24,9 +26,11 @@ export const TeamStudioPanel: React.FC<TeamStudioProps> = ({
   team,
   league,
   roster,
+  captainEmail,
   splitLink,
   onDatabaseUpdate,
 }) => {
+  const auth = useAppAuth();
   const [name, setName] = useState(team.name);
   const [tag, setTag] = useState(team.tag || team.name.slice(0, 3).toUpperCase());
   const [bio, setBio] = useState(team.bio || '');
@@ -45,6 +49,7 @@ export const TeamStudioPanel: React.FC<TeamStudioProps> = ({
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
     setName(team.name);
@@ -74,12 +79,30 @@ export const TeamStudioPanel: React.FC<TeamStudioProps> = ({
 
   const handleSaveStudio = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    if (!auth.isSignedIn || !auth.emailVerified) {
+      setErrorMsg('Sign in with the verified captain account to save Team Studio changes.');
+      auth.openSignIn();
+      return;
+    }
+    if (auth.email?.trim().toLowerCase() !== captainEmail.trim().toLowerCase()) {
+      setErrorMsg('Sign in with the verified email address listed for this team’s captain.');
+      return;
+    }
+    const token = await auth.getToken();
+    if (!token) {
+      setErrorMsg('Your sign-in session has expired. Sign in again to save Team Studio changes.');
+      return;
+    }
     setSaving(true);
     setSavedMsg('');
+    setErrorMsg('');
     try {
       const res = await fetch(`/api/teams/${team.id}/studio`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
         body: JSON.stringify({
           name,
           tag,
@@ -96,10 +119,12 @@ export const TeamStudioPanel: React.FC<TeamStudioProps> = ({
           autoFlippedCoEd: league.division === 'Co-Ed' && maleCap === 4 && femaleCap === 7,
         }),
       });
-      if (res.ok) {
-        onDatabaseUpdate(await res.json());
-        setSavedMsg('Team Studio saved!');
-      }
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not save Team Studio changes.');
+      onDatabaseUpdate(data);
+      setSavedMsg('Team Studio saved!');
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : 'Could not save Team Studio changes.');
     } finally {
       setSaving(false);
     }
@@ -197,6 +222,11 @@ export const TeamStudioPanel: React.FC<TeamStudioProps> = ({
               </span>
             )}
           </div>
+          {errorMsg && (
+            <p role="alert" className="text-xs text-rose-300">
+              {errorMsg}
+            </p>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
             <div className="sm:col-span-2">

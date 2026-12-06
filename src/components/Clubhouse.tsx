@@ -115,6 +115,15 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
     roster.find((p) => p.id === activePlayerId) ||
     db.players.find((p) => p.id === activePlayerId) ||
     roster[0];
+  const isActingRosterCaptain = Boolean(
+    team &&
+      actingPlayer?.teamId === team.id &&
+      actingPlayer.isCaptain &&
+      roster.some((player) => player.id === actingPlayer.id) &&
+      auth.isSignedIn &&
+      auth.emailVerified &&
+      auth.email?.trim().toLowerCase() === actingPlayer.email.trim().toLowerCase()
+  );
   const invitedPlayers = db.players.filter(
     (player) =>
       team &&
@@ -134,6 +143,10 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
     [league, db.teams, db.matches]
   );
 
+  useEffect(() => {
+    if (subTab === 'studio' && !isActingRosterCaptain) setSubTab('locker');
+  }, [isActingRosterCaptain, subTab]);
+
   if (!team || !league || !actingPlayer) {
     const firstLeague = db.leagues[0];
     const clubhouseFeatures = [
@@ -142,7 +155,6 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
       { label: 'Honors & Stats', description: 'Player records, awards, and season achievements.' },
       { label: 'Opponent Lobby', description: 'Matchday chat and coordination with the opposing team.' },
       { label: 'Roster & Fees', description: 'Manage teammates and team fees.' },
-      { label: 'Team Studio', description: 'Customize team identity, kits, lineup, and player cards.' },
     ];
     return (
       <div className="mx-auto max-w-4xl px-4 sm:px-6 py-16">
@@ -552,8 +564,10 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
               value={team.id}
               onChange={(e) => {
                 onSelectTeam(e.target.value);
-                const firstOnTeam = db.players.find((p) => p.teamId === e.target.value);
-                if (firstOnTeam) onSelectActivePlayer(firstOnTeam.id);
+                const captainOrFirstOnTeam =
+                  db.players.find((p) => p.teamId === e.target.value && p.isCaptain) ||
+                  db.players.find((p) => p.teamId === e.target.value);
+                if (captainOrFirstOnTeam) onSelectActivePlayer(captainOrFirstOnTeam.id);
               }}
               className="min-h-[42px] rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs font-medium text-white"
             >
@@ -596,7 +610,9 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
             { id: 'opponent' as const, label: 'Opponent Match Lobby', icon: <Shield className="h-4 w-4" /> },
             { id: 'roster' as const, label: 'Team Roster & Fees', icon: <Users className="h-4 w-4" /> },
             { id: 'studio' as const, label: 'Team Studio & QR', icon: <Palette className="h-4 w-4" /> },
-          ].map((tab) => (
+          ]
+            .filter((tab) => tab.id !== 'studio' || isActingRosterCaptain)
+            .map((tab) => (
             <button
               key={tab.id}
               type="button"
@@ -2013,13 +2029,15 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                       </div>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setSubTab('studio')}
-                    className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-300 cursor-pointer"
-                  >
-                    Edit Team Kits →
-                  </button>
+                  {isActingRosterCaptain && (
+                    <button
+                      type="button"
+                      onClick={() => setSubTab('studio')}
+                      className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-300 cursor-pointer"
+                    >
+                      Edit Team Kits →
+                    </button>
+                  )}
                 </div>
 
                 {roster.map((p) => {
@@ -2454,11 +2472,12 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
       )}
 
       {/* TAB 5: TEAM STUDIO, QR POSTER & LINEUP TACTICS BOARD */}
-      {subTab === 'studio' && (
+      {subTab === 'studio' && isActingRosterCaptain && (
         <TeamStudioPanel
           team={team}
           league={league}
           roster={roster}
+          captainEmail={actingPlayer.email}
           splitLink={splitLink}
           onDatabaseUpdate={onDatabaseUpdate}
         />

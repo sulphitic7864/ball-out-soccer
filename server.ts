@@ -4214,9 +4214,20 @@ export async function createApp() {
   });
 
   // Captain Team Studio ("Make It Yours" + Co-Ed Split + Lineup Board + Jersey #)
-  app.patch('/api/teams/:id/studio', (req, res) => {
+  app.patch('/api/teams/:id/studio', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
     const team = db.teams.find((t) => t.id === req.params.id);
     if (!team) return res.status(404).json({ error: 'Team not found' });
+    const captain = db.players.find(
+      (player) =>
+        player.teamId === team.id &&
+        player.isCaptain &&
+        player.email.trim().toLowerCase() === identity.email
+    );
+    if (!captain) {
+      return res.status(403).json({ error: 'Only this team’s verified roster captain can update Team Studio.' });
+    }
 
     const {
       name,
