@@ -40,12 +40,13 @@ Configure these GitHub repository **Actions secrets**:
 - `SSH_HOST`: Hosting.com SSH host name or IP address.
 - `SSH_USERNAME`: Hosting.com SSH account name.
 - `SSH_PRIVATE_KEY`: private key whose public key is authorized for that account.
-- `SSH_HOST_FINGERPRINT`: verified SHA256 fingerprint of the Hosting.com SSH host key.
 
 Configure these repository **Actions variables**:
 
 - `DEPLOY_PATH`: remote path to the deployed checkout containing `package.json` (absolute or relative to the SSH home directory). The workflow also accepts it as a repository secret for existing setups. If unset in both places, deployment fails safely instead of guessing the path.
 - `SSH_PORT`: SSH port; optional, defaults to `22`. It may also be stored as an Actions secret.
+
+The workflow does not pin or verify the SSH server's host key. SSH traffic is encrypted and the private key authenticates the deployment account, but GitHub Actions cannot confirm that it reached the intended server. Use only with a trusted, confirmed `SSH_HOST`; restoring host-key verification is recommended.
 
 Keep the application `.env` on the server; do not commit it or put it in the workflow. The remote checkout must have `origin` pointing to this GitHub repository and be on `main`.
 

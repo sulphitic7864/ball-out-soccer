@@ -49,11 +49,10 @@ jobs:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_USERNAME: ${{ secrets.SSH_USERNAME }}
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-          SSH_HOST_FINGERPRINT: ${{ secrets.SSH_HOST_FINGERPRINT }}
           DEPLOY_PATH: ${{ vars.DEPLOY_PATH || secrets.DEPLOY_PATH }}
         run: |
           set -euo pipefail
-          for name in SSH_HOST SSH_USERNAME SSH_PRIVATE_KEY SSH_HOST_FINGERPRINT DEPLOY_PATH; do
+          for name in SSH_HOST SSH_USERNAME SSH_PRIVATE_KEY DEPLOY_PATH; do
             if [ -z "${!name}" ]; then
               echo "::error::Missing required GitHub Actions secret or variable: $name"
               exit 1
@@ -69,7 +68,6 @@ jobs:
           username: ${{ secrets.SSH_USERNAME }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           port: ${{ secrets.SSH_PORT || vars.SSH_PORT || '22' }}
-          fingerprint: ${{ secrets.SSH_HOST_FINGERPRINT }}
           envs: DEPLOY_PATH
           script: |
             set -eu
