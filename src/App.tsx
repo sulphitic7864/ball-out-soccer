@@ -390,6 +390,7 @@ export default function App() {
             db={db}
             onDatabaseUpdate={handleDatabaseUpdate}
             onOpenSchedule={() => navigateToTab('hub')}
+            onOpenCommunity={() => navigateToCommunity('subs')}
             onOpenTeam={(teamId, clubhouseTab = 'locker') => {
               setSelectedClubhouseTab(clubhouseTab);
               setSelectedTeamId(teamId);

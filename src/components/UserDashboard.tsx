@@ -17,6 +17,7 @@ interface UserDashboardProps {
   db: LeagueDatabase;
   onDatabaseUpdate: (db: LeagueDatabase) => void;
   onOpenSchedule: () => void;
+  onOpenCommunity: () => void;
   onOpenTeam: (
     teamId: string,
     tab?: 'locker' | 'rides' | 'roster'
@@ -58,6 +59,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   db,
   onDatabaseUpdate,
   onOpenSchedule,
+  onOpenCommunity,
   onOpenTeam,
   onOpenMarket,
   onBrowsePrograms,
@@ -315,9 +317,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
             </button>
             <button
               type="button"
-              onClick={() =>
-                onOpenMarket('subs', primaryPlayer?.leagueId, primaryPlayer?.id)
-              }
+              onClick={onOpenCommunity}
               className="flex min-h-16 items-center gap-3 rounded-xl border border-white/10 bg-[#111821] p-4 text-left hover:border-emerald-500/30 hover:bg-white/5"
             >
               <Users className="h-5 w-5 shrink-0 text-emerald-400" aria-hidden="true" />

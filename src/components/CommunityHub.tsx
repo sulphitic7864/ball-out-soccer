@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowLeftRight, Car, MessageCircle, Users, UserPlus } from 'lucide-react';
-import type { LeagueDatabase, Player, PlayerPosition, RideRequest, SubRequest } from '../types.ts';
+import { ArrowLeftRight, Car, MessageCircle, Users } from 'lucide-react';
+import type { LeagueDatabase, Player, RideRequest, SubRequest } from '../types.ts';
 import { useAppAuth } from '../auth/AuthProvider.tsx';
 import { LeagueNewsBoard } from './LeagueNewsBoard.tsx';
 import { TeamRegistrationInvites } from './TeamRegistrationInvites.tsx';
@@ -19,7 +19,7 @@ const sections: { id: CommunitySection; label: string; description: string }[] =
   { id: 'chat', label: 'Community Chat & Polls', description: 'Post, vote, react, and reply without registering for a league.' },
   { id: 'messages', label: '1-on-1 Messages', description: 'Message players in your selected league privately.' },
   { id: 'rides', label: 'Ride Hub', description: 'Coordinate matchday rides and pickups.' },
-  { id: 'subs', label: 'Sub Requests', description: 'Request match cover, apply, and review applications as a team.' },
+  { id: 'subs', label: 'Sub Requests', description: 'See team requests and accept a spot if you are available to sub.' },
   { id: 'rosters', label: 'Roster Invites & Open Spots', description: 'Find available roster spots and respond to team invitations.' },
   { id: 'ticker', label: 'Transfer Ticker', description: 'See completed transfers, loans, and substitute claims.' },
 ];
@@ -40,9 +40,6 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   const [ridePhone, setRidePhone] = useState('');
   const [rideMatchId, setRideMatchId] = useState('');
   const [driverPhone, setDriverPhone] = useState('');
-  const [subMatchId, setSubMatchId] = useState('');
-  const [subPosition, setSubPosition] = useState<PlayerPosition | 'ANY'>('ANY');
-  const [subFee, setSubFee] = useState('Free / Covered by Team');
   const [feedback, setFeedback] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -120,8 +117,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   useEffect(() => {
     if (!peerPlayers.some((entry) => entry.id === peerId)) setPeerId(peerPlayers[0]?.id || '');
     if (!teamMatches.some((match) => match.id === rideMatchId)) setRideMatchId(teamMatches[0]?.id || '');
-    if (!teamMatches.some((match) => match.id === subMatchId)) setSubMatchId(teamMatches[0]?.id || '');
-  }, [peerPlayers, peerId, teamMatches, rideMatchId, subMatchId]);
+  }, [peerPlayers, peerId, teamMatches, rideMatchId]);
 
   useEffect(() => {
     if (!leagueId && db.leagues[0]) setLeagueId(db.leagues[0].id);
@@ -202,29 +198,16 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     });
   };
 
-  const postSubRequest = async (event: React.FormEvent) => {
-    event.preventDefault();
-    const match = teamMatches.find((entry) => entry.id === subMatchId);
-    if (!player || !team || !match) {
-      setFeedback('A player on a team with an upcoming match is required to post a sub request.');
-      return;
-    }
-    await request('/api/subs', {
-      leagueId: league?.id,
-      matchId: match.id,
-      teamId: team.id,
-      requestedByPlayerId: player.id,
-      positionNeeded: subPosition,
-      subFee,
-    }, true);
-  };
-
-  const applyForSub = async (sub: SubRequest) => {
+  const claimSub = async (sub: SubRequest) => {
     if (!player) {
-      setFeedback('Select a player in this league before applying for a sub request.');
+      setFeedback('Sign in as a player in this league to accept a sub request.');
       return;
     }
-    await request(`/api/subs/${sub.id}/apply`, { playerId: player.id }, true);
+    if (player.availableToSub !== true) {
+      setFeedback('Turn on Available to Sub in your profile before accepting a request.');
+      return;
+    }
+    await request(`/api/subs/${sub.id}/claim`, { playerId: player.id }, true);
   };
 
   const respondToSubApplication = async (
@@ -479,67 +462,83 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
           )}
 
           {section === 'subs' && (
-            <div className="grid gap-5 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+            <div className="space-y-3">
               <section className="rounded-2xl border border-white/10 bg-[#111821] p-5">
-                <div className="mb-4 flex items-center gap-2">
-                  <UserPlus className="h-5 w-5 text-emerald-400" />
-                  <h2 className="font-display text-xl font-bold text-white">Request a Sub</h2>
-                </div>
-                {team ? (
-                  <form onSubmit={postSubRequest} className="space-y-3">
-                    <label className="block text-xs text-slate-300">Match
-                      <select value={subMatchId} onChange={(event) => setSubMatchId(event.target.value)} className="mt-1 block min-h-10 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white">
-                        {teamMatches.length ? teamMatches.map((match) => <option key={match.id} value={match.id}>{match.scheduledDate} · {match.homeTeamName} vs {match.awayTeamName}</option>) : <option value="">No upcoming team matches</option>}
-                      </select>
-                    </label>
-                    <label className="block text-xs text-slate-300">Position needed
-                      <select value={subPosition} onChange={(event) => setSubPosition(event.target.value as PlayerPosition | 'ANY')} className="mt-1 block min-h-10 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white">
-                        {(['ANY', 'GK', 'DEF', 'MID', 'FWD'] as const).map((position) => <option key={position} value={position}>{position}</option>)}
-                      </select>
-                    </label>
-                    <input value={subFee} onChange={(event) => setSubFee(event.target.value)} maxLength={80} placeholder="Fee or team coverage" className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2.5 text-sm text-white" />
-                    <button disabled={busy || !teamMatches.length} className="rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 disabled:opacity-50 cursor-pointer">Post Sub Request</button>
-                  </form>
-                ) : <p className="text-sm text-slate-400">Join a team in this league to post a sub request.</p>}
+                <h2 className="font-display text-xl font-bold text-white">Sub Requests</h2>
+                <p className="mt-1 text-xs text-slate-400">
+                  Teams post requests from Clubhouse. If you are available to sub, accept an open request here.
+                </p>
               </section>
-              <section className="space-y-3">
-                <div className="rounded-2xl border border-white/10 bg-[#111821] p-5">
-                  <h2 className="font-display text-xl font-bold text-white">Sub Requests</h2>
-                  <p className="mt-1 text-xs text-slate-400">Players apply first. The requesting team reviews and accepts or declines each application.</p>
-                </div>
-                {subRequests.length ? subRequests.map((sub) => {
-                  const captainForRequest = sub.teamId === team?.id && player?.id === db.teams.find((entry) => entry.id === sub.teamId)?.captainId;
-                  const application = (sub.applications || []).find((entry) => entry.playerId === player?.id);
-                  return (
-                    <article key={sub.id} className="rounded-xl border border-white/10 bg-[#111821] p-4">
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div>
-                          <h3 className="font-semibold text-white">{sub.teamName} needs {sub.positionNeeded}</h3>
-                          <p className="mt-1 text-xs text-slate-300">{sub.matchDate} · {sub.matchTime} · {sub.fieldLocation}</p>
-                          <p className="text-xs text-slate-400">{sub.subFee} · {sub.status}{(sub.applications || []).length ? ` · ${(sub.applications || []).length} applicant(s)` : ''}</p>
-                        </div>
-                        {sub.status === 'Open' && player && player.teamId !== sub.teamId && !application && (
-                          <button type="button" disabled={busy} onClick={() => void applyForSub(sub)} className="rounded-lg border border-emerald-400/30 px-3 py-2 text-xs font-semibold text-emerald-300 disabled:opacity-50 cursor-pointer">Apply</button>
-                        )}
-                        {application && <span className="text-xs font-semibold text-amber-300">Your application: {application.status}</span>}
+              {subRequests.length ? subRequests.map((sub) => {
+                const captainForRequest = sub.teamId === team?.id && player?.id === db.teams.find((entry) => entry.id === sub.teamId)?.captainId;
+                const application = (sub.applications || []).find((entry) => entry.playerId === player?.id);
+                const match = db.matches.find((entry) => entry.id === sub.matchId);
+                const alreadyScheduledForThisMatch = Boolean(
+                  player &&
+                  match &&
+                  (player.teamId === match.homeTeamId || player.teamId === match.awayTeamId)
+                );
+                const alreadyClaimedAnotherSub = Boolean(
+                  player &&
+                  db.subRequests.some(
+                    (entry) =>
+                      entry.id !== sub.id &&
+                      entry.matchId === sub.matchId &&
+                      entry.status === 'Claimed' &&
+                      entry.claimedByPlayerId === player.id
+                  )
+                );
+                const canAccept =
+                  Boolean(player) &&
+                  player?.teamId !== sub.teamId &&
+                  player?.availableToSub === true &&
+                  !player?.suspendedNextMatch &&
+                  (!sub.positionNeeded || sub.positionNeeded === 'ANY' || player?.position === sub.positionNeeded) &&
+                  !alreadyScheduledForThisMatch &&
+                  !alreadyClaimedAnotherSub;
+                return (
+                  <article key={sub.id} className="rounded-xl border border-white/10 bg-[#111821] p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <h3 className="font-semibold text-white">{sub.teamName} needs {sub.positionNeeded}</h3>
+                        <p className="mt-1 text-xs text-slate-300">{sub.matchDate} · {sub.matchTime} · {sub.fieldLocation}</p>
+                        <p className="text-xs text-slate-400">
+                          {sub.skillLevel} · {sub.subFee} · {sub.status}
+                          {sub.status === 'Claimed' && sub.claimedByName ? ` by ${sub.claimedByName}` : ''}
+                          {(sub.applications || []).length ? ` · ${(sub.applications || []).length} applicant(s)` : ''}
+                        </p>
                       </div>
-                      {captainForRequest && (sub.applications || []).filter((entry) => entry.status === 'Pending').length > 0 && (
-                        <div className="mt-4 space-y-2 border-t border-white/10 pt-3">
-                          {(sub.applications || []).filter((entry) => entry.status === 'Pending').map((entry) => (
-                            <div key={entry.playerId} className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                              <span className="text-slate-200">{entry.playerName} applied</span>
-                              <span className="flex gap-2">
-                                <button type="button" disabled={busy} onClick={() => void respondToSubApplication(sub, entry.playerId, 'accept')} className="rounded bg-emerald-500 px-2.5 py-1.5 font-bold text-slate-950 disabled:opacity-50 cursor-pointer">Accept</button>
-                                <button type="button" disabled={busy} onClick={() => void respondToSubApplication(sub, entry.playerId, 'decline')} className="rounded border border-white/15 px-2.5 py-1.5 text-slate-300 disabled:opacity-50 cursor-pointer">Decline</button>
-                              </span>
-                            </div>
-                          ))}
-                        </div>
+                      {sub.status === 'Open' && canAccept && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void claimSub(sub)}
+                          className="rounded-lg border border-emerald-400/30 px-3 py-2 text-xs font-semibold text-emerald-300 disabled:opacity-50 cursor-pointer"
+                        >
+                          Accept Sub Request
+                        </button>
                       )}
-                    </article>
-                  );
-                }) : <p className="rounded-xl border border-white/10 bg-[#111821] p-6 text-center text-sm text-slate-400">No sub requests yet.</p>}
-              </section>
+                      {sub.status === 'Open' && player && player.availableToSub !== true && (
+                        <span className="text-xs text-slate-400">Enable Available to Sub in your profile to accept.</span>
+                      )}
+                      {application && <span className="text-xs font-semibold text-amber-300">Your application: {application.status}</span>}
+                    </div>
+                    {captainForRequest && (sub.applications || []).filter((entry) => entry.status === 'Pending').length > 0 && (
+                      <div className="mt-4 space-y-2 border-t border-white/10 pt-3">
+                        {(sub.applications || []).filter((entry) => entry.status === 'Pending').map((entry) => (
+                          <div key={entry.playerId} className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <span className="text-slate-200">{entry.playerName} applied</span>
+                            <span className="flex gap-2">
+                              <button type="button" disabled={busy} onClick={() => void respondToSubApplication(sub, entry.playerId, 'accept')} className="rounded bg-emerald-500 px-2.5 py-1.5 font-bold text-slate-950 disabled:opacity-50 cursor-pointer">Accept</button>
+                              <button type="button" disabled={busy} onClick={() => void respondToSubApplication(sub, entry.playerId, 'decline')} className="rounded border border-white/15 px-2.5 py-1.5 text-slate-300 disabled:opacity-50 cursor-pointer">Decline</button>
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </article>
+                );
+              }) : <p className="rounded-xl border border-white/10 bg-[#111821] p-6 text-center text-sm text-slate-400">No sub requests yet.</p>}
             </div>
           )}
 

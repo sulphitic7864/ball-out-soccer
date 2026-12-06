@@ -31,6 +31,8 @@ import {
 } from '../utils/leagueHelpers.ts';
 import { TeamStudioPanel } from './TeamStudioAndCards.tsx';
 
+type ClubhouseTab = 'locker' | 'press' | 'honors' | 'opponent' | 'rides' | 'roster' | 'studio' | 'sub-request';
+
 interface ClubhouseProps {
   db: LeagueDatabase;
   selectedTeamId: string;
@@ -61,7 +63,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
   onDatabaseUpdate,
 }) => {
   const auth = useAppAuth();
-  const [subTab, setSubTab] = useState(initialSubTab);
+  const [subTab, setSubTab] = useState<ClubhouseTab>(initialSubTab);
   const [previewLeagueId, setPreviewLeagueId] = useState(db.leagues[0]?.id || '');
   const [copied, setCopied] = useState(false);
   const [inviteName, setInviteName] = useState('');
@@ -71,6 +73,10 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
   const [rosterInviteOpeningId, setRosterInviteOpeningId] = useState('');
   const [recruitGenderFilter, setRecruitGenderFilter] = useState<'All' | 'Male' | 'Female'>('All');
   const [recruitPosFilter, setRecruitPosFilter] = useState<'All' | Player['position']>('All');
+  const [subMatchId, setSubMatchId] = useState('');
+  const [subPosition, setSubPosition] = useState<Player['position'] | 'ANY'>('ANY');
+  const [subFee, setSubFee] = useState('Free / Covered by Team');
+  const [subBusy, setSubBusy] = useState(false);
 
   // Locker Room states
   const [teamMsgText, setTeamMsgText] = useState('');
@@ -133,6 +139,21 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
     () => (league ? computeStandings(league.id, db.teams, db.matches) : []),
     [league, db.teams, db.matches]
   );
+  const teamSubMatches = useMemo(
+    () =>
+      team && league
+        ? db.matches
+            .filter(
+              (match) =>
+                match.leagueId === league.id &&
+                match.status === 'Scheduled' &&
+                (match.stage === 'Regular' || match.stage === 'Group') &&
+                (match.homeTeamId === team.id || match.awayTeamId === team.id)
+            )
+            .sort((a, b) => new Date(a.scheduledDate).getTime() - new Date(b.scheduledDate).getTime())
+        : [],
+    [db.matches, league, team]
+  );
 
   useEffect(() => {
     if (!db.leagues.some((entry) => entry.id === previewLeagueId)) {
@@ -143,6 +164,12 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
   useEffect(() => {
     if (team && subTab === 'studio' && !isActingRosterCaptain) setSubTab('locker');
   }, [isActingRosterCaptain, subTab, team]);
+
+  useEffect(() => {
+    if (!teamSubMatches.some((match) => match.id === subMatchId)) {
+      setSubMatchId(teamSubMatches[0]?.id || '');
+    }
+  }, [subMatchId, teamSubMatches]);
 
   if (!auth.isLoaded) {
     return (
@@ -160,6 +187,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
       { id: 'press' as const, label: 'Post-Match Press', detail: 'Share match reports, reactions, and player highlights.' },
       { id: 'honors' as const, label: 'Board & Badges', detail: 'View team achievements, honors, and badges.' },
       { id: 'opponent' as const, label: 'Opponent Match Lobby', detail: 'Connect with the opposing team around an upcoming match.' },
+      { id: 'sub-request' as const, label: 'Request a Sub', detail: 'Post a match sub request for eligible players to accept through Community.' },
       { id: 'roster' as const, label: 'Team Roster & Fees', detail: 'Manage your roster, invitations, and team fees.' },
       { id: 'studio' as const, label: 'Team Studio & QR', detail: 'Customize your team space and share its QR code.' },
     ];
@@ -540,6 +568,48 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
     }
   };
 
+  const handlePostSubRequest = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const match = teamSubMatches.find((entry) => entry.id === subMatchId);
+    if (!match) {
+      setStatusFeedback('Choose an upcoming regular-season match before posting a sub request.');
+      return;
+    }
+    const token = await auth.getToken();
+    if (!token) {
+      auth.openSignIn();
+      setStatusFeedback('Sign in with your team player account to post a sub request.');
+      return;
+    }
+    setSubBusy(true);
+    setStatusFeedback('');
+    try {
+      const response = await fetch('/api/subs', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          leagueId: league.id,
+          matchId: match.id,
+          teamId: team.id,
+          requestedByPlayerId: actingPlayer.id,
+          positionNeeded: subPosition,
+          subFee,
+        }),
+      });
+      const data = (await response.json()) as LeagueDatabase & { error?: string };
+      if (!response.ok) throw new Error(data.error || 'Could not post the sub request.');
+      onDatabaseUpdate(data);
+      setStatusFeedback('Sub request posted. Eligible players can accept it in Community.');
+    } catch (error) {
+      setStatusFeedback(error instanceof Error ? error.message : 'Could not post the sub request.');
+    } finally {
+      setSubBusy(false);
+    }
+  };
+
   const rank = standings.find((s) => s.teamId === team.id)?.rank ?? 1;
   const balanceDue = Math.max(0, Math.round((team.totalFee - team.amountPaid) * 100) / 100);
   const splitLink = `${window.location.origin}/?join=${team.splitPayCode}`;
@@ -634,6 +704,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
         <div className="scrollbar-hidden flex items-center gap-2 overflow-x-auto pt-2 border-t border-white/10">
           {[
             { id: 'locker' as const, label: 'Locker Room & RSVP', icon: <MessageSquare className="h-4 w-4" /> },
+            { id: 'sub-request' as const, label: 'Request a Sub', icon: <UserPlus className="h-4 w-4" /> },
             { id: 'press' as const, label: 'Post-Match Press', icon: <Award className="h-4 w-4" /> },
             { id: 'honors' as const, label: 'Board & Badges', icon: <Sparkles className="h-4 w-4" /> },
             { id: 'opponent' as const, label: 'Opponent Match Lobby', icon: <Shield className="h-4 w-4" /> },
@@ -679,7 +750,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
             >
               <span className="truncate text-sm font-semibold text-white">{teammate.name}</span>
               <span className="shrink-0 text-[11px] text-slate-400">
-                {teammate.isCaptain ? 'Captain' : teammate.position}
+                {teammate.isCaptain ? `Captain · ${teammate.position}` : teammate.position}
               </span>
             </article>
           ))}
@@ -690,6 +761,72 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
         <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-300">
           {statusFeedback}
         </div>
+      )}
+
+      {subTab === 'sub-request' && (
+        <section className="max-w-3xl rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
+          <div className="mb-4">
+            <h2 className="font-display text-xl font-bold text-white">Request a Sub</h2>
+            <p className="mt-1 text-sm text-slate-400">
+              Post a player opening for an upcoming match. Eligible players can accept it from Community.
+            </p>
+          </div>
+          <form onSubmit={handlePostSubRequest} className="space-y-4">
+            <label className="block text-xs font-semibold text-slate-300">
+              Match
+              <select
+                required
+                value={subMatchId}
+                onChange={(event) => setSubMatchId(event.target.value)}
+                disabled={!teamSubMatches.length}
+                className="mt-1.5 block min-h-11 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white disabled:opacity-60"
+              >
+                {teamSubMatches.length ? teamSubMatches.map((match) => (
+                  <option key={match.id} value={match.id}>
+                    {match.scheduledDate} · {match.homeTeamName} vs {match.awayTeamName}
+                  </option>
+                )) : <option value="">No upcoming regular-season matches</option>}
+              </select>
+            </label>
+            <label className="block text-xs font-semibold text-slate-300">
+              Position needed
+              <select
+                value={subPosition}
+                onChange={(event) => setSubPosition(event.target.value as Player['position'] | 'ANY')}
+                className="mt-1.5 block min-h-11 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white"
+              >
+                {(['ANY', 'GK', 'DEF', 'MID', 'FWD'] as const).map((position) => (
+                  <option key={position} value={position}>{position}</option>
+                ))}
+              </select>
+            </label>
+            <label className="block text-xs font-semibold text-slate-300">
+              Fee or team coverage
+              <input
+                value={subFee}
+                onChange={(event) => setSubFee(event.target.value)}
+                maxLength={80}
+                className="mt-1.5 block min-h-11 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white"
+              />
+            </label>
+            <div className="flex flex-wrap gap-3">
+              <button
+                type="submit"
+                disabled={subBusy || !teamSubMatches.length}
+                className="min-h-11 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50 cursor-pointer"
+              >
+                {subBusy ? 'Posting…' : 'Post Sub Request'}
+              </button>
+              <button
+                type="button"
+                onClick={() => onGoToCommunity('subs')}
+                className="min-h-11 rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold text-slate-200 hover:text-white cursor-pointer"
+              >
+                View Community Sub Requests
+              </button>
+            </div>
+          </form>
+        </section>
       )}
 
       {/* TAB 1: LOCKER ROOM, RSVP, POLLS, DMs & MOTM */}
@@ -780,7 +917,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
-                        onClick={() => onGoToCommunity('subs')}
+                        onClick={() => setSubTab('sub-request')}
                         className="rounded-md bg-amber-400 px-3 py-1.5 text-[11px] font-bold text-slate-950 cursor-pointer"
                       >
                         Post Sub Request
