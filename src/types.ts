@@ -516,6 +516,8 @@ export interface SubRequest {
   applications?: SubRequestApplication[];
   claimedByPlayerId?: string;
   claimedByName?: string;
+  claimedByPosition?: PlayerPosition;
+  claimedByAccountHash?: string;
   createdAt: string;
 }
 

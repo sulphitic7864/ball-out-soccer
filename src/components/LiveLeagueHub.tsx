@@ -528,7 +528,7 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
                   m.secondHalfMins ?? 25
                 );
                 const acceptedSubs = db.subRequests.filter(
-                  (request) => request.matchId === m.id && request.status === 'Claimed' && request.claimedByPlayerId
+                  (request) => request.matchId === m.id && request.status === 'Claimed' && request.claimedByName
                 );
                 const hypeCount = hypeByMatch[m.id]?.hypeCount ?? m.hypeCount ?? 0;
                 const hypeProgress = Math.min(100, (hypeCount / MATCH_OF_NIGHT_HYPE_THRESHOLD) * 100);

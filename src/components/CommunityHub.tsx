@@ -19,7 +19,7 @@ const sections: { id: CommunitySection; label: string; description: string }[] =
   { id: 'chat', label: 'Community Chat & Polls', description: 'Post, vote, react, and reply without registering for a league.' },
   { id: 'messages', label: '1-on-1 Messages', description: 'Message players in your selected league privately.' },
   { id: 'rides', label: 'Ride Hub', description: 'Coordinate matchday rides and pickups.' },
-  { id: 'subs', label: 'Sub Requests', description: 'See team requests and accept a spot if you are available to sub.' },
+  { id: 'subs', label: 'Sub Requests', description: 'Browse team requests and accept as a player or guest.' },
   { id: 'rosters', label: 'Roster Invites & Open Spots', description: 'Find available roster spots and respond to team invitations.' },
   { id: 'ticker', label: 'Transfer Ticker', description: 'See completed transfers, loans, and substitute claims.' },
 ];
@@ -40,6 +40,8 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   const [ridePhone, setRidePhone] = useState('');
   const [rideMatchId, setRideMatchId] = useState('');
   const [driverPhone, setDriverPhone] = useState('');
+  const [guestName, setGuestName] = useState('');
+  const [guestPosition, setGuestPosition] = useState<Player['position']>('MID');
   const [feedback, setFeedback] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -132,7 +134,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
         const token = await auth.getToken();
         if (!token) {
           auth.openSignIn();
-          throw new Error('Sign in with the player account to continue.');
+          throw new Error('Sign in with a verified email account to continue.');
         }
         headers.Authorization = `Bearer ${token}`;
       }
@@ -199,15 +201,24 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   };
 
   const claimSub = async (sub: SubRequest) => {
-    if (!player) {
-      setFeedback('Sign in as a player in this league to accept a sub request.');
+    if (!auth.isSignedIn || !auth.emailVerified) {
+      auth.openSignIn();
+      setFeedback('Sign in with a verified email account to accept a sub request.');
       return;
     }
-    if (player.availableToSub !== true) {
+    if (player && player.availableToSub !== true) {
       setFeedback('Turn on Available to Sub in your profile before accepting a request.');
       return;
     }
-    await request(`/api/subs/${sub.id}/claim`, { playerId: player.id }, true);
+    if (!player && !guestName.trim()) {
+      setFeedback('Enter your name and position to accept this sub request.');
+      return;
+    }
+    await request(
+      `/api/subs/${sub.id}/claim`,
+      player ? { playerId: player.id } : { guestName: guestName.trim(), guestPosition },
+      true
+    );
   };
 
   const respondToSubApplication = async (
@@ -466,17 +477,47 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
               <section className="rounded-2xl border border-white/10 bg-[#111821] p-5">
                 <h2 className="font-display text-xl font-bold text-white">Sub Requests</h2>
                 <p className="mt-1 text-xs text-slate-400">
-                  Teams post requests from Clubhouse. If you are available to sub, accept an open request here.
+                  Paid team players post requests from Clubhouse. Sign in and accept here as a league player or guest.
                 </p>
+                {!player && auth.isSignedIn && auth.emailVerified && (
+                  <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto_auto]">
+                    <label className="text-xs font-semibold text-slate-300">
+                      Your name
+                      <input
+                        required
+                        value={guestName}
+                        onChange={(event) => setGuestName(event.target.value)}
+                        maxLength={80}
+                        className="mt-1.5 block min-h-10 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white"
+                      />
+                    </label>
+                    <label className="text-xs font-semibold text-slate-300">
+                      Position
+                      <select
+                        value={guestPosition}
+                        onChange={(event) => setGuestPosition(event.target.value as Player['position'])}
+                        className="mt-1.5 block min-h-10 rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white"
+                      >
+                        {(['GK', 'DEF', 'MID', 'FWD'] as const).map((position) => (
+                          <option key={position} value={position}>{position}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                )}
               </section>
               {subRequests.length ? subRequests.map((sub) => {
                 const captainForRequest = sub.teamId === team?.id && player?.id === db.teams.find((entry) => entry.id === sub.teamId)?.captainId;
                 const application = (sub.applications || []).find((entry) => entry.playerId === player?.id);
                 const match = db.matches.find((entry) => entry.id === sub.matchId);
                 const alreadyScheduledForThisMatch = Boolean(
-                  player &&
+                  auth.email &&
                   match &&
-                  (player.teamId === match.homeTeamId || player.teamId === match.awayTeamId)
+                  db.players.some(
+                    (entry) =>
+                      entry.email.trim().toLowerCase() === auth.email?.trim().toLowerCase() &&
+                      (entry.teamId === match.homeTeamId || entry.teamId === match.awayTeamId)
+                  )
                 );
                 const alreadyClaimedAnotherSub = Boolean(
                   player &&
@@ -488,12 +529,17 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                       entry.claimedByPlayerId === player.id
                   )
                 );
+                const acceptingPosition = player?.position || guestPosition;
+                const positionMatches =
+                  sub.positionNeeded === 'ANY' || acceptingPosition === sub.positionNeeded;
                 const canAccept =
-                  Boolean(player) &&
-                  player?.teamId !== sub.teamId &&
-                  player?.availableToSub === true &&
-                  !player?.suspendedNextMatch &&
-                  (!sub.positionNeeded || sub.positionNeeded === 'ANY' || player?.position === sub.positionNeeded) &&
+                  auth.isSignedIn &&
+                  auth.emailVerified &&
+                  (!player || player.teamId !== sub.teamId) &&
+                  (!player || player.availableToSub === true) &&
+                  (!player?.suspendedNextMatch) &&
+                  positionMatches &&
+                  (Boolean(player) || Boolean(guestName.trim())) &&
                   !alreadyScheduledForThisMatch &&
                   !alreadyClaimedAnotherSub;
                 return (
@@ -521,6 +567,24 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                       {sub.status === 'Open' && player && player.availableToSub !== true && (
                         <span className="text-xs text-slate-400">Enable Available to Sub in your profile to accept.</span>
                       )}
+                      {sub.status === 'Open' && !player && auth.isSignedIn && auth.emailVerified && !positionMatches && (
+                        <span className="text-xs text-slate-400">Select {sub.positionNeeded} above to accept.</span>
+                      )}
+                      {sub.status === 'Open' && !auth.isSignedIn && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            auth.openSignIn();
+                            setFeedback('Sign in with a verified email account to accept a sub request.');
+                          }}
+                          className="rounded-lg border border-emerald-400/30 px-3 py-2 text-xs font-semibold text-emerald-300 cursor-pointer"
+                        >
+                          Sign in to Accept
+                        </button>
+                      )}
+                      {sub.status === 'Open' && auth.isSignedIn && !auth.emailVerified && (
+                        <span className="text-xs text-slate-400">Verify your email to accept.</span>
+                      )}
                       {application && <span className="text-xs font-semibold text-amber-300">Your application: {application.status}</span>}
                     </div>
                     {captainForRequest && (sub.applications || []).filter((entry) => entry.status === 'Pending').length > 0 && (
@@ -538,7 +602,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                     )}
                   </article>
                 );
-              }) : <p className="rounded-xl border border-white/10 bg-[#111821] p-6 text-center text-sm text-slate-400">No sub requests yet.</p>}
+              }              ) : <p className="rounded-xl border border-white/10 bg-[#111821] p-6 text-center text-sm text-slate-400">No sub requests yet.</p>}
             </div>
           )}
 
