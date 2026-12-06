@@ -537,6 +537,21 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
     }
   };
 
+  const waitlistNotificationMessage = (notification?: {
+    status?: string;
+    sent?: number;
+    failed?: number;
+  }) => {
+    if (!notification || notification.status === 'none') return '';
+    if (notification.status === 'not-configured') {
+      return ' Waitlist email alerts were not sent because SMTP is not configured.';
+    }
+    if (notification.failed) {
+      return ` Waitlist emails: ${notification.sent || 0} sent, ${notification.failed} failed; check server logs.`;
+    }
+    return ` Notified ${notification.sent || 0} waitlist subscriber(s).`;
+  };
+
   const handlePatchLeague = async (lid: string, patch: Record<string, unknown>) => {
     const res = await fetch(`/api/leagues/${lid}`, {
       method: 'PATCH',
@@ -545,8 +560,8 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
     });
     const data = await res.json();
     if (res.ok) {
-      onDatabaseUpdate(data);
-      setStatusMsg('League & field configuration updated live.');
+      onDatabaseUpdate(data.db);
+      setStatusMsg(`League & field configuration updated live.${waitlistNotificationMessage(data.waitlistNotification)}`);
     } else {
       setStatusMsg(data.error || 'Could not update league');
     }
@@ -1173,14 +1188,16 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                     });
                     const data = await res.json();
                     if (!res.ok) throw new Error(data.error || 'Could not create league.');
-                    onDatabaseUpdate(data);
+                    onDatabaseUpdate(data.db);
                     setShowNewLeagueForm(false);
                     setNewLeagueName('');
                     setNewLeagueVenueName('');
                     setNewLeagueVenueAddress('');
                     setNewLeagueDescription('');
                     setNewTournamentEventDatesText('');
-                    setStatusMsg(`Published "${newLeagueName}" at ${newLeagueVenueName} (${newLeagueCity}).`);
+                    setStatusMsg(
+                      `Published "${newLeagueName}" at ${newLeagueVenueName} (${newLeagueCity}).${waitlistNotificationMessage(data.waitlistNotification)}`
+                    );
                   } catch (error) {
                     setStatusMsg(error instanceof Error ? error.message : 'Could not create league.');
                   } finally {
@@ -1836,7 +1853,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                                     item.status === 'payment-failed' || item.status === 'payment-method-missing'
                                 ).length;
                                 setStatusMsg(
-                                  `Season start processed: ${chargedCount} team balance(s) charged; ${failedCount} require attention.`
+                                  `Season start processed: ${chargedCount} team balance(s) charged; ${failedCount} require attention.${waitlistNotificationMessage(result.waitlistNotification)}`
                                 );
                               } catch (error) {
                                 setStatusMsg(error instanceof Error ? error.message : 'Season payment collection failed.');

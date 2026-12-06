@@ -787,6 +787,108 @@ export async function createApp() {
         (match.stage === 'Regular' || match.stage === 'Group') &&
         (match.homeTeamId === teamId || match.awayTeamId === teamId)
     ).length;
+  const teamRosterWithReservations = (
+    teamId: string,
+    excludedInviteId?: string,
+    fillingOpeningId?: string
+  ): Pick<Player, 'gender'>[] => {
+    const roster: Pick<Player, 'gender'>[] = db.players
+      .filter((player) => player.teamId === teamId)
+      .map((player) => ({ gender: player.gender }));
+    const pendingInvites = db.teamInvites.filter(
+      (invite) =>
+        invite.teamId === teamId &&
+        invite.id !== excludedInviteId &&
+        (invite.status === 'Pending' || invite.status === 'Payment Pending')
+    );
+    pendingInvites.forEach((invite) => roster.push({ gender: invite.invitedGender }));
+
+    (db.rosterOpenings || [])
+      .filter((opening) => opening.teamId === teamId && opening.status === 'Open')
+      .forEach((opening) => {
+        const alreadyJoined = opening.playersJoined ?? (opening.filledByPlayerId ? 1 : 0);
+        const pendingForOpening = pendingInvites.filter(
+          (invite) => invite.rosterOpeningId === opening.id
+        ).length;
+        const currentPlayerUsesOpening = opening.id === fillingOpeningId ? 1 : 0;
+        const unreservedSlots = Math.max(
+          0,
+          Math.max(1, opening.playersNeeded ?? 1) -
+            alreadyJoined -
+            pendingForOpening -
+            currentPlayerUsesOpening
+        );
+        for (let index = 0; index < unreservedSlots; index += 1) {
+          roster.push({ gender: opening.gender });
+        }
+      });
+    return roster;
+  };
+  const notifyWaitlistForLeague = async (
+    league: League,
+    event: 'posted' | 'started'
+  ): Promise<{
+    status: 'sent' | 'partial' | 'failed' | 'not-configured' | 'none';
+    sent: number;
+    failed: number;
+    pending: number;
+  }> => {
+    const eventKey = `${event}:${league.id}`;
+    const recipients = new Map<string, LeagueDatabase['waitlist']>();
+    db.waitlist
+      .filter(
+        (entry) =>
+          (!entry.leagueId || entry.leagueId === league.id) &&
+          !entry.notifiedEvents?.includes(eventKey)
+      )
+      .forEach((entry) => {
+        const email = entry.email.trim().toLowerCase();
+        const entries = recipients.get(email) || [];
+        entries.push(entry);
+        recipients.set(email, entries);
+      });
+
+    if (recipients.size === 0) {
+      return { status: 'none', sent: 0, failed: 0, pending: 0 };
+    }
+    if (!isSmtpConfigured()) {
+      return { status: 'not-configured', sent: 0, failed: 0, pending: recipients.size };
+    }
+
+    const subject =
+      event === 'posted'
+        ? `New Ball Out Soccer league: ${league.name}`
+        : `${league.name} is now live`;
+    let sent = 0;
+    let failed = 0;
+    for (const [email, entries] of recipients) {
+      const greeting = entries[0]?.name.trim() || 'there';
+      try {
+        await sendAppEmail({
+          to: email,
+          subject,
+          html:
+            event === 'posted'
+              ? `<p>Hi ${escapeHtml(greeting)},</p><p>A new Ball Out Soccer ${escapeHtml(league.leagueType.toLowerCase())} has been posted: <strong>${escapeHtml(league.name)}</strong>.</p><p>${escapeHtml(league.city)} · ${escapeHtml(league.dayOfWeek)} · ${escapeHtml(league.format)} · ${escapeHtml(league.startDate)}</p><p><a href="${escapeHtml(appBaseUrl())}">View league details</a></p>`
+              : `<p>Hi ${escapeHtml(greeting)},</p><p><strong>${escapeHtml(league.name)}</strong> is now live and running.</p><p>${escapeHtml(league.city)} · ${escapeHtml(league.dayOfWeek)} · ${escapeHtml(league.format)}</p><p><a href="${escapeHtml(appBaseUrl())}">View league details</a></p>`,
+        });
+        entries.forEach((entry) => {
+          entry.notifiedEvents = [...(entry.notifiedEvents || []), eventKey];
+        });
+        sent += 1;
+      } catch (error) {
+        failed += 1;
+        console.error(`Waitlist notification delivery failed for league ${league.id}.`, error);
+      }
+    }
+    if (sent > 0) saveDatabase(db);
+    return {
+      status: failed > 0 ? (sent > 0 ? 'partial' : 'failed') : 'sent',
+      sent,
+      failed,
+      pending: recipients.size,
+    };
+  };
   const rosterOpeningForInvite = (invite: TeamInvite) =>
     invite.source === 'open-roster'
       ? (db.rosterOpenings || []).find(
@@ -1610,21 +1712,33 @@ export async function createApp() {
             throw new Error('Paid roster invite refers to a missing team, league, or invitation.');
           }
           const opening = rosterOpeningForInvite(invite);
+          const pendingOpeningInvites = db.teamInvites.filter(
+            (entry) =>
+              entry.id !== invite.id &&
+              entry.rosterOpeningId === opening?.id &&
+              (entry.source === 'open-roster' || entry.source === 'open-roster-application') &&
+              (entry.status === 'Pending' || entry.status === 'Payment Pending')
+          ).length;
           const openingHasSpace =
             invite.source !== 'open-roster' ||
             Boolean(
               opening &&
                 opening.status === 'Open' &&
-                (opening.playersJoined ?? 0) < Math.max(1, opening.playersNeeded ?? 1) &&
+                (opening.playersJoined ?? (opening.filledByPlayerId ? 1 : 0)) +
+                  pendingOpeningInvites <
+                  Math.max(1, opening.playersNeeded ?? 1) &&
                 remainingTeamGames(team.id, league.id) >= 4
             );
           const paidEmail = session.customer_details?.email?.toLowerCase();
           if (invite.status !== 'Accepted') {
-            const rosterPlayers = db.players.filter((player) => player.teamId === team.id);
             const evaluation = evaluateTeamRosterAddition(
               team,
               league,
-              rosterPlayers,
+              teamRosterWithReservations(
+                team.id,
+                invite.id,
+                invite.source === 'open-roster' ? invite.rosterOpeningId : undefined
+              ),
               invite.invitedGender
             );
             const paymentIntentId =
@@ -1650,7 +1764,6 @@ export async function createApp() {
               invite.paymentIntentId = paymentIntentId;
             } else if (
               !evaluation.allowed ||
-              rosterPlayers.length >= team.rosterLimit ||
               db.players.some((player) => player.email.toLowerCase() === invite.invitedEmail?.toLowerCase()) ||
               !openingHasSpace
             ) {
@@ -1826,63 +1939,21 @@ export async function createApp() {
 
     const pendingOpeningInvites = db.teamInvites.filter(
       (invite) =>
-        invite.source === 'open-roster' &&
+        (invite.source === 'open-roster' || invite.source === 'open-roster-application') &&
         invite.rosterOpeningId === opening.id &&
         (invite.status === 'Pending' || invite.status === 'Payment Pending')
     ).length;
     const availableInvites =
       Math.max(1, opening.playersNeeded ?? 1) -
-      (opening.playersJoined ?? 0) -
+      (opening.playersJoined ?? (opening.filledByPlayerId ? 1 : 0)) -
       pendingOpeningInvites;
     if (availableInvites < 1) {
       return res.status(409).json({ error: 'All requested roster spots already have an invitation or a joined player.' });
     }
 
-    const currentRoster = db.players.filter((player) => player.teamId === team.id);
-    const captain = currentRoster.find((player) => player.isCaptain) || currentRoster[0];
-    const reservedInvites: Player[] = [];
-    const pendingOpenRosterInvites = db.teamInvites.filter(
-      (invite) =>
-        invite.teamId === team.id &&
-        invite.source === 'open-roster' &&
-        (invite.status === 'Pending' || invite.status === 'Payment Pending')
-    );
-    if (captain) {
-      pendingOpenRosterInvites.forEach((invite, index) => {
-        reservedInvites.push({
-          ...captain,
-          id: `pending-roster-invite-${index}`,
-          gender: invite.invitedGender,
-        });
-      });
-    }
-    const simulatedRoster = [...currentRoster, ...reservedInvites];
-    (db.rosterOpenings || [])
-      .filter((entry) => entry.teamId === team.id && entry.status === 'Open')
-      .forEach((entry, index) => {
-        const pendingForOpening = pendingOpenRosterInvites.filter(
-          (invite) => invite.rosterOpeningId === entry.id
-        ).length;
-        const remainingUninvitedSlots = Math.max(
-          0,
-          (entry.playersNeeded ?? 1) -
-            (entry.playersJoined ?? 0) -
-            pendingForOpening -
-            (entry.id === opening.id ? 1 : 0)
-        );
-        for (let slot = 0; slot < remainingUninvitedSlots; slot += 1) {
-          const basePlayer = currentRoster.find((player) => player.isCaptain) || currentRoster[0];
-          if (!basePlayer) continue;
-          simulatedRoster.push({
-            ...basePlayer,
-            id: `uninvited_roster_slot_${index}_${slot}`,
-            gender: entry.gender,
-          });
-        }
-      });
+    const simulatedRoster = teamRosterWithReservations(team.id, undefined, opening.id);
     const evaluation = evaluateTeamRosterAddition(team, league, simulatedRoster, invitedGender || opening.gender);
-    const rosterCap = Math.min(team.rosterLimit || league.rosterMaxCap, league.rosterMaxCap || 22);
-    if (!evaluation.allowed || simulatedRoster.length >= rosterCap) {
+    if (!evaluation.allowed) {
       return res.status(409).json({ error: evaluation.reason || 'The team roster has reached its player limit.' });
     }
 
@@ -1997,20 +2068,41 @@ export async function createApp() {
     if (invite.status === 'Declined') {
       return res.status(409).json({ error: 'This invitation is no longer available.' });
     }
+    const team = db.teams.find((entry) => entry.id === invite.teamId);
+    const league = db.leagues.find((entry) => entry.id === invite.leagueId);
+    if (!team || !league) return res.status(404).json({ error: 'Team or league not found.' });
+    const opening = rosterOpeningForInvite(invite);
     if (invite.source === 'open-roster') {
-      const team = db.teams.find((entry) => entry.id === invite.teamId);
-      const league = db.leagues.find((entry) => entry.id === invite.leagueId);
-      const opening = rosterOpeningForInvite(invite);
+      const pendingOpeningInvites = db.teamInvites.filter(
+        (entry) =>
+          entry.id !== invite.id &&
+          entry.rosterOpeningId === opening?.id &&
+          (entry.source === 'open-roster' || entry.source === 'open-roster-application') &&
+          (entry.status === 'Pending' || entry.status === 'Payment Pending')
+      ).length;
       if (
         !team ||
         !league ||
         !opening ||
         opening.status !== 'Open' ||
-        (opening.playersJoined ?? 0) >= Math.max(1, opening.playersNeeded ?? 1) ||
+        (opening.playersJoined ?? (opening.filledByPlayerId ? 1 : 0)) + pendingOpeningInvites >=
+          Math.max(1, opening.playersNeeded ?? 1) ||
         remainingTeamGames(team.id, league.id) < 4
       ) {
         return res.status(409).json({ error: 'This open roster request is no longer available.' });
       }
+    }
+    const reservedRoster = teamRosterWithReservations(
+      team.id,
+      invite.id,
+      invite.source === 'open-roster' ? opening?.id : undefined
+    );
+    const evaluation = evaluateTeamRosterAddition(team, league, reservedRoster, invite.invitedGender);
+    if (
+      !evaluation.allowed ||
+      db.players.some((player) => player.email.trim().toLowerCase() === identity.email)
+    ) {
+      return res.status(409).json({ error: evaluation.reason || 'The team roster is full.' });
     }
     if (!invite.feeDue || invite.feeDue <= 0) {
       return res.status(400).json({ error: 'This invitation has no payable balance.' });
@@ -2100,20 +2192,31 @@ export async function createApp() {
     const league = db.leagues.find((entry) => entry.id === invite.leagueId);
     if (!team || !league) return res.status(404).json({ error: 'Team or league not found.' });
     const opening = rosterOpeningForInvite(invite);
+    const pendingOpeningInvites = db.teamInvites.filter(
+      (entry) =>
+        entry.id !== invite.id &&
+        entry.rosterOpeningId === opening?.id &&
+        (entry.source === 'open-roster' || entry.source === 'open-roster-application') &&
+        (entry.status === 'Pending' || entry.status === 'Payment Pending')
+    ).length;
     if (
       invite.source === 'open-roster' &&
       (!opening ||
         opening.status !== 'Open' ||
-        (opening.playersJoined ?? 0) >= Math.max(1, opening.playersNeeded ?? 1) ||
+        (opening.playersJoined ?? (opening.filledByPlayerId ? 1 : 0)) + pendingOpeningInvites >=
+          Math.max(1, opening.playersNeeded ?? 1) ||
         remainingTeamGames(team.id, league.id) < 4)
     ) {
       return res.status(409).json({ error: 'This open roster request is no longer available.' });
     }
-    const roster = db.players.filter((player) => player.teamId === team.id);
+    const roster = teamRosterWithReservations(
+      team.id,
+      invite.id,
+      invite.source === 'open-roster' ? opening?.id : undefined
+    );
     const evaluation = evaluateTeamRosterAddition(team, league, roster, invite.invitedGender);
     if (
       !evaluation.allowed ||
-      roster.length >= team.rosterLimit ||
       db.players.some((player) => player.email.toLowerCase() === invite.invitedEmail?.toLowerCase())
     ) {
       return res.status(409).json({ error: evaluation.reason || 'The team roster is full.' });
@@ -2139,6 +2242,7 @@ export async function createApp() {
     if (!paymentClient) return;
     const league = db.leagues.find((entry) => entry.id === req.params.id);
     if (!league) return res.status(404).json({ error: 'League not found.' });
+    const previousStatus = league.status;
 
     const chargeResults: Array<{ teamId: string; teamName: string; status: string; amount?: number; error?: string }> = [];
     for (const team of db.teams.filter((entry) => entry.leagueId === league.id)) {
@@ -2214,7 +2318,12 @@ export async function createApp() {
     ) {
       league.status = 'LIVE';
     }
-    res.status(failed ? 207 : 200).json({ results: chargeResults });
+    const waitlistNotification =
+      previousStatus !== 'LIVE' && league.status === 'LIVE'
+        ? await notifyWaitlistForLeague(league, 'started')
+        : undefined;
+    if (previousStatus !== league.status) saveDatabase(db);
+    res.status(failed ? 207 : 200).json({ results: chargeResults, waitlistNotification });
   });
 
   app.post('/api/admin/rosters', async (req, res) => {
@@ -2266,7 +2375,12 @@ export async function createApp() {
     }
 
     const rosterPlayers = db.players.filter((player) => player.teamId === team.id);
-    const evaluation = evaluateTeamRosterAddition(team, league, rosterPlayers, gender);
+    const evaluation = evaluateTeamRosterAddition(
+      team,
+      league,
+      teamRosterWithReservations(team.id),
+      gender
+    );
     if (!evaluation.allowed) {
       return res.status(409).json({ error: evaluation.reason });
     }
@@ -2435,7 +2549,7 @@ export async function createApp() {
   });
 
   // Create League or Monthly Tournament (Requires manual venue name typing — no pre-loaded defaults)
-  app.post('/api/leagues', (req, res) => {
+  app.post('/api/leagues', async (req, res) => {
     const body = req.body as Partial<League> & {
       venueName?: string;
       venueAddress?: string;
@@ -2611,12 +2725,14 @@ export async function createApp() {
       db.championsCup.linkedLeagueIds.push(newLeague.id);
     }
     saveDatabase(db);
-    res.json(db);
+    const waitlistNotification = await notifyWaitlistForLeague(newLeague, 'posted');
+    res.json({ db, waitlistNotification });
   });
 
-  app.patch('/api/leagues/:id', (req, res) => {
+  app.patch('/api/leagues/:id', async (req, res) => {
     const league = db.leagues.find((l) => l.id === req.params.id);
     if (!league) return res.status(404).json({ error: 'League not found' });
+    const previousStatus = league.status;
     const previousDivision = league.division;
     const body = req.body as Partial<League> & {
       venueName?: string;
@@ -2854,7 +2970,11 @@ export async function createApp() {
       db.championsCup.matches = generateAutoScaledCupMatches(seeds);
     }
     saveDatabase(db);
-    res.json(db);
+    const waitlistNotification =
+      previousStatus !== 'LIVE' && league.status === 'LIVE'
+        ? await notifyWaitlistForLeague(league, 'started')
+        : undefined;
+    res.json({ db, waitlistNotification });
   });
 
   app.delete('/api/leagues/:id', (req, res) => {
@@ -3265,17 +3385,29 @@ export async function createApp() {
   // Early-Bird Waitlist
   app.post('/api/waitlist', (req, res) => {
     const { leagueId, name, email, entryType } = req.body as {
-      leagueId: string;
-      name: string;
-      email: string;
-      entryType: 'Team Captain' | 'Solo Player';
+      leagueId?: string;
+      name?: string;
+      email?: string;
+      entryType?: 'Team Captain' | 'Solo Player';
     };
-    if (!name || !email) return res.status(400).json({ error: 'Name and email required' });
+    if (
+      typeof name !== 'string' ||
+      !name.trim() ||
+      typeof email !== 'string' ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ||
+      (leagueId !== undefined && typeof leagueId !== 'string') ||
+      (entryType !== undefined && entryType !== 'Team Captain' && entryType !== 'Solo Player')
+    ) {
+      return res.status(400).json({ error: 'Enter your name, a valid email address, and a valid waitlist type.' });
+    }
+    if (leagueId && !db.leagues.some((league) => league.id === leagueId)) {
+      return res.status(404).json({ error: 'The selected league was not found.' });
+    }
     db.waitlist.unshift({
       id: uid('wl'),
-      leagueId,
-      name,
-      email,
+      leagueId: leagueId || '',
+      name: name.trim(),
+      email: email.trim().toLowerCase(),
       entryType: entryType || 'Solo Player',
       createdAt: new Date().toISOString(),
     });
@@ -3645,21 +3777,14 @@ export async function createApp() {
       return res.status(409).json({ error: 'You already have a pending invitation to this team. Open it from your account dashboard to continue.' });
     }
     const rosterCap = Math.min(team.rosterLimit || league.rosterMaxCap || 11, league.rosterMaxCap || 22);
-    const captain = rosterPlayers.find((player) => player.isCaptain) || rosterPlayers[0];
-    const reservedRoster = captain
-      ? pendingTeamInvites.map((invite, index) => ({
-          ...captain,
-          id: `pending_split_invite_${index}`,
-          gender: invite.invitedGender,
-        }))
-      : [];
-    if (rosterPlayers.length + reservedRoster.length >= rosterCap) {
+    const reservedRoster = teamRosterWithReservations(team.id);
+    if (reservedRoster.length >= rosterCap) {
       return res.status(409).json({ error: 'This team has no open roster spots.' });
     }
     const evalRes = evaluateTeamRosterAddition(
       team,
       league,
-      [...rosterPlayers, ...reservedRoster],
+      reservedRoster,
       incomingGender
     );
     if (!evalRes.allowed) {
@@ -3854,7 +3979,12 @@ export async function createApp() {
     let houseTeam = db.teams.find((t) => {
       if (t.leagueId !== leagueId || t.stripeCustomerId) return false;
       const squad = db.players.filter((p) => p.teamId === t.id);
-      const ev = evaluateTeamRosterAddition(t, league, squad, incomingGender);
+      const ev = evaluateTeamRosterAddition(
+        t,
+        league,
+        teamRosterWithReservations(t.id),
+        incomingGender
+      );
       return ev.allowed && (t.name.toLowerCase().includes('house') || squad.length < (league.rosterMaxCap || 11));
     });
 
@@ -3891,8 +4021,12 @@ export async function createApp() {
       };
       db.teams.push(houseTeam);
     } else {
-      const squad = db.players.filter((p) => p.teamId === houseTeam!.id);
-      const ev = evaluateTeamRosterAddition(houseTeam, league, squad, incomingGender);
+      const ev = evaluateTeamRosterAddition(
+        houseTeam,
+        league,
+        teamRosterWithReservations(houseTeam.id),
+        incomingGender
+      );
       if (ev.shouldAutoFlipTo4M7F) {
         houseTeam.customMaleCap = 4;
         houseTeam.customFemaleCap = 7;
@@ -4043,15 +4177,24 @@ export async function createApp() {
 
     let targetTeam = db.teams.find((t) => {
       if (t.id !== invite.inviterTeamId) return false;
-      const squad = db.players.filter((p) => p.teamId === t.id);
-      return evaluateTeamRosterAddition(t, league, squad, invite.friendGender).allowed;
+      return evaluateTeamRosterAddition(
+        t,
+        league,
+        teamRosterWithReservations(t.id),
+        invite.friendGender
+      ).allowed;
     });
 
     if (!targetTeam) {
       targetTeam = db.teams.find((t) => {
         if (t.leagueId !== league.id) return false;
         const squad = db.players.filter((p) => p.teamId === t.id);
-        const ev = evaluateTeamRosterAddition(t, league, squad, invite.friendGender);
+        const ev = evaluateTeamRosterAddition(
+          t,
+          league,
+          teamRosterWithReservations(t.id),
+          invite.friendGender
+        );
         return ev.allowed && (t.name.toLowerCase().includes('house') || squad.length < (league.rosterMaxCap || 11));
       });
     }
@@ -4089,7 +4232,12 @@ export async function createApp() {
     }
 
     const existingSquad = db.players.filter((p) => p.teamId === targetTeam!.id);
-    const evalRes = evaluateTeamRosterAddition(targetTeam, league, existingSquad, invite.friendGender);
+    const evalRes = evaluateTeamRosterAddition(
+      targetTeam,
+      league,
+      teamRosterWithReservations(targetTeam.id),
+      invite.friendGender
+    );
     if (!evalRes.allowed) {
       return res.status(400).json({ error: evalRes.reason });
     }
@@ -4386,12 +4534,13 @@ export async function createApp() {
     let opening: TeamRosterOpening | undefined;
     const waitlist = team.standbyWaitlist || [];
     const currentRoster = db.players.filter((p) => p.teamId === team.id);
+    const rosterWithReservations = teamRosterWithReservations(team.id);
     const promoIdx = team.stripeCustomerId
       ? -1
       : waitlist.findIndex(
           (w) =>
             (w.registrationPaidAmount ?? 0) >= league.entryFeeSolo &&
-            evaluateTeamRosterAddition(team, league, currentRoster, w.gender).allowed
+            evaluateTeamRosterAddition(team, league, rosterWithReservations, w.gender).allowed
         );
     if (promoIdx >= 0) {
       const [promoted] = waitlist.splice(promoIdx, 1);
@@ -4443,19 +4592,12 @@ export async function createApp() {
         (entry) => entry.teamId === team.id && entry.status === 'Open'
       );
       const rosterLimit = Math.min(team.rosterLimit || league.rosterMaxCap, league.rosterMaxCap || 22);
-      const alreadyRequestedSlots = db.rosterOpenings
-        .filter((entry) => entry.teamId === team.id && entry.status === 'Open')
-        .reduce(
-          (total, entry) =>
-            total +
-            Math.max(
-              0,
-              (entry.playersNeeded ?? 1) -
-                (entry.playersJoined ?? (entry.filledByPlayerId ? 1 : 0))
-            ),
-          0
-        );
-      if (db.players.filter((player) => player.teamId === team.id).length + alreadyRequestedSlots < rosterLimit) {
+      const replacementGender = target.gender === 'Female' ? 'Female' : 'Male';
+      const openingRoster = teamRosterWithReservations(team.id, undefined, opening?.id);
+      if (
+        openingRoster.length < rosterLimit &&
+        evaluateTeamRosterAddition(team, league, openingRoster, replacementGender).allowed
+      ) {
         if (opening) {
           opening.playersNeeded = (opening.playersNeeded ?? 1) + 1;
           opening.gamesRemaining = gamesRemaining;
@@ -4565,24 +4707,7 @@ export async function createApp() {
     ) {
       return res.status(409).json({ error: 'All spots for this roster opening are awaiting a response.' });
     }
-    const roster = db.players.filter((player) => player.teamId === team.id);
-    const pendingTeamInvites = db.teamInvites.filter(
-      (invite) =>
-        invite.teamId === team.id &&
-        (invite.source === 'open-roster' || invite.source === 'open-roster-application') &&
-        (invite.status === 'Pending' || invite.status === 'Payment Pending')
-    );
-    const rosterTemplate = roster[0];
-    const simulatedRoster = [
-      ...roster,
-      ...(rosterTemplate
-        ? pendingTeamInvites.map((invite, index) => ({
-            ...rosterTemplate,
-            id: `pending-roster-application-${index}`,
-            gender: invite.invitedGender,
-          }))
-        : []),
-    ];
+    const simulatedRoster = teamRosterWithReservations(team.id, undefined, opening.id);
     const evaluation = evaluateTeamRosterAddition(team, league, simulatedRoster, playerGender);
     if (!evaluation.allowed) {
       if (evaluation.reason.startsWith('Team roster is full')) {
@@ -4590,10 +4715,6 @@ export async function createApp() {
         saveDatabase(db);
       }
       return res.status(400).json({ error: evaluation.reason });
-    }
-    const rosterCap = Math.min(team.rosterLimit || league.rosterMaxCap, league.rosterMaxCap || 22);
-    if (simulatedRoster.length >= rosterCap) {
-      return res.status(409).json({ error: 'The team roster has no available spots.' });
     }
     const application: TeamInvite = {
       id: uid('app'),
@@ -4656,9 +4777,18 @@ export async function createApp() {
       saveDatabase(db);
       return res.json({ db });
     }
+    const otherOpeningReservations = db.teamInvites.filter(
+      (entry) =>
+        entry.id !== application.id &&
+        entry.rosterOpeningId === opening.id &&
+        (entry.source === 'open-roster' || entry.source === 'open-roster-application') &&
+        (entry.status === 'Pending' || entry.status === 'Payment Pending')
+    ).length;
     if (
       opening.status !== 'Open' ||
       opening.fee > 0 ||
+      (opening.playersJoined ?? (opening.filledByPlayerId ? 1 : 0)) + otherOpeningReservations >=
+        Math.max(1, opening.playersNeeded ?? 1) ||
       remainingTeamGames(team.id, league.id) < 4
     ) {
       return res.status(409).json({ error: 'This roster opening is no longer available for approval.' });
@@ -4677,13 +4807,14 @@ export async function createApp() {
       return res.status(409).json({ error: 'The applicant is on an active loan and cannot join this team yet.' });
     }
     const roster = db.players.filter((entry) => entry.teamId === team.id);
-    const evaluation = evaluateTeamRosterAddition(team, league, roster, application.invitedGender);
+    const simulatedRoster = teamRosterWithReservations(
+      team.id,
+      application.id,
+      application.rosterOpeningId
+    );
+    const evaluation = evaluateTeamRosterAddition(team, league, simulatedRoster, application.invitedGender);
     if (!evaluation.allowed) {
       return res.status(409).json({ error: evaluation.reason });
-    }
-    const rosterCap = Math.min(team.rosterLimit || league.rosterMaxCap, league.rosterMaxCap || 22);
-    if (roster.length >= rosterCap) {
-      return res.status(409).json({ error: 'The team roster has no available spots.' });
     }
 
     const now = new Date().toISOString();
@@ -4819,20 +4950,8 @@ export async function createApp() {
     }
     const roster = db.players.filter((player) => player.teamId === team.id);
     const rosterLimit = Math.min(team.rosterLimit || league.rosterMaxCap, league.rosterMaxCap || 22);
-    const activeOpenings = (db.rosterOpenings || [])
-      .filter((opening) => opening.teamId === team.id && opening.status === 'Open');
-    const alreadyPostedSlots = activeOpenings
-      .reduce(
-        (total, opening) =>
-          total +
-          Math.max(
-            0,
-            (opening.playersNeeded ?? 1) -
-              (opening.playersJoined ?? (opening.filledByPlayerId ? 1 : 0))
-          ),
-        0
-      );
-    const slotsAvailable = rosterLimit - roster.length - alreadyPostedSlots;
+    const simulatedRoster = teamRosterWithReservations(team.id);
+    const slotsAvailable = rosterLimit - simulatedRoster.length;
     const requestedSlots = Math.floor(Number(playersNeeded));
     const slotFee = Number(fee);
     if (!Number.isInteger(requestedSlots) || requestedSlots < 1 || requestedSlots > slotsAvailable) {
@@ -4842,23 +4961,8 @@ export async function createApp() {
       return res.status(400).json({ error: `Enter a slot fee from $0 to $${league.entryFeeTeam}.` });
     }
     const selectedGender = gender === 'Female' ? 'Female' : 'Male';
-    const simulatedRoster = [...roster];
     const captain = roster.find((player) => player.isCaptain) || roster[0];
     if (!captain) return res.status(400).json({ error: 'A team captain is required before requesting roster spots.' });
-    activeOpenings.forEach((opening, openingIndex) => {
-      const reservedSlots = Math.max(
-        0,
-        (opening.playersNeeded ?? 1) -
-          (opening.playersJoined ?? (opening.filledByPlayerId ? 1 : 0))
-      );
-      for (let index = 0; index < reservedSlots; index += 1) {
-        simulatedRoster.push({
-          ...captain,
-          id: `existing_open_slot_${openingIndex}_${index}`,
-          gender: opening.gender,
-        });
-      }
-    });
     let eligibleSlots = true;
     for (let index = 0; index < requestedSlots; index += 1) {
       const evaluation = evaluateTeamRosterAddition(team, league, simulatedRoster, selectedGender);
@@ -4866,7 +4970,7 @@ export async function createApp() {
         eligibleSlots = false;
         break;
       }
-      simulatedRoster.push({ ...captain, id: `open_slot_${index}`, gender: selectedGender });
+      simulatedRoster.push({ gender: selectedGender });
     }
     if (!eligibleSlots) {
       return res.status(400).json({ error: 'The requested spots exceed this team’s roster or co-ed limits.' });
@@ -5002,8 +5106,8 @@ export async function createApp() {
       : undefined;
     const finalGender: 'Male' | 'Female' =
       freeAgent?.gender === 'Female' || invitedGender === 'Female' ? 'Female' : 'Male';
-    const rosterPlayers = db.players.filter((p) => p.teamId === team.id);
-    const evalRes = evaluateTeamRosterAddition(team, league, rosterPlayers, finalGender);
+    const rosterWithReservations = teamRosterWithReservations(team.id);
+    const evalRes = evaluateTeamRosterAddition(team, league, rosterWithReservations, finalGender);
     if (!evalRes.allowed) {
       return res.status(400).json({ error: evalRes.reason });
     }
@@ -5062,8 +5166,9 @@ export async function createApp() {
     const league = db.leagues.find((l) => l.id === invite.leagueId);
     if (!team || !league) return res.status(404).json({ error: 'Team or league not found' });
 
-    const rosterPlayers = db.players.filter((p) => p.teamId === team.id);
-    const evalRes = evaluateTeamRosterAddition(team, league, rosterPlayers, invite.invitedGender);
+    const rosterPlayers = db.players.filter((player) => player.teamId === team.id);
+    const rosterWithReservations = teamRosterWithReservations(team.id, invite.id);
+    const evalRes = evaluateTeamRosterAddition(team, league, rosterWithReservations, invite.invitedGender);
     if (!evalRes.allowed) {
       return res.status(400).json({ error: evalRes.reason });
     }

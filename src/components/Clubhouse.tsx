@@ -496,17 +496,28 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
       ),
     0
   );
-  const openSlots = Math.max(0, maxRosterCount - roster.length - alreadyPostedSlots);
+  const pendingNonOpeningInvites = db.teamInvites.filter(
+    (invite) =>
+      invite.teamId === team.id &&
+      (!invite.rosterOpeningId ||
+        !teamRosterOpenings.some((opening) => opening.id === invite.rosterOpeningId)) &&
+      (invite.status === 'Pending' || invite.status === 'Payment Pending')
+  ).length;
+  const openSlots = Math.max(
+    0,
+    maxRosterCount - roster.length - alreadyPostedSlots - pendingNonOpeningInvites
+  );
   const inviteableRosterOpenings = teamRosterOpenings.filter((opening) => {
     const pendingInvites = db.teamInvites.filter(
       (invite) =>
-        invite.source === 'open-roster' &&
+        (invite.source === 'open-roster' || invite.source === 'open-roster-application') &&
         invite.rosterOpeningId === opening.id &&
         (invite.status === 'Pending' || invite.status === 'Payment Pending')
     ).length;
     return (
       teamGamesRemaining >= 4 &&
-      (opening.playersJoined ?? 0) + pendingInvites < Math.max(1, opening.playersNeeded ?? 1)
+      (opening.playersJoined ?? (opening.filledByPlayerId ? 1 : 0)) + pendingInvites <
+        Math.max(1, opening.playersNeeded ?? 1)
     );
   });
   const selectedRosterOpening =
@@ -2155,6 +2166,10 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                   <p className="text-xs text-slate-400">
                     Post an open roster request first. Invitations are available while a request has unfilled spots and at least 4 scheduled games remain.
                   </p>
+                ) : !team.stripeCustomerId && openSlots === 0 ? (
+                  <p className="text-xs text-slate-400">
+                    The team roster is full or all remaining spots are already reserved.
+                  </p>
                 ) : (
                   <form
                     onSubmit={async (e) => {
@@ -2214,13 +2229,13 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                       {inviteableRosterOpenings.map((opening) => {
                         const pendingInvites = db.teamInvites.filter(
                           (invite) =>
-                            invite.source === 'open-roster' &&
+                            (invite.source === 'open-roster' || invite.source === 'open-roster-application') &&
                             invite.rosterOpeningId === opening.id &&
                             (invite.status === 'Pending' || invite.status === 'Payment Pending')
                         ).length;
                         const spotsAvailable =
                           Math.max(1, opening.playersNeeded ?? 1) -
-                          (opening.playersJoined ?? 0) -
+                          (opening.playersJoined ?? (opening.filledPlayerIds?.length || (opening.filledByPlayerId ? 1 : 0))) -
                           pendingInvites;
                         return (
                           <option key={opening.id} value={opening.id}>
@@ -2266,7 +2281,8 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                   </select>
                   <button
                     type="submit"
-                    className="rounded-lg bg-emerald-500 px-3 py-2 font-semibold text-slate-950 cursor-pointer"
+                    disabled={team.stripeCustomerId ? !selectedRosterOpening : openSlots === 0}
+                    className="rounded-lg bg-emerald-500 px-3 py-2 font-semibold text-slate-950 disabled:opacity-50 cursor-pointer"
                   >
                     {team.stripeCustomerId ? 'Send Secure Invitation' : 'Send Invite'}
                   </button>
@@ -2369,6 +2385,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                             </div>
                             <button
                               type="button"
+                              disabled={openSlots === 0}
                               onClick={async () => {
                                 const r = await fetch(`/api/teams/${team.id}/invite`, {
                                   method: 'POST',
@@ -2388,7 +2405,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                                   setStatusFeedback(d.error || 'Could not invite Free Agent');
                                 }
                               }}
-                              className="rounded bg-amber-400 px-2.5 py-1 font-semibold text-slate-950 cursor-pointer"
+                              className="rounded bg-amber-400 px-2.5 py-1 font-semibold text-slate-950 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
                             >
                               Recruit
                             </button>

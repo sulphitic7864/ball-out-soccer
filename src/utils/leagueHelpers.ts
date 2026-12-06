@@ -995,7 +995,7 @@ export interface RosterSlotEvaluation {
 export function evaluateTeamRosterAddition(
   team: Team,
   league: League,
-  rosterPlayers: Player[],
+  rosterPlayers: Pick<Player, 'gender'>[],
   incomingGender: 'Male' | 'Female'
 ): RosterSlotEvaluation {
   const divCheck = checkDivisionGenderEligibility(league.division, incomingGender);

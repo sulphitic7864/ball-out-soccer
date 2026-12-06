@@ -94,8 +94,25 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   );
   const rides = db.rides.filter((ride) => ride.leagueId === league?.id);
   const subRequests = db.subRequests.filter((request) => request.leagueId === league?.id);
+  const isPendingInvite = (invite: LeagueDatabase['teamInvites'][number]) =>
+    invite.status === 'Pending' || invite.status === 'Payment Pending';
+  const hasOpenSpots = (opening: NonNullable<LeagueDatabase['rosterOpenings']>[number]) => {
+    const pending = db.teamInvites.filter(
+      (invite) =>
+        invite.rosterOpeningId === opening.id &&
+        (invite.source === 'open-roster' || invite.source === 'open-roster-application') &&
+        isPendingInvite(invite)
+    ).length;
+    return (
+      (opening.playersJoined ?? (opening.filledByPlayerId ? 1 : 0)) + pending <
+      Math.max(1, opening.playersNeeded ?? 1)
+    );
+  };
   const openings = (db.rosterOpenings || []).filter(
-    (opening) => opening.leagueId === league?.id && opening.status === 'Open'
+    (opening) =>
+      opening.leagueId === league?.id &&
+      opening.status === 'Open' &&
+      hasOpenSpots(opening)
   );
   const incomingInvites = db.teamInvites.filter(
     (invite) =>
@@ -107,7 +124,10 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       invite.source !== 'open-roster-application'
   );
   const teamOpenings = (db.rosterOpenings || []).filter(
-    (opening) => opening.teamId === team?.id && opening.status === 'Open'
+    (opening) =>
+      opening.teamId === team?.id &&
+      opening.status === 'Open' &&
+      hasOpenSpots(opening)
   );
   const rosterApplications = db.teamInvites.filter(
     (invite) =>
@@ -127,9 +147,41 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     () => db.doneDeals.filter((deal) => deal.leagueId === league?.id),
     [db.doneDeals, league?.id]
   );
+  const reservedOpeningSlots = team
+    ? (db.rosterOpenings || [])
+        .filter((opening) => opening.teamId === team.id && opening.status === 'Open')
+        .reduce(
+          (total, opening) =>
+            total +
+            Math.max(
+              0,
+              Math.max(1, opening.playersNeeded ?? 1) -
+                (opening.playersJoined ?? (opening.filledByPlayerId ? 1 : 0))
+            ),
+          0
+        )
+    : 0;
+  const pendingNonOpeningInvites = team
+    ? db.teamInvites.filter(
+        (invite) =>
+          invite.teamId === team.id &&
+          (!invite.rosterOpeningId ||
+            !(db.rosterOpenings || []).some(
+              (opening) =>
+                opening.id === invite.rosterOpeningId &&
+                opening.status === 'Open'
+            )) &&
+          isPendingInvite(invite)
+      ).length
+    : 0;
   const rosterCapacity = team
-    ? Math.max(0, Math.min(team.rosterLimit || league?.rosterMaxCap || 0, league?.rosterMaxCap || 0) -
-        db.players.filter((entry) => entry.teamId === team.id).length)
+    ? Math.max(
+        0,
+        Math.min(team.rosterLimit || league?.rosterMaxCap || 0, league?.rosterMaxCap || 0) -
+          db.players.filter((entry) => entry.teamId === team.id).length -
+          reservedOpeningSlots -
+          pendingNonOpeningInvites
+      )
     : 0;
   const canManageTeamRoster = Boolean(team && player?.isCaptain);
 

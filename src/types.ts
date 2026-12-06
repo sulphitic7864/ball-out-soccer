@@ -397,6 +397,7 @@ export interface WaitlistEntry {
   email: string;
   entryType: 'Team Captain' | 'Solo Player';
   createdAt: string;
+  notifiedEvents?: string[];
 }
 
 export interface RideChatMessage {
