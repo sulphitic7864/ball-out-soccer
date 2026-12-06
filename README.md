@@ -31,6 +31,24 @@ Signed-in users can open the account dashboard from the avatar menu in the publi
 
 The app stores competition and community data in the JSON payload in `ball_out_state`, not in separate league/player tables. To seed a local database, start the app once so it creates the schema, stop the server, then run [seed-test-data.sql](./database/seed-test-data.sql) in phpMyAdmin and restart the app. The script fills empty collections while preserving the current brand and any non-empty collections, so existing promo codes or waitlist entries do not prevent leagues, teams, players, and matches from being seeded. It contains synthetic `.test` email addresses and no Stripe customer/payment credentials. It does not create login accounts; register test accounts through the app and add the admin email to `ADMIN_EMAILS` when testing admin access. Do not run test data against production.
 
+## GitHub Actions CI/CD
+
+The [deployment workflow](./.github/workflows/deploy.yml) type-checks and builds on pull requests and pushes to `main`. A successful push to `main` deploys over SSH, updates the server checkout, installs dependencies, and builds the frontend. The workflow currently leaves restarting the Node.js worker to the Enhance panel; restart it there after a successful deployment so server-side changes become active.
+
+Configure these GitHub repository **Actions secrets**:
+
+- `SSH_HOST`: Hosting.com SSH host name or IP address.
+- `SSH_USERNAME`: Hosting.com SSH account name.
+- `SSH_PRIVATE_KEY`: private key whose public key is authorized for that account.
+- `SSH_HOST_FINGERPRINT`: verified SHA256 fingerprint of the Hosting.com SSH host key.
+
+Configure these repository **Actions variables**:
+
+- `DEPLOY_PATH`: remote path to the deployed checkout containing `package.json` (absolute or relative to the SSH home directory). If unset, deployment fails safely instead of guessing the path.
+- `SSH_PORT`: SSH port; optional, defaults to `22`. It may also be stored as an Actions secret.
+
+Keep the application `.env` on the server; do not commit it or put it in the workflow. The remote checkout must have `origin` pointing to this GitHub repository and be on `main`.
+
 ## Tournament configuration
 
 Administrators can set tournament capacity, entry prices, phases, and any knockout qualifier count from 2 to 128 teams. Non-power-of-two brackets automatically assign byes. For custom scheduling, enter chronological `YYYY-MM-DD` dates in the Tournament Event Dates field, one per line. A single date schedules all rounds on the same day; multiple dates support consecutive event days or weekly sessions. League/group sessions use dates first, followed by knockout rounds, with the last date reused for remaining sessions or rounds.
