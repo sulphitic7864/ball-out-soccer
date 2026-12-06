@@ -25,6 +25,7 @@ function getRouteState(): {
     'customizer',
     'staff',
     'ops',
+    'community',
     'venues',
     'rosters',
     'payments',

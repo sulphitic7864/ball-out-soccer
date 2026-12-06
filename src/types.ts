@@ -665,4 +665,5 @@ export interface LeagueDatabase {
   teamAchievements?: TeamAchievement[];
   schemaVersion?: number;
   stripeProcessedEventIds?: string[];
+  communityRetentionDays?: 0 | 7 | 14;
 }

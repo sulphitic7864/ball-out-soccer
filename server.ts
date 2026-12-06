@@ -211,6 +211,7 @@ function createEmptyDatabase(): LeagueDatabase {
     matchReactions,
     teamAchievements,
     schemaVersion: 4,
+    communityRetentionDays: 0,
   };
 }
 
@@ -276,6 +277,10 @@ function normalizeLeagueDatabase(state: LeagueDatabase): LeagueDatabase {
     };
   });
   state.stripeProcessedEventIds = state.stripeProcessedEventIds || [];
+  state.newsPosts = state.newsPosts || [];
+  if (state.communityRetentionDays !== 7 && state.communityRetentionDays !== 14) {
+    state.communityRetentionDays = 0;
+  }
   return state;
 }
 
@@ -747,6 +752,19 @@ export async function createApp() {
   const teamMeetsMinimumRoster = (team: Team, league: League) => {
     const rosterCount = db.players.filter((player) => player.teamId === team.id).length;
     return rosterCount >= Math.max(1, league.minPlayersToConfirm || 1);
+  };
+  const pruneExpiredCommunityPosts = (): boolean => {
+    const retentionDays = db.communityRetentionDays ?? 0;
+    if (retentionDays === 0) return false;
+    const cutoff = Date.now() - retentionDays * 24 * 60 * 60 * 1000;
+    const previousPosts = db.newsPosts || [];
+    const retainedPosts = previousPosts.filter((post) => {
+      const createdAt = Date.parse(post.createdAt);
+      return !Number.isFinite(createdAt) || createdAt >= cutoff;
+    });
+    if (retainedPosts.length === previousPosts.length) return false;
+    db.newsPosts = retainedPosts;
+    return true;
   };
   const setTeamConfirmation = (team: Team, league: League) => {
     team.isConfirmed =
@@ -2570,6 +2588,37 @@ export async function createApp() {
   });
 
   app.get('/api/state', (_req, res) => {
+    if (pruneExpiredCommunityPosts()) saveDatabase(db);
+    res.json(db);
+  });
+
+  app.patch('/api/admin/community/retention', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Administrator access is required.' });
+    }
+
+    const { retentionDays } = req.body as { retentionDays?: unknown };
+    if (retentionDays !== 0 && retentionDays !== 7 && retentionDays !== 14) {
+      return res.status(400).json({ error: 'Choose Never, 1 week, or 2 weeks.' });
+    }
+
+    db.communityRetentionDays = retentionDays;
+    pruneExpiredCommunityPosts();
+    saveDatabase(db);
+    res.json(db);
+  });
+
+  app.post('/api/admin/community/reset', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Administrator access is required.' });
+    }
+
+    db.newsPosts = [];
+    saveDatabase(db);
     res.json(db);
   });
 
@@ -6854,6 +6903,7 @@ export async function createApp() {
     if (kind === 'poll' && pollOptions.length < 2) {
       return res.status(400).json({ error: 'A poll needs at least two options.' });
     }
+    pruneExpiredCommunityPosts();
     db.newsPosts = db.newsPosts || [];
     db.newsPosts.unshift({
       id: uid('news'),
@@ -6904,6 +6954,7 @@ export async function createApp() {
     if (kind === 'poll' && pollOptions.length < 2) {
       return res.status(400).json({ error: 'A poll needs at least two options.' });
     }
+    pruneExpiredCommunityPosts();
     db.newsPosts = db.newsPosts || [];
     db.newsPosts.unshift({
       id: uid('news'),
@@ -6935,6 +6986,7 @@ export async function createApp() {
   app.post('/api/news/:id/comment', async (req, res) => {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
+    if (pruneExpiredCommunityPosts()) saveDatabase(db);
     const post = (db.newsPosts || []).find((entry) => entry.id === req.params.id);
     if (!post) return res.status(404).json({ error: 'News post not found.' });
     const { authorName, text } = req.body as { authorName?: string; text: string };
@@ -6962,6 +7014,7 @@ export async function createApp() {
   app.post('/api/news/:id/vote', async (req, res) => {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
+    if (pruneExpiredCommunityPosts()) saveDatabase(db);
     const post = (db.newsPosts || []).find((entry) => entry.id === req.params.id);
     const isGlobalPost =
       Boolean(post?.isGlobal) ||
@@ -6988,6 +7041,7 @@ export async function createApp() {
   app.post('/api/news/:id/reaction', async (req, res) => {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
+    if (pruneExpiredCommunityPosts()) saveDatabase(db);
     const post = (db.newsPosts || []).find((entry) => entry.id === req.params.id);
     if (!post) return res.status(404).json({ error: 'News post not found.' });
     const { emoji } = req.body as { emoji: string };

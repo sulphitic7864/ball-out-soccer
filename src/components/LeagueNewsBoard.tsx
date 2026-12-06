@@ -250,7 +250,7 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
                 </div>
                 {post.kind === 'poll' && (
                   <span className="rounded bg-amber-400/10 px-2 py-1 text-[10px] font-semibold text-amber-300">
-                    {isGlobalPost(post) ? 'COMMUNITY POLL' : 'WEEKLY POLL'}
+                    {isGlobalPost(post) ? 'BALL OUT COMMUNITY POLL' : 'WEEKLY POLL'}
                   </span>
                 )}
               </header>
