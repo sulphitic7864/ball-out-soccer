@@ -1,16 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Car, MessageCircle, Users, UserPlus } from 'lucide-react';
+import { ArrowLeftRight, Car, MessageCircle, Users, UserPlus } from 'lucide-react';
 import type { LeagueDatabase, Player, PlayerPosition, RideRequest, SubRequest } from '../types.ts';
 import { useAppAuth } from '../auth/AuthProvider.tsx';
 import { LeagueNewsBoard } from './LeagueNewsBoard.tsx';
 import { TeamRegistrationInvites } from './TeamRegistrationInvites.tsx';
 
-export type CommunitySection = 'chat' | 'messages' | 'rides' | 'subs' | 'rosters';
+export type CommunitySection = 'chat' | 'messages' | 'rides' | 'subs' | 'rosters' | 'ticker';
 
 interface CommunityHubProps {
   db: LeagueDatabase;
   onDatabaseUpdate: (db: LeagueDatabase) => void;
   onBrowseLeagues: () => void;
+  onOpenMarket: (tab: 'deals', leagueId: string) => void;
   initialSection?: CommunitySection;
 }
 
@@ -20,12 +21,14 @@ const sections: { id: CommunitySection; label: string; description: string }[] =
   { id: 'rides', label: 'Ride Hub', description: 'Coordinate matchday rides and pickups.' },
   { id: 'subs', label: 'Sub Requests', description: 'Request match cover, apply, and review applications as a team.' },
   { id: 'rosters', label: 'Roster Invites & Open Spots', description: 'Find available roster spots and respond to team invitations.' },
+  { id: 'ticker', label: 'Transfer Ticker', description: 'See completed transfers, loans, and substitute claims.' },
 ];
 
 export const CommunityHub: React.FC<CommunityHubProps> = ({
   db,
   onDatabaseUpdate,
   onBrowseLeagues,
+  onOpenMarket,
   initialSection = 'chat',
 }) => {
   const auth = useAppAuth();
@@ -104,6 +107,10 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   );
   const teamOpenings = (db.rosterOpenings || []).filter(
     (opening) => opening.teamId === team?.id && opening.status === 'Open'
+  );
+  const leagueDeals = useMemo(
+    () => db.doneDeals.filter((deal) => deal.leagueId === league?.id),
+    [db.doneDeals, league?.id]
   );
   const rosterCapacity = team
     ? Math.max(0, Math.min(team.rosterLimit || league?.rosterMaxCap || 0, league?.rosterMaxCap || 0) -
@@ -354,7 +361,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
             </label>
           )}
         </div>
-        <div className="mt-5 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="mt-5 grid gap-2 sm:grid-cols-2 lg:grid-cols-6">
           {sections.map((item) => (
             <button
               key={item.id}
@@ -425,6 +432,43 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
               activePlayerId={player?.id || ''}
               onDatabaseUpdate={onDatabaseUpdate}
             />
+          )}
+
+          {section === 'ticker' && (
+            <section className="space-y-4 rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <ArrowLeftRight className="h-5 w-5 text-emerald-400" />
+                  <h2 className="font-display text-xl font-bold text-white">
+                    Approved Transfers, 4-Game Loans &amp; Sub Claims
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onOpenMarket('deals', league.id)}
+                  className="text-xs font-semibold text-emerald-400 hover:text-emerald-300 cursor-pointer"
+                >
+                  Go to Market Deals →
+                </button>
+              </div>
+              {leagueDeals.length === 0 ? (
+                <p className="text-sm text-slate-400">No completed deals yet in this league.</p>
+              ) : (
+                <div className="divide-y divide-white/10">
+                  {leagueDeals.map((deal) => (
+                    <article key={deal.id} className="flex flex-col justify-between gap-2 py-3.5 sm:flex-row sm:items-center">
+                      <div>
+                        <div className="text-sm font-semibold text-white">{deal.summary}</div>
+                        <div className="mt-0.5 text-xs text-slate-400">{deal.details}</div>
+                      </div>
+                      <time className="shrink-0 text-xs font-mono-num text-slate-500">
+                        {new Date(deal.timestamp).toLocaleDateString()}
+                      </time>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </section>
           )}
 
           {section === 'messages' && (
@@ -744,7 +788,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
             </div>
           )}
 
-          {!leaguePlayers.length && section !== 'rosters' && (
+          {!leaguePlayers.length && section !== 'rosters' && section !== 'ticker' && (
             <p className="rounded-xl border border-white/10 bg-[#111821] p-4 text-sm text-slate-400">
               {section === 'chat' ? 'Join this league to post league-wide messages and polls.' : 'Join this league to take part. Community sections remain available while you browse.'}
             </p>

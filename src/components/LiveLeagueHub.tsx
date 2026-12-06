@@ -4,7 +4,6 @@ import {
   Trophy,
   Calendar,
   GitBranch,
-  ArrowLeftRight,
   Users,
   UserPlus,
   Shield,
@@ -39,7 +38,7 @@ interface LiveLeagueHubProps {
   onDatabaseUpdate?: (db: LeagueDatabase) => void;
 }
 
-type HubSection = 'standings' | 'schedule' | 'bracket' | 'ticker';
+type HubSection = 'standings' | 'schedule' | 'bracket';
 
 function formatMoney(amount: number): string {
   const rounded = Math.round(amount * 100) / 100;
@@ -143,11 +142,6 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
       (m) => m.leagueId === league.id && m.stage !== 'Regular' && m.stage !== 'Group'
     );
   }, [league, db.matches]);
-
-  const leagueDeals = useMemo(() => {
-    if (!league) return [];
-    return db.doneDeals.filter((d) => d.leagueId === league.id);
-  }, [league, db.doneDeals]);
 
   if (!league) {
     return (
@@ -254,7 +248,6 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
             { id: 'standings' as const, label: 'Standings', icon: <Trophy className="h-4 w-4" /> },
             { id: 'schedule' as const, label: 'Schedule & Scores', icon: <Calendar className="h-4 w-4" /> },
             { id: 'bracket' as const, label: 'Playoff Bracket', icon: <GitBranch className="h-4 w-4" /> },
-            { id: 'ticker' as const, label: 'Transfer Ticker', icon: <ArrowLeftRight className="h-4 w-4" /> },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -897,39 +890,6 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
         </div>
       )}
 
-      {section === 'ticker' && (
-        <div className="rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="font-display text-xl font-bold text-white">
-              Approved Transfers, 4-Game Loans & Sub Claims
-            </h2>
-            <button
-              type="button"
-              onClick={() => onOpenMarket()}
-              className="text-xs font-semibold text-emerald-400 hover:text-emerald-300 cursor-pointer"
-            >
-              Go to Market & Sub Board →
-            </button>
-          </div>
-          {leagueDeals.length === 0 ? (
-            <p className="text-sm text-slate-400">No completed deals yet in this division.</p>
-          ) : (
-            <div className="divide-y divide-white/10">
-              {leagueDeals.map((d) => (
-                <div key={d.id} className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div>
-                    <div className="text-sm font-semibold text-white">{d.summary}</div>
-                    <div className="text-xs text-slate-400 mt-0.5">{d.details}</div>
-                  </div>
-                  <div className="text-xs font-mono-num text-slate-500 shrink-0">
-                    {new Date(d.timestamp).toLocaleDateString()}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
     </div>
   );
 };

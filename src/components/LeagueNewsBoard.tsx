@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { MessageSquare, Newspaper, Send, Vote } from 'lucide-react';
+import { MessageSquare, Newspaper, Plus, Send, Vote, X } from 'lucide-react';
 import type { LeagueDatabase, LeagueNewsPost } from '../types.ts';
 
 interface LeagueNewsBoardProps {
@@ -10,6 +10,7 @@ interface LeagueNewsBoardProps {
 }
 
 const COMMUNITY_REACTIONS = ['👍', '👎', '🔥', '😂', '⚽'] as const;
+const DEFAULT_POLL_OPTIONS = ['Yes', 'No', 'Not sure'];
 
 export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
   db,
@@ -19,7 +20,7 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
 }) => {
   const [kind, setKind] = useState<'message' | 'poll'>('message');
   const [text, setText] = useState('');
-  const [optionsText, setOptionsText] = useState('Yes, No');
+  const [pollOptions, setPollOptions] = useState(DEFAULT_POLL_OPTIONS);
   const [comments, setComments] = useState<Record<string, string>>({});
   const [feedback, setFeedback] = useState('');
   const league = db.leagues.find((entry) => entry.id === leagueId);
@@ -56,13 +57,21 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
   const createPost = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!player) return;
+    const options = pollOptions.map((option) => option.trim()).filter(Boolean);
+    if (kind === 'poll' && options.length < 2) {
+      setFeedback('Add at least two poll responses before publishing.');
+      return;
+    }
     const saved = await update(`/api/leagues/${leagueId}/news`, {
       playerId: player.id,
       kind,
       text,
-      options: optionsText.split(/[,\n]/).map((option) => option.trim()).filter(Boolean),
+      options: kind === 'poll' ? options : undefined,
     });
-    if (saved) setText('');
+    if (saved) {
+      setText('');
+      if (kind === 'poll') setPollOptions(DEFAULT_POLL_OPTIONS);
+    }
   };
 
   if (!league || !player) {
@@ -98,7 +107,7 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
                 key={nextKind}
                 type="button"
                 onClick={() => setKind(nextKind)}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold capitalize ${
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold capitalize cursor-pointer ${
                   kind === nextKind ? 'bg-emerald-500 text-slate-950' : 'border border-white/10 text-slate-300'
                 }`}
               >
@@ -115,14 +124,49 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
             className="min-h-20 w-full rounded-lg border border-white/15 bg-[#111821] p-3 text-sm text-white"
           />
           {kind === 'poll' && (
-            <input
-              value={optionsText}
-              onChange={(event) => setOptionsText(event.target.value)}
-              placeholder="Add any poll choices, separated by commas or new lines (for example: Yes, No, Not sure)"
-              className="w-full rounded-lg border border-white/15 bg-[#111821] px-3 py-2 text-xs text-white"
-            />
+            <fieldset className="space-y-2">
+              <legend className="text-xs font-semibold text-slate-300">Poll responses</legend>
+              {pollOptions.map((option, index) => (
+                <div key={index} className="flex gap-2">
+                  <input
+                    aria-label={`Poll response ${index + 1}`}
+                    maxLength={100}
+                    value={option}
+                    onChange={(event) =>
+                      setPollOptions((current) =>
+                        current.map((response, responseIndex) =>
+                          responseIndex === index ? event.target.value : response
+                        )
+                      )
+                    }
+                    placeholder={`Response ${index + 1}`}
+                    className="min-w-0 flex-1 rounded-lg border border-white/15 bg-[#111821] px-3 py-2 text-xs text-white"
+                  />
+                  {pollOptions.length > 2 && (
+                    <button
+                      type="button"
+                      aria-label={`Remove response ${index + 1}`}
+                      onClick={() =>
+                        setPollOptions((current) => current.filter((_, responseIndex) => responseIndex !== index))
+                      }
+                      className="rounded-lg border border-white/10 px-2 text-slate-300 hover:text-white cursor-pointer"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+              ))}
+              <button
+                type="button"
+                onClick={() => setPollOptions((current) => [...current, ''])}
+                className="inline-flex items-center gap-1 rounded-lg border border-white/10 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:text-white cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add response
+              </button>
+            </fieldset>
           )}
-          <button type="submit" className="inline-flex items-center gap-2 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950">
+          <button type="submit" className="inline-flex items-center gap-2 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 cursor-pointer">
             {kind === 'poll' ? <Vote className="h-3.5 w-3.5" /> : <Send className="h-3.5 w-3.5" />}
             Publish {kind === 'poll' ? 'Poll' : 'Post'}
           </button>

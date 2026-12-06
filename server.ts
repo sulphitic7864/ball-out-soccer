@@ -6068,13 +6068,19 @@ export async function createApp() {
       text: string;
       options?: string[];
     };
+    const pollOptions = Array.isArray(options)
+      ? options
+          .filter((option): option is string => typeof option === 'string')
+          .map((option) => option.trim().slice(0, 100))
+          .filter(Boolean)
+      : [];
     const player = db.players.find((entry) => entry.id === playerId && entry.leagueId === league?.id);
     const team = db.teams.find((entry) => entry.id === player?.teamId);
     if (!league || !player || !team) return res.status(403).json({ error: 'Join a team in this league to post.' });
     if (!text?.trim() || text.trim().length > 1000) {
       return res.status(400).json({ error: 'Write a post of 1–1,000 characters.' });
     }
-    if (kind === 'poll' && (!options || options.filter((option) => option.trim()).length < 2)) {
+    if (kind === 'poll' && pollOptions.length < 2) {
       return res.status(400).json({ error: 'A poll needs at least two options.' });
     }
     db.newsPosts = db.newsPosts || [];
@@ -6090,9 +6096,9 @@ export async function createApp() {
       text: text.trim(),
       options:
         kind === 'poll'
-          ? (options || []).map((label, index) => ({
+          ? pollOptions.map((label, index) => ({
               id: `news_opt_${index}_${Date.now()}`,
-              label: label.trim().slice(0, 100),
+              label,
               voterIds: [],
             }))
           : undefined,

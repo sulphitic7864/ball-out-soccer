@@ -365,6 +365,11 @@ export default function App() {
             db={db}
             onDatabaseUpdate={handleDatabaseUpdate}
             onBrowseLeagues={() => navigateToLeagueType('All')}
+            onOpenMarket={(tab, leagueId) => {
+              setSelectedLeagueId(leagueId);
+              setMarketSubTab(tab);
+              navigateToTab('market');
+            }}
             initialSection={communitySection}
           />
         )}
