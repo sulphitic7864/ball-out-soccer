@@ -104,13 +104,21 @@ export default function App() {
   };
 
   const navigateToLeagueType = (type: 'All' | 'League' | 'Tournament') => {
+    const alreadyBrowsingLeagues =
+      activeTab === 'leagues' ||
+      ['/programs', '/leagues', '/tournaments'].includes(window.location.pathname);
+    const currentScrollY = window.scrollY;
     const nextPath =
       type === 'Tournament' ? '/tournaments' : type === 'League' ? '/leagues' : '/programs';
     setSelectedLeagueType(type);
     setActiveTab('leagues');
     if (window.location.pathname !== nextPath) window.history.pushState({}, '', nextPath);
     setCurrentPath(nextPath);
-    window.scrollTo({ top: 0 });
+    if (alreadyBrowsingLeagues) {
+      window.requestAnimationFrame(() => window.scrollTo({ top: currentScrollY, behavior: 'auto' }));
+    } else {
+      window.scrollTo({ top: 0 });
+    }
   };
 
   const navigateToAdminSection = (section: AdminSection) => {

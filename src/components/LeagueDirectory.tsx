@@ -1,11 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Trophy,
   MapPin,
   Calendar,
+  Filter,
   RotateCcw,
   ArrowRight,
-  Clock,
   Handshake,
   ExternalLink,
   GitBranch,
@@ -17,12 +17,17 @@ import {
 import heroImage from '../assets/images/hero_floodlit_pitch_1795345163452.jpg';
 import type { League, LeagueDatabase, LeagueType, Partner } from '../types.ts';
 import {
-  calculateSeasonDurationLabel,
   checkCoEdTeamCompliance,
   computeChampionsCupSeeds,
-  computeDynamicPrizeDisplay,
 } from '../utils/leagueHelpers.ts';
 import { TeamRegistrationInvites } from './TeamRegistrationInvites.tsx';
+
+type RegistrationFilter = 'team' | 'freeAgent' | 'friends';
+const registrationFilterOptions: { id: RegistrationFilter; label: string }[] = [
+  { id: 'team', label: 'Full Team' },
+  { id: 'freeAgent', label: 'Free Agents' },
+  { id: 'friends', label: 'Play with Friends' },
+];
 
 interface LeagueDirectoryProps {
   db: LeagueDatabase;
@@ -41,12 +46,14 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
   onOpenHub,
   onDatabaseUpdate,
 }) => {
-  const [typeFilter, setTypeFilter] = useState<'All' | LeagueType>(selectedLeagueType);
-  const [cityFilter, setCityFilter] = useState<string>('All');
-  const [venueFilter, setVenueFilter] = useState<string>('All');
+  const [typeFilter, setTypeFilter] = useState<LeagueType>(
+    selectedLeagueType === 'Tournament' ? 'Tournament' : 'League'
+  );
+  const [registrationFilters, setRegistrationFilters] = useState<RegistrationFilter[]>([]);
   const [dayFilter, setDayFilter] = useState<string>('All');
-  const [formatFilter, setFormatFilter] = useState<string>('All');
   const [skillFilter, setSkillFilter] = useState<string>('All');
+  const [isFilterMenuOpen, setIsFilterMenuOpen] = useState(false);
+  const filterMenuRef = useRef<HTMLDivElement>(null);
   const [imgErrors, setImgErrors] = useState<Record<string, boolean>>({});
 
   // Become a Partner form
@@ -58,56 +65,52 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
   const [partnerUrl, setPartnerUrl] = useState('');
   const [partnerSubmitted, setPartnerSubmitted] = useState(false);
 
-  const cityOptions = useMemo(() => {
-    const set = new Set<string>(db.cities || []);
-    db.venues.forEach((v) => v.city && set.add(v.city));
-    db.leagues.forEach((l) => l.city && set.add(l.city));
-    return ['All', ...Array.from(set)];
-  }, [db.cities, db.venues, db.leagues]);
-  const availableCities = cityOptions.filter((city) => city !== 'All');
-
   useEffect(() => {
-    setTypeFilter(selectedLeagueType);
+    setTypeFilter(selectedLeagueType === 'Tournament' ? 'Tournament' : 'League');
   }, [selectedLeagueType]);
 
-  const venueOptions = useMemo(() => {
-    const list = db.venues.filter((v) => cityFilter === 'All' || v.city === cityFilter);
-    return [{ id: 'All', name: 'All Fields & Domes' }, ...list];
-  }, [db.venues, cityFilter]);
-
-  const leagueCount = db.leagues.filter((league) => league.leagueType === 'League').length;
-  const tournamentCount = db.leagues.filter((league) => league.leagueType === 'Tournament').length;
-  const showTournamentsInPrograms =
-    leagueCount <= 2 || leagueCount <= tournamentCount;
+  useEffect(() => {
+    if (!isFilterMenuOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (!filterMenuRef.current?.contains(event.target as Node)) {
+        setIsFilterMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsFilterMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isFilterMenuOpen]);
 
   const filteredLeagues = useMemo(() => {
     return db.leagues.filter((lg) => {
-      const venue = db.venues.find((v) => v.id === lg.venueId);
-      const lgCity = lg.city || venue?.city || '';
-      if (typeFilter !== 'All' && lg.leagueType !== typeFilter) return false;
-      if (
-        typeFilter === 'All' &&
-        !showTournamentsInPrograms &&
-        lg.leagueType === 'Tournament'
-      ) {
-        return false;
-      }
-      if (cityFilter !== 'All' && lgCity !== cityFilter) return false;
-      if (venueFilter !== 'All' && lg.venueId !== venueFilter) return false;
+      if (lg.leagueType !== typeFilter) return false;
       if (dayFilter !== 'All' && lg.dayOfWeek !== dayFilter) return false;
-      if (formatFilter !== 'All' && lg.format !== formatFilter) return false;
       if (skillFilter !== 'All' && lg.skillLevel !== skillFilter) return false;
+      if (registrationFilters.length > 0) {
+        const canRegisterTeam =
+          lg.status !== 'COMPLETED' &&
+          db.teams.filter((team) => team.leagueId === lg.id).length < lg.maxTeams;
+        const registrationTypeAvailable = registrationFilters.some((registrationType) => {
+          if (lg.status === 'COMPLETED') return false;
+          if (registrationType === 'team') return canRegisterTeam;
+          return true;
+        });
+        if (!registrationTypeAvailable) return false;
+      }
       return true;
     });
   }, [
     db.leagues,
-    db.venues,
+    db.teams,
     typeFilter,
-    showTournamentsInPrograms,
-    cityFilter,
-    venueFilter,
+    registrationFilters,
     dayFilter,
-    formatFilter,
     skillFilter,
   ]);
 
@@ -125,22 +128,16 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
   );
 
   const resetFilters = () => {
-    setTypeFilter('All');
-    onSelectLeagueType('All');
-    setCityFilter('All');
-    setVenueFilter('All');
+    setRegistrationFilters([]);
     setDayFilter('All');
-    setFormatFilter('All');
     setSkillFilter('All');
   };
 
-  const hasActiveFilters =
-    typeFilter !== 'All' ||
-    cityFilter !== 'All' ||
-    venueFilter !== 'All' ||
-    dayFilter !== 'All' ||
-    formatFilter !== 'All' ||
-    skillFilter !== 'All';
+  const activeFilterCount =
+    Number(registrationFilters.length > 0) +
+    Number(dayFilter !== 'All') +
+    Number(skillFilter !== 'All');
+  const hasActiveFilters = activeFilterCount > 0;
 
   const handlePartnerSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -167,17 +164,17 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
   };
 
   const getStatusLabel = (status: League['status']) => {
-    if (status === 'TESTING') return 'TESTING / REGISTRATION OPEN';
-    if (status === 'OPEN') return 'OPEN FOR SIGN-UPS';
-    if (status === 'LIVE') return 'LIVE SEASON';
-    return 'COMPLETED';
+    if (status === 'TESTING') return 'Registration Open';
+    if (status === 'OPEN') return 'Open Season';
+    if (status === 'LIVE') return 'Live Season';
+    return 'Completed';
   };
 
   return (
-    <div className="space-y-12 pb-20">
+    <div className="flex flex-col gap-12 pb-20">
       {/* Site-Wide Pre-Season / Testing Banner */}
       {db.brand.bannerEnabled && (
-        <div className="border-b border-white/10 bg-[#111821] px-4 py-2.5">
+        <div className="order-first border-b border-white/10 bg-[#111821] px-4 py-2.5">
           <div className="mx-auto max-w-7xl flex flex-col sm:flex-row items-center justify-between gap-2 text-xs">
             <span className="font-medium text-slate-200 text-center sm:text-left">
               {db.brand.bannerText}
@@ -196,7 +193,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
 
       <TeamRegistrationInvites onDatabaseUpdate={onDatabaseUpdate} />
 
-      <section className="mx-auto max-w-7xl px-4 sm:px-6 pt-5">
+      <section className="order-2 mx-auto max-w-7xl px-4 sm:px-6 pt-5">
         <div className="relative min-h-[440px] sm:min-h-[540px] overflow-hidden rounded-2xl border border-white/10 bg-[#111821]">
           {!imgErrors.hero ? (
             <img
@@ -274,7 +271,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
         </div>
       </section>
 
-      <section className="mx-auto max-w-7xl px-4 sm:px-6 space-y-6">
+      <section className="order-3 mx-auto max-w-7xl px-4 sm:px-6 space-y-6">
         <div className="max-w-2xl">
           <div className="text-xs font-bold uppercase tracking-[0.18em]" style={{ color: db.brand.primaryColor }}>
             Everyone has a place on the pitch
@@ -333,61 +330,9 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
         </div>
       </section>
 
-      <section className="mx-auto max-w-7xl px-4 sm:px-6">
-        <div className="rounded-2xl border border-white/10 bg-[#111821] p-6 sm:p-8">
-          <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-            <div>
-              <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em]" style={{ color: db.brand.primaryColor }}>
-                <MapPin className="h-4 w-4" />
-                Where we play
-              </div>
-              <h2 className="mt-2 font-display text-3xl sm:text-4xl font-bold text-white">
-                Find a game near you
-              </h2>
-              <p className="mt-2 max-w-xl text-sm text-slate-400">
-                Browse soccer leagues by city, then explore each league’s teams, fixtures, and standings.
-              </p>
-            </div>
-            {availableCities.length > 0 && (
-              <div className="flex flex-wrap gap-2">
-                {availableCities.slice(0, 8).map((city) => (
-                  <button
-                    key={city}
-                    type="button"
-                    onClick={() => {
-                      setCityFilter(city);
-                      document.getElementById('programs')?.scrollIntoView({ behavior: 'smooth' });
-                    }}
-                    className="min-h-[38px] rounded-full border border-white/15 bg-white/5 px-4 py-2 text-xs font-semibold text-slate-200 hover:border-white/30 hover:bg-white/10 cursor-pointer"
-                  >
-                    {city}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-          {availableCities.length === 0 && (
-            <div className="mt-5 flex flex-col gap-3 rounded-xl border border-white/10 bg-[#090D12]/60 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-sm text-slate-400">
-                New league locations will appear here as seasons are added.
-              </p>
-              <button
-                type="button"
-                onClick={() => document.getElementById('programs')?.scrollIntoView({ behavior: 'smooth' })}
-                className="inline-flex min-h-[40px] items-center gap-2 text-sm font-semibold hover:opacity-80 cursor-pointer"
-                style={{ color: db.brand.primaryColor }}
-              >
-                Explore programs
-                <ArrowRight className="h-4 w-4" />
-              </button>
-            </div>
-          )}
-        </div>
-      </section>
-
       {/* Road to the Co-Ed Champion of Champions Cup */}
       {cup?.enabled && cupSeeds.length >= 2 && (
-        <section className="mx-auto max-w-7xl px-4 sm:px-6 space-y-6">
+        <section className="order-5 mx-auto max-w-7xl px-4 sm:px-6 space-y-6">
           <div className="rounded-2xl border border-amber-400/25 bg-[#111821] p-6 sm:p-8 space-y-6">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-white/10 pb-5">
               <div className="space-y-1.5">
@@ -597,20 +542,24 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
       )}
 
       {/* Filterable League & Tournament Directory */}
-      <section id="programs" className="mx-auto max-w-7xl px-4 sm:px-6 space-y-6 scroll-mt-24">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-white/10 pb-4">
+      <section id="programs" className="order-first mx-auto w-full max-w-7xl px-4 sm:px-6 space-y-6 scroll-mt-24">
+        <div className="flex flex-col gap-4 border-b border-white/10 pb-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h2 className="font-display text-3xl font-bold text-white tracking-tight">
-              Find your next soccer league
+              Explore &amp; Play
             </h2>
-            <p className="text-sm text-slate-400 mt-1">
-              Explore open leagues and tournaments, compare divisions, and join the game that fits your schedule.
+            <p className="mt-1 text-sm text-slate-400">
+              Find your next league or tournament.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-[#111821] p-1">
-              {(['All', 'League', 'Tournament'] as const).map((tp) => (
+          <div className="flex items-center justify-between gap-3 sm:justify-end">
+            <div
+              className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-[#111821] p-1"
+              role="group"
+              aria-label="Listing type"
+            >
+              {(['League', 'Tournament'] as const).map((tp) => (
                 <button
                   key={tp}
                   type="button"
@@ -618,119 +567,122 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
                     setTypeFilter(tp);
                     onSelectLeagueType(tp);
                   }}
-                  className={`min-h-[36px] rounded-md px-3 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                  aria-pressed={typeFilter === tp}
+                  className={`min-h-[38px] rounded-full px-4 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors ${
                     typeFilter === tp
-                      ? 'bg-emerald-500 text-slate-950'
+                      ? 'bg-emerald-500 text-slate-950 shadow-[0_0_16px_rgba(16,185,129,0.28)]'
                       : 'text-slate-300 hover:text-white'
                   }`}
                 >
-                  {tp === 'All' ? 'All Events' : tp === 'League' ? 'Leagues' : 'Tournaments'}
+                  {tp === 'League' ? 'Leagues' : 'Tournaments'}
                 </button>
               ))}
             </div>
 
-            {hasActiveFilters && (
+            <div ref={filterMenuRef} className="relative">
               <button
                 type="button"
-                onClick={resetFilters}
-                className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-white/15 px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white cursor-pointer"
+                onClick={() => setIsFilterMenuOpen((open) => !open)}
+                aria-haspopup="dialog"
+                aria-expanded={isFilterMenuOpen}
+                className={`min-h-[42px] inline-flex items-center gap-2 rounded-full border px-4 py-2 text-sm font-medium cursor-pointer transition-colors ${
+                  hasActiveFilters
+                    ? 'border-emerald-400 text-emerald-300'
+                    : 'border-white/20 text-slate-200 hover:border-emerald-400/70 hover:text-emerald-300'
+                }`}
               >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>Reset</span>
+                <Filter className="h-4 w-4" />
+                <span>Filter{hasActiveFilters ? ` (${activeFilterCount})` : ''}</span>
               </button>
-            )}
-          </div>
-        </div>
+              {isFilterMenuOpen && (
+                <div
+                  role="dialog"
+                  aria-label="Filter listings"
+                  className="absolute right-0 top-[calc(100%+0.5rem)] z-30 w-[min(21rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-white/15 bg-[#151B22] shadow-2xl"
+                >
+                  <div className="space-y-4 p-4">
+                    <fieldset>
+                      <legend className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                        Registration type
+                      </legend>
+                      <div className="mt-2 space-y-1">
+                        {registrationFilterOptions.map((option) => (
+                          <label
+                            key={option.id}
+                            className="flex min-h-[38px] cursor-pointer items-center gap-3 rounded-lg px-2 text-sm text-slate-200 hover:bg-white/5"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={registrationFilters.includes(option.id)}
+                              onChange={(event) =>
+                                setRegistrationFilters((current) =>
+                                  event.target.checked
+                                    ? [...current, option.id]
+                                    : current.filter((value) => value !== option.id)
+                                )
+                              }
+                              className="h-4 w-4 accent-emerald-500"
+                            />
+                            {option.label}
+                          </label>
+                        ))}
+                      </div>
+                    </fieldset>
 
-        {/* Multi-Facet Filter Controls */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-          <div>
-            <label className="block text-[11px] font-medium text-slate-400 mb-1">City</label>
-            <select
-              value={cityFilter}
-              onChange={(e) => {
-                setCityFilter(e.target.value);
-                setVenueFilter('All');
-              }}
-              className="w-full min-h-[42px] rounded-lg border border-white/10 bg-[#111821] px-3 py-2 text-xs font-medium text-white"
-            >
-              {cityOptions.map((c) => (
-                <option key={c} value={c}>
-                  {c === 'All' ? 'All Cities' : c}
-                </option>
-              ))}
-            </select>
-          </div>
+                    <label className="block border-t border-white/10 pt-3">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                        Day
+                      </span>
+                      <select
+                        value={dayFilter}
+                        onChange={(event) => setDayFilter(event.target.value)}
+                        className="mt-2 min-h-[40px] w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white"
+                      >
+                        {['All', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map(
+                          (day) => (
+                            <option key={day} value={day}>
+                              {day === 'All' ? 'Any day' : day}
+                            </option>
+                          )
+                        )}
+                      </select>
+                    </label>
 
-          <div>
-            <label className="block text-[11px] font-medium text-slate-400 mb-1">Field / Venue</label>
-            <select
-              value={venueFilter}
-              onChange={(e) => setVenueFilter(e.target.value)}
-              className="w-full min-h-[42px] rounded-lg border border-white/10 bg-[#111821] px-3 py-2 text-xs font-medium text-white"
-            >
-              {venueOptions.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.name}
-                </option>
-              ))}
-            </select>
-          </div>
+                    <label className="block border-t border-white/10 pt-3">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                        Skill tier
+                      </span>
+                      <select
+                        value={skillFilter}
+                        onChange={(event) => setSkillFilter(event.target.value)}
+                        className="mt-2 min-h-[40px] w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white"
+                      >
+                        {['All', 'Recreational', 'Intermediate', 'Competitive', 'Premier'].map((skill) => (
+                          <option key={skill} value={skill}>
+                            {skill === 'All' ? 'Any skill tier' : skill}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
 
-          <div>
-            <label className="block text-[11px] font-medium text-slate-400 mb-1">Day</label>
-            <select
-              value={dayFilter}
-              onChange={(e) => setDayFilter(e.target.value)}
-              className="w-full min-h-[42px] rounded-lg border border-white/10 bg-[#111821] px-3 py-2 text-xs font-medium text-white"
-            >
-              {['All', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map(
-                (d) => (
-                  <option key={d} value={d}>
-                    {d === 'All' ? 'All Days' : d}
-                  </option>
-                )
+                  <div className="flex items-center justify-between border-t border-white/10 px-4 py-3">
+                    <button
+                      type="button"
+                      onClick={resetFilters}
+                      disabled={!hasActiveFilters}
+                      className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-white/15 px-3 text-xs font-medium text-slate-300 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      Clear filters
+                    </button>
+                    <span className="text-[11px] text-slate-400">Results update live</span>
+                  </div>
+                </div>
               )}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-medium text-slate-400 mb-1">Format</label>
-            <select
-              value={formatFilter}
-              onChange={(e) => setFormatFilter(e.target.value)}
-              className="w-full min-h-[42px] rounded-lg border border-white/10 bg-[#111821] px-3 py-2 text-xs font-medium text-white"
-            >
-              {['All', '5v5', '6v6', '7v7', '11v11'].map((f) => (
-                <option key={f} value={f}>
-                  {f === 'All' ? 'All Formats' : f}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="col-span-2 sm:col-span-1">
-            <label className="block text-[11px] font-medium text-slate-400 mb-1">Skill Level</label>
-            <select
-              value={skillFilter}
-              onChange={(e) => setSkillFilter(e.target.value)}
-              className="w-full min-h-[42px] rounded-lg border border-white/10 bg-[#111821] px-3 py-2 text-xs font-medium text-white"
-            >
-              {['All', 'Recreational', 'Intermediate', 'Competitive', 'Premier'].map((sk) => (
-                <option key={sk} value={sk}>
-                  {sk === 'All' ? 'All Skill Tiers' : sk}
-                </option>
-              ))}
-            </select>
+            </div>
           </div>
         </div>
-
-        {typeFilter === 'All' && !showTournamentsInPrograms && tournamentCount > 0 && (
-          <p className="text-xs text-slate-400">
-            Showing leagues here. Browse the {tournamentCount} tournament
-            {tournamentCount === 1 ? '' : 's'} from the Tournaments button.
-          </p>
-        )}
 
         {/* League & Tournament Cards */}
         {db.leagues.length === 0 ? (
@@ -740,10 +692,10 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
             </div>
             <div className="space-y-1.5 max-w-xl mx-auto">
               <h3 className="font-display text-2xl font-bold text-white">
-                New seasons are on the way
+                No {typeFilter === 'League' ? 'leagues' : 'tournaments'} yet
               </h3>
               <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
-                There are no published leagues right now. Join the waitlist and we’ll let you know when the next soccer season opens.
+                Check back soon for upcoming listings, or join the waitlist for updates.
               </p>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
@@ -760,45 +712,38 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
         ) : filteredLeagues.length === 0 ? (
           <div className="rounded-2xl border border-white/10 bg-[#111821] p-8 text-center space-y-3">
             <div className="font-display text-xl font-bold text-white">
-              No leagues match your selected filters
+              {hasActiveFilters
+                ? `No ${typeFilter === 'League' ? 'leagues' : 'tournaments'} match these filters`
+                : `No ${typeFilter === 'League' ? 'leagues' : 'tournaments'} available yet`}
             </div>
             <p className="text-xs text-slate-400">
-              Try clearing your City, Field, Day, Format, or Division filters.
+              {hasActiveFilters ? 'Clear one or more filters to see more listings.' : 'Try the other listing type.'}
             </p>
-            <button
-              type="button"
-              onClick={resetFilters}
-              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-4 py-1.5 text-xs font-semibold text-white hover:bg-white/10 cursor-pointer"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span>Reset Filters</span>
-            </button>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-4 py-1.5 text-xs font-semibold text-white hover:bg-white/10 cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Clear filters</span>
+              </button>
+            )}
           </div>
         ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
           {filteredLeagues.map((league: League) => {
             const venue = db.venues.find((v) => v.id === league.venueId);
-            const registeredTeams = db.teams.filter((t) => t.leagueId === league.id).length;
-            const prizeInfo = computeDynamicPrizeDisplay(league, registeredTeams);
-            const durationLabel = calculateSeasonDurationLabel(
-              league.gameWeeks,
-              league.gamesPerWeek,
-              league.leagueType,
-              league.competitionStructure,
-              league.knockoutTeamCount ?? 4,
-              league.tournamentEventDates
-            );
-            const fillPercent = Math.min(100, Math.round((registeredTeams / league.maxTeams) * 100));
 
             return (
               <article
                 key={league.id}
-                className="flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#111821] hover:border-white/20 transition-colors"
+                className="flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#111821] transition-colors hover:border-white/20"
               >
-                <div className="relative h-48 w-full overflow-hidden bg-[#090D12]">
+                <div className="relative h-44 w-full overflow-hidden bg-[#090D12]">
                   {!imgErrors[league.id] ? (
                     <img
-                      src={league.imageUrl}
+                      src={league.imageUrl?.trim() || heroImage}
                       alt={league.name}
                       referrerPolicy="no-referrer"
                       onError={() => setImgErrors((prev) => ({ ...prev, [league.id]: true }))}
@@ -811,12 +756,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
                   )}
                   <div className="absolute inset-0 bg-gradient-to-t from-[#111821] via-black/35 to-transparent" />
 
-                  <div className="absolute top-3.5 left-3.5 right-3.5 flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-400/50 bg-gradient-to-r from-amber-500/95 to-emerald-500/95 px-2.5 py-1 text-xs font-bold text-slate-950">
-                      <Trophy className="h-3.5 w-3.5" />
-                      <span>Cash Prize {league.leagueType === 'Tournament' ? 'Cup' : 'League'}</span>
-                    </span>
-
+                  <div className="absolute left-3.5 right-3.5 top-3.5 flex items-center justify-between gap-2">
                     <span
                       className={`rounded-md px-2.5 py-1 text-[11px] font-bold border ${
                         league.status === 'TESTING'
@@ -828,138 +768,54 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
                     >
                       {getStatusLabel(league.status)}
                     </span>
-                  </div>
-
-                  <div className="absolute bottom-3 left-4 right-4">
-                    <h3 className="font-display text-2xl font-bold text-white leading-tight">
-                      {league.name}
-                    </h3>
+                    <span className="rounded-md border border-white/20 bg-[#090D12]/75 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur">
+                      {league.leagueType}
+                    </span>
                   </div>
                 </div>
 
-                <div className="flex flex-1 flex-col justify-between p-5 sm:p-6 space-y-4">
-                  <div className="space-y-3.5">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-300">
-                      <span className="inline-flex items-center gap-1 font-medium text-white">
-                        <MapPin className="h-3.5 w-3.5 text-emerald-400" />
-                        {[league.city || venue?.city || 'Toronto', league.region || venue?.region, league.country || venue?.country]
-                          .filter(Boolean)
-                          .join(', ')} · {venue?.name || league.locationName}
+                <div className="flex flex-1 flex-col justify-between gap-4 p-4 sm:p-5">
+                  <div className="space-y-2.5">
+                    <h3 className="font-display text-xl font-bold leading-tight text-white">
+                      {league.name}
+                    </h3>
+                    <div className="flex items-center gap-2 text-sm text-slate-300">
+                      <MapPin className="h-4 w-4 shrink-0 text-emerald-400" />
+                      <span className="truncate">
+                        {venue?.name || league.locationName}
+                        {league.city || venue?.city ? ` · ${league.city || venue?.city}` : ''}
                       </span>
-                      {venue?.indoorOutdoor && (
-                        <>
-                          <span aria-hidden="true" className="text-slate-600">·</span>
-                          <span className="text-sky-300 font-medium">{venue.indoorOutdoor}</span>
-                        </>
-                      )}
-                      <span aria-hidden="true" className="text-slate-600">·</span>
-                      <span className="inline-flex items-center gap-1">
-                        <Calendar className="h-3.5 w-3.5 text-emerald-400" />
-                        {league.dayOfWeek}s ({league.startDate})
-                      </span>
-                      <span aria-hidden="true" className="text-slate-600">·</span>
-                      <span>{league.format}</span>
-                      <span aria-hidden="true" className="text-slate-600">·</span>
-                      <span>{league.division}</span>
-                      <span aria-hidden="true" className="text-slate-600">·</span>
-                      <span>{league.skillLevel}</span>
                     </div>
-
-                    {league.description && (
-                      <p className="text-xs text-slate-400 leading-relaxed">{league.description}</p>
-                    )}
-
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-emerald-300 font-medium">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
                       <span className="inline-flex items-center gap-1.5">
-                        <Clock className="h-3.5 w-3.5 shrink-0" />
-                        <span>{durationLabel}</span>
+                        <Calendar className="h-3.5 w-3.5 text-emerald-400" />
+                        {league.dayOfWeek}s
                       </span>
-                      <span aria-hidden="true" className="text-slate-600">·</span>
-                      <span className="text-slate-300">25m / 5m HT / 25m (55m)</span>
-                      <span aria-hidden="true" className="text-slate-600">·</span>
-                      <span className="text-slate-300">
-                        {(venue?.fields?.length || 1)}{' '}
-                        {(venue?.fields?.length || 1) === 1 ? 'Field' : 'Fields'} ({(venue?.fields || ['Turf 1']).join(', ')})
-                      </span>
-                      <span aria-hidden="true" className="text-slate-600">·</span>
-                      <span className="text-slate-300">Max {league.rosterMaxCap || 11}/Team</span>
-                      {league.division === 'Co-Ed' && (
-                        <>
-                          <span aria-hidden="true" className="text-slate-600">·</span>
-                          <span className="text-amber-300">
-                            {league.coedMaleCap}M/{league.coedFemaleCap}F Split
-                            {league.autoFlipEnabled ? ' (Auto-Flips 4M/7F)' : ''}
-                          </span>
-                        </>
-                      )}
-                    </div>
-
-                    <div className="rounded-xl border border-amber-400/25 bg-amber-400/5 px-4 py-3">
-                      <div className="text-[11px] font-medium text-amber-300/90">
-                        Championship Cash Prize
-                      </div>
-                      <div className="font-display text-xl font-bold text-amber-300 mt-0.5">
-                        {prizeInfo.headlinePrize}
-                      </div>
-                      {prizeInfo.scalingSubtext && (
-                        <div className="mt-1 text-xs font-mono-num text-slate-300">
-                          Scaling: {prizeInfo.scalingSubtext}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-3 pt-1">
-                      <div>
-                        <div className="text-[11px] text-slate-400">Team Fee</div>
-                        <div className="font-mono-num text-base font-bold text-white">
-                          ${league.entryFeeTeam}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-[11px] text-slate-400">Free Agent</div>
-                        <div className="font-mono-num text-base font-bold text-slate-200">
-                          ${league.entryFeeSolo}
-                        </div>
-                        <div className="text-[10px] text-amber-300/90">
-                          ${league.entryFeeSolo * 2} w/ Friend
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-[11px] text-slate-400">Squads Filled</div>
-                        <div className="font-mono-num text-base font-bold text-emerald-400">
-                          {registeredTeams} / {league.maxTeams}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                      <div
-                        className="h-full rounded-full bg-emerald-500 transition-all"
-                        style={{ width: `${fillPercent}%` }}
-                      />
+                      <span>{league.format} · {league.division}</span>
+                      <span className="text-emerald-300">{league.skillLevel}</span>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-white/10">
+                  <div className="flex flex-wrap items-center gap-2 border-t border-white/10 pt-3">
                     <button
                       type="button"
                       onClick={() => onRegisterLeague(league.id, 'team')}
                       style={{ backgroundColor: db.brand.primaryColor }}
-                      className="flex-1 min-h-[42px] rounded-lg px-4 py-2 text-xs font-semibold text-slate-950 hover:opacity-90 cursor-pointer whitespace-nowrap"
+                      className="min-h-[40px] flex-1 rounded-lg px-4 py-2 text-xs font-semibold text-slate-950 hover:opacity-90 cursor-pointer whitespace-nowrap"
                     >
-                      Register Team / Solo
+                      Register
                     </button>
                     <button
                       type="button"
                       onClick={() => onRegisterLeague(league.id, 'waitlist')}
-                      className="min-h-[42px] rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-xs font-semibold text-amber-300 hover:bg-amber-400/20 cursor-pointer whitespace-nowrap"
+                      className="min-h-[40px] rounded-lg border border-white/15 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-white/5 cursor-pointer whitespace-nowrap"
                     >
                       Waitlist
                     </button>
                     <button
                       type="button"
                       onClick={() => onOpenHub(league.id)}
-                      className="min-h-[42px] rounded-lg border border-white/15 px-3.5 py-2 text-xs font-medium text-white hover:bg-white/5 cursor-pointer whitespace-nowrap"
+                      className="min-h-[40px] rounded-lg border border-white/15 px-3 py-2 text-xs font-medium text-white hover:bg-white/5 cursor-pointer whitespace-nowrap"
                     >
                       Hub
                     </button>
@@ -973,7 +829,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
       </section>
 
       {/* Sponsors & Partners Showcase + Become a Partner Form */}
-      <section id="partnerships" className="mx-auto max-w-7xl px-4 sm:px-6 space-y-6 scroll-mt-24">
+      <section id="partnerships" className="order-6 mx-auto max-w-7xl px-4 sm:px-6 space-y-6 scroll-mt-24">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-white/10 pb-4">
           <div>
             <h2 className="font-display text-3xl font-bold text-white tracking-tight">
