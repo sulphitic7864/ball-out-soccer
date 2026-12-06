@@ -13,7 +13,7 @@ import { useAppAuth } from './auth/AuthProvider.tsx';
 
 function getRouteState(): {
   tab: AppTab;
-  leagueType: 'All' | 'League' | 'Tournament' | 'Pickup Soccer';
+  leagueType: 'All' | 'League' | 'Tournament' | 'Events' | 'Pickup Soccer';
   adminSection: AdminSection;
 } {
   const pathname = window.location.pathname.replace(/\/+$/, '') || '/';
@@ -48,6 +48,8 @@ function getRouteState(): {
     leagueType:
       pathname === '/pickup-soccer'
         ? 'Pickup Soccer'
+        : pathname === '/events'
+          ? 'Events'
         : pathname === '/tournaments'
           ? 'Tournament'
           : pathname === '/leagues'
@@ -87,6 +89,8 @@ export default function App() {
       leagues:
         selectedLeagueType === 'Pickup Soccer'
           ? '/pickup-soccer'
+          : selectedLeagueType === 'Events'
+            ? '/events'
           : selectedLeagueType === 'Tournament'
             ? '/tournaments'
             : selectedLeagueType === 'League'
@@ -111,14 +115,18 @@ export default function App() {
     navigateToTab('community');
   };
 
-  const navigateToLeagueType = (type: 'All' | 'League' | 'Tournament' | 'Pickup Soccer') => {
+  const navigateToLeagueType = (
+    type: 'All' | 'League' | 'Tournament' | 'Events' | 'Pickup Soccer'
+  ) => {
     const alreadyBrowsingLeagues =
       activeTab === 'leagues' ||
-      ['/programs', '/leagues', '/tournaments', '/pickup-soccer'].includes(window.location.pathname);
+      ['/programs', '/leagues', '/tournaments', '/events', '/pickup-soccer'].includes(window.location.pathname);
     const currentScrollY = window.scrollY;
     const nextPath =
       type === 'Pickup Soccer'
         ? '/pickup-soccer'
+        : type === 'Events'
+          ? '/events'
         : type === 'Tournament'
           ? '/tournaments'
           : type === 'League'

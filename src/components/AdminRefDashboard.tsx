@@ -1212,7 +1212,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                     newTournamentEventFormat !== 'standard' &&
                     !/^\d{4}-\d{2}-\d{2}$/.test(newTournamentEventDatesText.trim())
                   ) {
-                    setStatusMsg('Choose one event date for Pickup Soccer and Two-Team events.');
+                    setStatusMsg('Choose one event date for Pickup Soccer or Events.');
                     return;
                   }
                   if (
@@ -1309,63 +1309,69 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                 className="lg:col-span-7 rounded-2xl border border-emerald-500/30 bg-[#111821] p-6 space-y-4"
               >
                 <h3 className="font-display text-xl font-bold text-white">
-                  League &amp; Tournament Builder
+                  League, Tournament &amp; Event Builder
                 </h3>
-                <div className={`grid grid-cols-1 ${newLeagueType === 'Tournament' ? 'sm:grid-cols-5' : 'sm:grid-cols-4'} gap-3`}>
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                   <input
                     type="text"
                     required
-                    placeholder={newLeagueType === 'Tournament' ? 'Tournament Name' : 'League Name'}
+                    placeholder={
+                      newLeagueType === 'League'
+                        ? 'League Name'
+                        : newTournamentEventFormat === 'pickup-soccer'
+                          ? 'Pickup Soccer Name'
+                          : newTournamentEventFormat === 'two-team-event'
+                            ? 'Event Name'
+                            : 'Tournament Name'
+                    }
                     value={newLeagueName}
                     onChange={(e) => setNewLeagueName(e.target.value)}
                     className="sm:col-span-2 rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs text-white"
                   />
                   <select
-                    value={newLeagueType}
+                    value={newLeagueType === 'League' ? 'League' : newTournamentEventFormat}
+                    aria-label="Program type"
                     onChange={(e) => {
-                      const nextType = e.target.value as LeagueType;
-                      setNewLeagueType(nextType);
-                      setNewCompetitionStructure(nextType === 'Tournament' ? 'league-and-knockout' : 'league-only');
-                      if (nextType === 'League') setNewTournamentEventFormat('standard');
+                      const selectedType = e.target.value;
+                      if (selectedType === 'League') {
+                        setNewLeagueType('League');
+                        setNewTournamentEventFormat('standard');
+                        setNewCompetitionStructure('league-only');
+                        setNewLeagueMaxTeams(10);
+                        setNewLeagueGameWeeks(15);
+                        setNewLeagueRegistrationAudience('teams-and-free-agents');
+                        setNewTournamentEventDatesText('');
+                        return;
+                      }
+
+                      const nextFormat = selectedType as TournamentEventFormat;
+                      setNewLeagueType('Tournament');
+                      setNewTournamentEventFormat(nextFormat);
+                      setNewTournamentEventDatesText('');
+                      if (nextFormat === 'standard') {
+                        setNewCompetitionStructure('knockout-only');
+                        setNewKnockoutTeamCount(4);
+                        setNewLeagueMaxTeams(10);
+                        setNewLeagueGameWeeks(15);
+                        setNewLeagueRegistrationAudience('teams-and-free-agents');
+                      } else {
+                        setNewCompetitionStructure('league-only');
+                        setNewLeagueMaxTeams(2);
+                        setNewLeagueGameWeeks(1);
+                        setNewLeagueRegistrationAudience(
+                          nextFormat === 'pickup-soccer'
+                            ? 'free-agents-only'
+                            : 'teams-and-free-agents'
+                        );
+                      }
                     }}
                     className="rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs text-white"
                   >
                     <option value="League">Regular League</option>
-                    <option value="Tournament">Tournament</option>
+                    <option value="standard">Tournament</option>
+                    <option value="pickup-soccer">Pickup Soccer (One Day)</option>
+                    <option value="two-team-event">Event (Two Teams, One Day)</option>
                   </select>
-                  {newLeagueType === 'Tournament' && (
-                    <select
-                      value={newTournamentEventFormat}
-                      aria-label="Tournament event format"
-                      onChange={(e) => {
-                        const nextFormat = e.target.value as TournamentEventFormat;
-                        setNewTournamentEventFormat(nextFormat);
-                        if (nextFormat !== 'standard') {
-                          setNewCompetitionStructure('league-only');
-                          setNewLeagueMaxTeams(2);
-                          setNewLeagueGameWeeks(1);
-                          setNewTournamentEventDatesText('');
-                          if (nextFormat === 'pickup-soccer') {
-                            setNewLeagueRegistrationAudience('free-agents-only');
-                          } else {
-                            setNewLeagueRegistrationAudience('teams-and-free-agents');
-                          }
-                        } else {
-                          setNewCompetitionStructure('knockout-only');
-                          setNewKnockoutTeamCount(4);
-                          setNewLeagueMaxTeams(10);
-                          setNewLeagueGameWeeks(15);
-                          setNewTournamentEventDatesText('');
-                          setNewLeagueRegistrationAudience('teams-and-free-agents');
-                        }
-                      }}
-                      className="rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs text-white"
-                    >
-                      <option value="standard">Standard Tournament</option>
-                      <option value="pickup-soccer">Pickup Soccer (One Day)</option>
-                      <option value="two-team-event">Two-Team Event (One Day)</option>
-                    </select>
-                  )}
                   <select
                     value={newLeagueRegistrationAudience}
                     onChange={(e) =>
@@ -1380,7 +1386,9 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                 </div>
                 {newLeagueType === 'Tournament' && newTournamentEventFormat !== 'standard' ? (
                   <p className="rounded-lg border border-emerald-400/20 bg-emerald-500/5 px-3 py-2 text-xs text-emerald-200">
-                    One-day event: a single scheduled fixture, without league standings or a playoff bracket.
+                    {newTournamentEventFormat === 'pickup-soccer'
+                      ? 'Pickup Soccer: one-day session for individual free-agent registrations.'
+                      : 'Event: one-day fixture between two teams. Set the player capacity per team below.'}
                   </p>
                 ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

@@ -21,7 +21,7 @@ import {
 import { TeamRegistrationInvites } from './TeamRegistrationInvites.tsx';
 
 type RegistrationFilter = 'team' | 'freeAgent' | 'friends';
-type DirectoryType = LeagueType | 'Pickup Soccer';
+type DirectoryType = LeagueType | 'Events' | 'Pickup Soccer';
 const registrationFilterOptions: { id: RegistrationFilter; label: string }[] = [
   { id: 'team', label: 'Full Team' },
   { id: 'freeAgent', label: 'Free Agents' },
@@ -30,8 +30,8 @@ const registrationFilterOptions: { id: RegistrationFilter; label: string }[] = [
 
 interface LeagueDirectoryProps {
   db: LeagueDatabase;
-  selectedLeagueType: 'All' | 'League' | 'Tournament' | 'Pickup Soccer';
-  onSelectLeagueType: (type: 'All' | 'League' | 'Tournament' | 'Pickup Soccer') => void;
+  selectedLeagueType: 'All' | 'League' | 'Tournament' | 'Events' | 'Pickup Soccer';
+  onSelectLeagueType: (type: 'All' | 'League' | 'Tournament' | 'Events' | 'Pickup Soccer') => void;
   onRegisterLeague: (leagueId: string, mode?: 'team' | 'split' | 'solo' | 'waitlist') => void;
   onOpenHub: (leagueId: string) => void;
   onDatabaseUpdate: (db: LeagueDatabase) => void;
@@ -49,6 +49,8 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
   const [typeFilter, setTypeFilter] = useState<DirectoryType>(
     selectedLeagueType === 'Pickup Soccer'
       ? 'Pickup Soccer'
+      : selectedLeagueType === 'Events'
+        ? 'Events'
       : selectedLeagueType === 'Tournament'
         ? 'Tournament'
         : 'League'
@@ -124,6 +126,8 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
     setTypeFilter(
       selectedLeagueType === 'Pickup Soccer'
         ? 'Pickup Soccer'
+        : selectedLeagueType === 'Events'
+          ? 'Events'
         : selectedLeagueType === 'Tournament'
           ? 'Tournament'
           : 'League'
@@ -165,7 +169,13 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
     return db.leagues.filter((lg) => {
       if (typeFilter === 'Pickup Soccer') {
         if (lg.tournamentEventFormat !== 'pickup-soccer') return false;
-      } else if (lg.leagueType !== typeFilter || lg.tournamentEventFormat === 'pickup-soccer') {
+      } else if (typeFilter === 'Events') {
+        if (lg.tournamentEventFormat !== 'two-team-event') return false;
+      } else if (
+        lg.leagueType !== typeFilter ||
+        lg.tournamentEventFormat === 'pickup-soccer' ||
+        lg.tournamentEventFormat === 'two-team-event'
+      ) {
         return false;
       }
       if (dayFilter !== 'All' && lg.dayOfWeek !== dayFilter) return false;
@@ -246,6 +256,14 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
     if (status === 'LIVE') return 'Live Season';
     return 'Completed';
   };
+  const listingNoun =
+    typeFilter === 'League'
+      ? 'leagues'
+      : typeFilter === 'Pickup Soccer'
+        ? 'pickup games'
+        : typeFilter === 'Events'
+          ? 'events'
+          : 'tournaments';
 
   return (
     <div className="flex flex-col gap-12 pb-20">
@@ -503,7 +521,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
               role="group"
               aria-label="Listing type"
             >
-              {(['League', 'Tournament', 'Pickup Soccer'] as const).map((tp) => (
+              {(['League', 'Tournament', 'Pickup Soccer', 'Events'] as const).map((tp) => (
                 <button
                   key={tp}
                   type="button"
@@ -518,7 +536,13 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
                       : 'text-slate-300 hover:text-white'
                   }`}
                 >
-                  {tp === 'League' ? 'Leagues' : tp === 'Tournament' ? 'Tournaments' : 'Pickup Soccer'}
+                  {tp === 'League'
+                    ? 'Leagues'
+                    : tp === 'Tournament'
+                      ? 'Tournaments'
+                      : tp === 'Events'
+                        ? 'Events'
+                        : 'Pickup Soccer'}
                 </button>
               ))}
             </div>
@@ -725,7 +749,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
             </div>
             <div className="space-y-1.5 max-w-xl mx-auto">
               <h3 className="font-display text-2xl font-bold text-white">
-                No {typeFilter === 'League' ? 'leagues' : typeFilter === 'Pickup Soccer' ? 'pickup games' : 'tournaments'} yet
+                No {listingNoun} yet
               </h3>
               <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
                 Check back soon for upcoming listings, or join the waitlist for updates.
@@ -746,8 +770,8 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
           <div className="rounded-2xl border border-white/10 bg-[#111821] p-8 text-center space-y-3">
             <div className="font-display text-xl font-bold text-white">
               {hasActiveFilters
-                ? `No ${typeFilter === 'League' ? 'leagues' : typeFilter === 'Pickup Soccer' ? 'pickup games' : 'tournaments'} match these filters`
-                : `No ${typeFilter === 'League' ? 'leagues' : typeFilter === 'Pickup Soccer' ? 'pickup games' : 'tournaments'} available yet`}
+                ? `No ${listingNoun} match these filters`
+                : `No ${listingNoun} available yet`}
             </div>
             <p className="text-xs text-slate-400">
               {hasActiveFilters ? 'Clear one or more filters to see more listings.' : 'Try the other listing type.'}
@@ -805,7 +829,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
                       {league.tournamentEventFormat === 'pickup-soccer'
                         ? 'Pickup Soccer'
                         : league.tournamentEventFormat === 'two-team-event'
-                          ? 'Two-Team Event'
+                          ? 'Event'
                           : league.leagueType}
                     </span>
                   </div>
@@ -849,7 +873,11 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
                       style={{ backgroundColor: db.brand.primaryColor }}
                       className="min-h-[40px] flex-1 rounded-lg px-4 py-2 text-xs font-semibold text-slate-950 hover:opacity-90 cursor-pointer whitespace-nowrap"
                     >
-                      {league.tournamentEventFormat === 'pickup-soccer' ? 'Join Pickup' : 'Register'}
+                      {league.tournamentEventFormat === 'pickup-soccer'
+                        ? 'Join Pickup'
+                        : league.tournamentEventFormat === 'two-team-event'
+                          ? 'Join Event'
+                          : 'Register'}
                     </button>
                     <button
                       type="button"
