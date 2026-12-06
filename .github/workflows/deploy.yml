@@ -83,7 +83,7 @@ jobs:
             cd "$DEPLOY_PATH"
             git pull --ff-only origin main
             npm ci --include=dev
-            npm run build
+            RAYON_NUM_THREADS=1 npm run build
             pkill -f '[n]ode server\.ts' || status=$?
             if [ "${status:-0}" -gt 1 ]; then
               echo "Failed to stop the deployed Node.js worker."
