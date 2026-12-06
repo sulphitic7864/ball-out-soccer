@@ -2779,6 +2779,13 @@ export async function createApp() {
     if (!Number.isInteger(maxTeams) || maxTeams < 0 || maxTeams > 128) {
       return res.status(400).json({ error: 'Tournament and league capacity must be between 0 and 128 teams.' });
     }
+    if (
+      (body.tournamentEventFormat === 'pickup-soccer' ||
+        body.tournamentEventFormat === 'two-team-event') &&
+      maxTeams < 2
+    ) {
+      return res.status(400).json({ error: 'One-day events need capacity for at least 2 teams.' });
+    }
     const requestedKnockoutTeamCount = Number(
       body.knockoutTeamCount ?? Math.max(2, Math.min(4, maxTeams))
     );
@@ -2975,11 +2982,15 @@ export async function createApp() {
     }
     const updatedGameWeeks = Number(body.gameWeeks ?? league.gameWeeks);
     const updatedMaxTeams = Number(body.maxTeams ?? league.maxTeams);
+    const updatedEventFormat = body.tournamentEventFormat ?? league.tournamentEventFormat ?? 'standard';
     if (
       body.maxTeams !== undefined &&
       (!Number.isInteger(updatedMaxTeams) || updatedMaxTeams < 0 || updatedMaxTeams > 128)
     ) {
       return res.status(400).json({ error: 'Tournament and league capacity must be between 0 and 128 teams.' });
+    }
+    if (updatedEventFormat !== 'standard' && updatedMaxTeams < 2) {
+      return res.status(400).json({ error: 'One-day events need capacity for at least 2 teams.' });
     }
     if (
       body.maxTeams !== undefined &&
@@ -3388,7 +3399,7 @@ export async function createApp() {
       return res.status(400).json({
         error: registeredTeams.length < 2
           ? `At least 2 teams must register before generating fixtures (currently ${registeredTeams.length}). The competition can be created with no teams; add teams when ready.`
-          : `Two teams are registered, but fewer than 2 meet the minimum roster requirement (${league.minPlayersToConfirm || 1} players) to be confirmed.`,
+          : `Only ${leagueTeams.length} of ${registeredTeams.length} registered teams meet the minimum roster requirement (${league.minPlayersToConfirm || 1} players); at least 2 confirmed teams are required.`,
       });
     }
     const venue = db.venues.find((v) => v.id === league.venueId) || db.venues[0];

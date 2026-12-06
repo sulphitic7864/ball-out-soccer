@@ -1364,8 +1364,15 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  if (!Number.isInteger(newLeagueMaxTeams) || newLeagueMaxTeams < 0 || newLeagueMaxTeams > 128) {
-                    setStatusMsg('Set competition capacity between 0 and 128 teams. Increase capacity before accepting registrations.');
+                  if (
+                    !Number.isInteger(newLeagueMaxTeams) ||
+                    newLeagueMaxTeams < 0 ||
+                    newLeagueMaxTeams > 128 ||
+                    (newLeagueType === 'Tournament' &&
+                      newTournamentEventFormat !== 'standard' &&
+                      newLeagueMaxTeams < 2)
+                  ) {
+                    setStatusMsg('Set one-day event capacity between 2 and 128 teams, or league capacity between 0 and 128 teams.');
                     return;
                   }
                   if (
@@ -1517,7 +1524,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                         setNewLeagueRegistrationAudience('teams-and-free-agents');
                       } else {
                         setNewCompetitionStructure('league-only');
-                        setNewLeagueMaxTeams(2);
+                        setNewLeagueMaxTeams(nextFormat === 'pickup-soccer' ? 2 : 6);
                         setNewLeagueGameWeeks(1);
                         setNewLeagueRegistrationAudience(
                           nextFormat === 'pickup-soccer'
@@ -1531,7 +1538,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                     <option value="League">Regular League</option>
                     <option value="standard">Tournament</option>
                     <option value="pickup-soccer">Pickup Soccer (One Day)</option>
-                    <option value="two-team-event">Event (Two Teams, One Day)</option>
+                    <option value="two-team-event">Event (One Day, Multi-Team)</option>
                   </select>
                   <select
                     value={newLeagueRegistrationAudience}
@@ -1549,7 +1556,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                   <p className="rounded-lg border border-emerald-400/20 bg-emerald-500/5 px-3 py-2 text-xs text-emerald-200">
                     {newTournamentEventFormat === 'pickup-soccer'
                       ? 'Pickup Soccer: one-day session for individual free-agent registrations.'
-                      : 'Event: one-day fixture between two teams. Set the player capacity per team below.'}
+                      : 'Event: a one-day match round for multiple teams. Odd team counts receive a bye.'}
                   </p>
                 ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1760,11 +1767,11 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                     <input
                       type="number"
                       min={newTournamentEventFormat === 'standard' ? 0 : 2}
-                      max={newTournamentEventFormat === 'standard' ? 128 : 2}
+                      max={newTournamentEventFormat === 'pickup-soccer' ? 2 : 128}
                       step={1}
                       required
                       value={newLeagueMaxTeams}
-                      disabled={newLeagueType === 'Tournament' && newTournamentEventFormat !== 'standard'}
+                      disabled={newTournamentEventFormat === 'pickup-soccer'}
                       onChange={(e) => {
                         const nextMaxTeams = Number(e.target.value);
                         setNewLeagueMaxTeams(nextMaxTeams);
@@ -1777,9 +1784,11 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                       className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs font-mono-num text-white"
                     />
                     <p className="mt-1 text-[10px] text-slate-500">
-                      {newLeagueType === 'Tournament' && newTournamentEventFormat !== 'standard'
-                        ? 'One-day event templates are limited to two teams.'
-                        : 'Enter 0 to create an empty league. Set a capacity of at least 2 before accepting teams or generating fixtures.'}
+                      {newLeagueType === 'Tournament' && newTournamentEventFormat === 'pickup-soccer'
+                        ? 'Pickup Soccer uses two sides; set player capacity per team below.'
+                        : newLeagueType === 'Tournament' && newTournamentEventFormat === 'two-team-event'
+                          ? 'Choose an event capacity from 2 to 128 teams. One match round is scheduled on the selected date; odd team counts receive a bye.'
+                          : 'Enter 0 to create an empty league. Set a capacity of at least 2 before accepting teams or generating fixtures.'}
                     </p>
                   </div>
                   <div>
