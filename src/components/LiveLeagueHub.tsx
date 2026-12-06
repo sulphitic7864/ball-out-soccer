@@ -112,7 +112,7 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
       rows.push({
         row: {
           teamId: `open-slot:${league.id}:${rank}`,
-          teamName: `Open Team Slot ${rank}`,
+          teamName: `Team ${rank}`,
           kitColor: '#475569',
           rank,
           gp: 0,
@@ -360,11 +360,16 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
       {/* Section Content */}
       {section === 'standings' && !isOneDayEvent && (
         <div className="rounded-2xl border border-white/10 bg-[#111821] overflow-hidden">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-5 py-4 border-b border-white/10">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-4 border-b border-white/10">
             <div>
-              <h2 className="font-display text-xl font-bold text-white">League Standings</h2>
-              <p className="text-xs text-slate-400">
-                Showing {standings.length} confirmed teams and {Math.max(0, standingsRows.length - standings.length)} open slots (Admin capacity: {league.maxTeams}). Standings reflect finalized results.
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-display text-xl font-bold text-white">Standings</h2>
+                <span className="rounded-full border border-emerald-400/25 bg-emerald-400/10 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-emerald-300">
+                  Hub Preview
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-slate-400">
+                Official ranks update from finalized results. Open slots reflect the team capacity configured in Admin.
                 {paidPlayer?.leagueId === league.id
                   ? paidPlayerStanding
                     ? ` Your team, ${paidPlayerTeam?.name}, is ranked #${paidPlayerStanding.rank}.`
@@ -372,13 +377,21 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
                   : ''}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => onOpenMarket()}
-              className="min-h-[38px] rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-1.5 text-xs font-semibold text-amber-300 hover:bg-amber-400/20 cursor-pointer self-start sm:self-auto"
-            >
-              Open Transfer & Sub Market
-            </button>
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+              <span className="rounded-lg border border-white/10 bg-[#090D12] px-2.5 py-2 text-[10px] font-semibold text-slate-300">
+                {standings.length} confirmed
+              </span>
+              <span className="rounded-lg border border-white/10 bg-[#090D12] px-2.5 py-2 text-[10px] font-semibold text-slate-400">
+                {Math.max(0, standingsRows.length - standings.length)} open
+              </span>
+              <button
+                type="button"
+                onClick={() => onOpenMarket()}
+                className="min-h-[38px] rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-1.5 text-xs font-semibold text-amber-300 hover:bg-amber-400/20 cursor-pointer"
+              >
+                Open Transfer &amp; Sub Market
+              </button>
+            </div>
           </div>
 
           {standingsRows.length === 0 ? (
@@ -422,12 +435,24 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
                         isUserTeam
                           ? 'bg-emerald-500/10'
                           : isOpenSlot
-                            ? 'text-slate-500'
-                            : 'hover:bg-white/[0.03]'
+                            ? 'bg-[#0C121A] text-slate-500'
+                            : row.rank === 1
+                              ? 'bg-emerald-500/[0.03] hover:bg-emerald-500/[0.06]'
+                              : 'hover:bg-white/[0.03]'
                       }`}
                     >
                       <td className="py-3 px-4 font-mono-num text-xs font-bold text-slate-400">
-                        <span className="inline-flex items-center gap-1">
+                        <span
+                          className={`inline-flex h-7 min-w-7 items-center justify-center gap-1 rounded-full px-1 ${
+                            isUserTeam
+                              ? 'bg-emerald-500 text-slate-950'
+                              : isOpenSlot
+                                ? 'bg-white/5 text-slate-500'
+                                : row.rank === 1
+                                  ? 'bg-amber-400/15 text-amber-300'
+                                  : 'bg-white/5 text-slate-300'
+                          }`}
+                        >
                           {row.rank}
                           {league.status === 'COMPLETED' && row.rank <= 3 && (
                             <Trophy
@@ -447,7 +472,12 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
                               style={{ backgroundColor: row.kitColor }}
                             />
                             {isOpenSlot ? (
-                              <span>{row.teamName}</span>
+                              <>
+                                <span>{row.teamName}</span>
+                                <span className="rounded-full border border-white/10 bg-white/5 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-slate-500">
+                                  Open
+                                </span>
+                              </>
                             ) : (
                               <button
                                 type="button"
@@ -496,30 +526,34 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
                           )}
                         </div>
                       </td>
-                      <td className="py-3 px-3 text-right font-mono-num text-slate-300">{row.gp}</td>
-                      <td className="py-3 px-3 text-right font-mono-num text-slate-300">{row.w}</td>
-                      <td className="py-3 px-3 text-right font-mono-num text-slate-300">{row.d}</td>
-                      <td className="py-3 px-3 text-right font-mono-num text-slate-300">{row.l}</td>
-                      <td className="py-3 px-3 text-right font-mono-num text-slate-300">{row.gf}</td>
-                      <td className="py-3 px-3 text-right font-mono-num text-slate-300">{row.ga}</td>
+                      <td className="py-3 px-3 text-right font-mono-num text-slate-300">{isOpenSlot ? '—' : row.gp}</td>
+                      <td className="py-3 px-3 text-right font-mono-num text-slate-300">{isOpenSlot ? '—' : row.w}</td>
+                      <td className="py-3 px-3 text-right font-mono-num text-slate-300">{isOpenSlot ? '—' : row.d}</td>
+                      <td className="py-3 px-3 text-right font-mono-num text-slate-300">{isOpenSlot ? '—' : row.l}</td>
+                      <td className="py-3 px-3 text-right font-mono-num text-slate-300">{isOpenSlot ? '—' : row.gf}</td>
+                      <td className="py-3 px-3 text-right font-mono-num text-slate-300">{isOpenSlot ? '—' : row.ga}</td>
                       <td
                         className={`py-3 px-3 text-right font-mono-num font-medium ${
-                          row.gd > 0
+                          isOpenSlot
+                            ? 'text-slate-500'
+                            : row.gd > 0
                             ? 'text-emerald-400'
                             : row.gd < 0
                             ? 'text-rose-400'
                             : 'text-slate-400'
                         }`}
                       >
-                        {row.gd > 0 ? `+${row.gd}` : row.gd}
+                        {isOpenSlot ? '—' : row.gd > 0 ? `+${row.gd}` : row.gd}
                       </td>
                       <td className="py-3 px-4 text-right font-mono-num font-bold text-white">
-                        {row.pts}
+                        {isOpenSlot ? '—' : row.pts}
                       </td>
                       <td className="py-3 px-4 text-xs whitespace-nowrap">
                         <div className="flex items-center gap-2.5">
                           {isOpenSlot ? (
-                            <span className="text-slate-500">Open team slot</span>
+                            <span className="rounded-full border border-white/10 bg-white/5 px-2 py-1 text-[9px] font-bold uppercase tracking-wide text-slate-500">
+                              Open slot
+                            </span>
                           ) : isTestingPreview ? (
                             <span className="text-amber-300">Pre-Season Preview</span>
                           ) : row.isPlayoffSpot ? (
