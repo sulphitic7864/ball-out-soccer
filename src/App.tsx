@@ -320,6 +320,13 @@ export default function App() {
             onSelectActivePlayer={setActivePlayerId}
             initialSubTab={marketSubTab}
             onDatabaseUpdate={handleDatabaseUpdate}
+            onRegisterForLeague={(leagueId) => {
+              setRegLeagueId(leagueId);
+              setRegMode('team');
+              setRegSplitCode('');
+              setRegModalOpen(true);
+            }}
+            onBrowseLeagues={() => navigateToLeagueType('All')}
           />
         )}
 

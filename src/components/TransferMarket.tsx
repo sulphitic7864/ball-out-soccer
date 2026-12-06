@@ -32,6 +32,8 @@ interface TransferMarketProps {
   onSelectActivePlayer: (id: string) => void;
   initialSubTab?: 'board' | 'requests' | 'subs' | 'deals' | 'roster';
   onDatabaseUpdate: (db: LeagueDatabase) => void;
+  onRegisterForLeague: (leagueId: string) => void;
+  onBrowseLeagues: () => void;
 }
 
 export const TransferMarket: React.FC<TransferMarketProps> = ({
@@ -42,6 +44,8 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
   onSelectActivePlayer,
   initialSubTab = 'board',
   onDatabaseUpdate,
+  onRegisterForLeague,
+  onBrowseLeagues,
 }) => {
   const [marketTab, setMarketTab] = useState<
     'board' | 'requests' | 'subs' | 'deals' | 'roster' | 'news'
@@ -166,46 +170,164 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
 
   if (!league || !activePlayer || !activeTeam) {
     const emptyFeatures = [
-      { id: 'board' as const, label: 'Transfer Market', detail: 'Self-listing and player transfer listings become available when a team and player are registered.' },
-      { id: 'requests' as const, label: 'Swaps & 4-Game Loans', detail: 'Transfer proposals require registered teams, eligible players, and an open transfer window.' },
-      { id: 'deals' as const, label: 'Done Deals', detail: 'Completed transfers will appear here.' },
+      { id: 'board' as const, label: 'Player Transfers', detail: 'Browse team needs and player listings.' },
+      { id: 'requests' as const, label: 'Swaps & 4-Game Loans', detail: 'Explore transfer options and eligibility.' },
+      { id: 'deals' as const, label: 'Done Deals', detail: 'Review completed player moves.' },
     ];
     return (
-      <div className="mx-auto max-w-4xl px-4 sm:px-6 py-16 pb-24">
-        <div className="rounded-2xl border border-white/10 bg-[#111821] p-8 sm:p-10 space-y-5">
-          <div className="text-center space-y-4">
-          <ArrowLeftRight className="h-10 w-10 text-emerald-400 mx-auto" />
-          <h1 className="font-display text-3xl font-bold text-white">
-            Transfer Market Standby
-          </h1>
-          <p className="text-sm text-slate-400 max-w-lg mx-auto">
-            {!league
-              ? 'No active leagues are running yet. Community features remain available from the Community page.'
-              : `${league.name} has ${leagueTeams.length} registered squad(s). Once squads and players register, eligible transfers and loans will appear here. Sub requests and roster opportunities are in Community.`}
-          </p>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {emptyFeatures.map((feature) => (
-              <button
-                key={feature.id}
-                type="button"
-                onClick={() => {
-                  setMarketTab(feature.id);
-                  setFeedback({ type: 'err', msg: feature.detail });
-                }}
-                className="rounded-xl border border-white/10 bg-[#090D12] p-4 text-left hover:border-emerald-500/40 hover:bg-white/5 cursor-pointer"
-              >
-                <span className="block text-sm font-semibold text-white">{feature.label}</span>
-                <span className="mt-1 block text-xs text-slate-400">{feature.detail}</span>
-              </button>
-            ))}
-          </div>
-          {feedback && (
-            <p role="status" className="rounded-lg border border-amber-400/25 bg-amber-400/5 px-4 py-3 text-xs text-amber-200">
-              {feedback.msg}
+      <div className="mx-auto max-w-7xl space-y-6 px-4 py-8 pb-24 sm:px-6">
+        <header className="flex flex-col gap-4 rounded-2xl border border-white/10 bg-[#111821] p-5 sm:flex-row sm:items-end sm:justify-between sm:p-6">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wide text-emerald-400">Player Market</p>
+            <h1 className="mt-1 font-display text-3xl font-bold text-white">Transfers &amp; Team Needs</h1>
+            <p className="mt-2 max-w-2xl text-sm text-slate-400">
+              Browse the market even when a league has not started yet. Register for a team or find a team looking for players to get involved.
             </p>
+          </div>
+          {db.leagues.length > 0 && (
+            <label className="text-xs font-semibold text-slate-300">
+              League
+              <select
+                aria-label="Filter Market by League"
+                value={league?.id || ''}
+                onChange={(event) => onSelectLeague(event.target.value)}
+                className="mt-1 block min-h-10 min-w-48 rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white"
+              >
+                {db.leagues.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+              </select>
+            </label>
           )}
-        </div>
+        </header>
+
+        <nav className="flex gap-2 overflow-x-auto" aria-label="Transfer Market Sections">
+          {emptyFeatures.map((feature) => (
+            <button
+              key={feature.id}
+              type="button"
+              aria-pressed={marketTab === feature.id}
+              onClick={() => setMarketTab(feature.id)}
+              className={`min-h-10 shrink-0 rounded-lg px-4 py-2 text-xs font-semibold cursor-pointer ${
+                marketTab === feature.id
+                  ? 'bg-emerald-500 text-slate-950'
+                  : 'border border-white/10 bg-[#111821] text-slate-300 hover:text-white'
+              }`}
+            >
+              {feature.label}
+            </button>
+          ))}
+        </nav>
+
+        <section className="grid gap-5 lg:grid-cols-[minmax(0,1.3fr)_minmax(18rem,0.7fr)]">
+          <div className="space-y-4">
+            {marketTab === 'board' && (
+              <>
+                <div>
+                  <h2 className="font-display text-xl font-bold text-white">Teams looking for players</h2>
+                  <p className="mt-1 text-xs text-slate-400">
+                    Team listings are scoped to {league?.name || 'the selected league'}.
+                  </p>
+                </div>
+                {teamListings.length ? teamListings.map((teamListing) => (
+                  <article key={teamListing.id} className="rounded-xl border border-white/10 bg-[#111821] p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <h3 className="font-semibold text-white">{teamListing.name}</h3>
+                        <p className="mt-1 text-xs text-slate-300">
+                          Needs {teamListing.teamMarketListing?.positionNeeded} · offers {teamListing.teamMarketListing?.positionOffered}
+                        </p>
+                        <p className="mt-1 text-xs text-slate-400">
+                          {teamListing.teamMarketListing?.availabilityNotes || 'Contact this team after joining the league.'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => league && onRegisterForLeague(league.id)}
+                        disabled={!league}
+                        className="rounded-lg border border-emerald-400/30 px-3 py-2 text-xs font-semibold text-emerald-300 disabled:opacity-50 cursor-pointer"
+                      >
+                        Register / Join
+                      </button>
+                    </div>
+                  </article>
+                )) : (
+                  <p className="rounded-xl border border-white/10 bg-[#111821] p-6 text-sm text-slate-400">
+                    {league ? `No teams in ${league.name} are looking for players right now.` : 'There are no leagues running yet. Browse programs to register when one opens.'}
+                  </p>
+                )}
+              </>
+            )}
+            {marketTab === 'requests' && (
+              <div className="rounded-xl border border-white/10 bg-[#111821] p-6">
+                <h2 className="font-display text-xl font-bold text-white">Transfers &amp; 4-Game Loans</h2>
+                <p className="mt-2 text-sm text-slate-400">
+                  Join or register with a team to propose a transfer. You can also browse teams looking for players before joining.
+                </p>
+                {teamListings.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setMarketTab('board')}
+                    className="mt-4 rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-white cursor-pointer"
+                  >
+                    Find a team needing players
+                  </button>
+                )}
+              </div>
+            )}
+            {marketTab === 'deals' && (
+              <div className="space-y-3">
+                <h2 className="font-display text-xl font-bold text-white">Completed transfers</h2>
+                {leagueDeals.length ? leagueDeals.map((deal) => (
+                  <article key={deal.id} className="rounded-xl border border-white/10 bg-[#111821] p-4">
+                    <p className="text-sm font-semibold text-white">{deal.summary}</p>
+                    <p className="mt-1 text-xs text-slate-400">{deal.details}</p>
+                  </article>
+                )) : (
+                  <p className="rounded-xl border border-white/10 bg-[#111821] p-6 text-sm text-slate-400">
+                    {league ? `No completed moves to show for ${league.name} yet.` : 'Completed moves will appear here once leagues are running.'}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+
+          <aside className="h-fit rounded-2xl border border-emerald-400/20 bg-emerald-500/5 p-5">
+            <Users className="h-7 w-7 text-emerald-300" aria-hidden="true" />
+            <h2 className="mt-3 font-display text-lg font-bold text-white">
+              {activePlayer?.isFreeAgent ? 'Find a team' : 'Get started in the market'}
+            </h2>
+            <p className="mt-2 text-sm text-slate-300">
+              {league
+                ? `Join a team in ${league.name}, or browse teams that have posted player needs.`
+                : 'No league is running right now, but you can still browse programs and register when one opens.'}
+            </p>
+            <div className="mt-4 flex flex-col gap-2">
+              {league ? (
+                <button
+                  type="button"
+                  onClick={() => onRegisterForLeague(league.id)}
+                  className="min-h-10 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 cursor-pointer"
+                >
+                  Register for a Team
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onBrowseLeagues}
+                  className="min-h-10 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 cursor-pointer"
+                >
+                  Browse Programs
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setMarketTab('board')}
+                className="min-h-10 rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold text-white cursor-pointer"
+              >
+                Find Existing Team Needs
+              </button>
+            </div>
+          </aside>
+        </section>
       </div>
     );
   }
