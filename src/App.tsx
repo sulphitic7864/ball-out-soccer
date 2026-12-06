@@ -71,8 +71,6 @@ export default function App() {
   const [selectedClubhouseTab, setSelectedClubhouseTab] = useState<
     'locker' | 'press' | 'honors' | 'opponent' | 'rides' | 'roster' | 'studio'
   >('locker');
-  const [activePlayerId, setActivePlayerId] = useState<string>('');
-
   const [regModalOpen, setRegModalOpen] = useState(false);
   const [regLeagueId, setRegLeagueId] = useState<string>('');
   const [regMode, setRegMode] = useState<'team' | 'split' | 'solo' | 'waitlist'>('team');
@@ -143,9 +141,6 @@ export default function App() {
     );
     setSelectedTeamId((prev) =>
       prev && data.teams.some((t) => t.id === prev) ? prev : data.teams[0]?.id || ''
-    );
-    setActivePlayerId((prev) =>
-      prev && data.players.some((p) => p.id === prev) ? prev : data.players[0]?.id || ''
     );
   };
 
@@ -290,15 +285,13 @@ export default function App() {
             db={db}
             selectedLeagueId={selectedLeagueId}
             onSelectLeague={setSelectedLeagueId}
-            onOpenMarket={(tab = 'board', leagueId, playerId) => {
+            onOpenMarket={(tab = 'board', leagueId) => {
               if (leagueId) setSelectedLeagueId(leagueId);
-              if (playerId) setActivePlayerId(playerId);
               setMarketSubTab(tab);
               navigateToTab('market');
             }}
-            onOpenClubhouse={(teamId, playerId) => {
+            onOpenClubhouse={(teamId) => {
               setSelectedTeamId(teamId);
-              if (playerId) setActivePlayerId(playerId);
               navigateToTab('clubhouse');
             }}
             onOpenRegister={(leagueId, mode = 'team', splitCode = '') => {
@@ -316,8 +309,6 @@ export default function App() {
             db={db}
             selectedLeagueId={selectedLeagueId}
             onSelectLeague={setSelectedLeagueId}
-            activePlayerId={activePlayerId}
-            onSelectActivePlayer={setActivePlayerId}
             initialSubTab={marketSubTab}
             onDatabaseUpdate={handleDatabaseUpdate}
             onRegisterForLeague={(leagueId) => {
@@ -348,9 +339,8 @@ export default function App() {
               setRegSplitCode(splitCode);
               setRegModalOpen(true);
             }}
-            onGoToMarket={(tab = 'board', leagueId, playerId) => {
+            onGoToMarket={(tab = 'board', leagueId) => {
               if (leagueId) setSelectedLeagueId(leagueId);
-              if (playerId) setActivePlayerId(playerId);
               setMarketSubTab(tab);
               navigateToTab('market');
             }}
@@ -381,19 +371,10 @@ export default function App() {
             onOpenTeam={(teamId, clubhouseTab = 'locker') => {
               setSelectedClubhouseTab(clubhouseTab);
               setSelectedTeamId(teamId);
-              const team = db.teams.find((entry) => entry.id === teamId);
-              const player =
-                db.players.find(
-                  (entry) =>
-                    entry.teamId === teamId &&
-                    entry.email.trim().toLowerCase() === auth.email?.trim().toLowerCase()
-                ) || db.players.find((entry) => entry.id === team?.captainId);
-              if (player) setActivePlayerId(player.id);
               navigateToTab('clubhouse');
             }}
-            onOpenMarket={(tab, leagueId, playerId) => {
+            onOpenMarket={(tab, leagueId) => {
               if (leagueId) setSelectedLeagueId(leagueId);
-              if (playerId) setActivePlayerId(playerId);
               setMarketSubTab(tab);
               navigateToTab('market');
             }}

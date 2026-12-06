@@ -150,8 +150,6 @@ export interface Team {
 
 export interface TeamMarketListing {
   positionNeeded: PlayerPosition;
-  positionOffered: PlayerPosition;
-  availabilityNotes: string;
   listedAt: string;
 }
 
@@ -597,8 +595,10 @@ export interface TeamInvite {
   isPaidInFullFreeJoin: boolean;
   status: 'Pending' | 'Payment Pending' | 'Accepted' | 'Declined';
   createdAt: string;
-  source?: 'program-registration' | 'clubhouse' | 'open-roster';
+  source?: 'program-registration' | 'clubhouse' | 'open-roster' | 'open-roster-application';
   rosterOpeningId?: string;
+  applicantPlayerId?: string;
+  waiverSignatureName?: string;
   feeDue?: number;
   checkoutSessionId?: string;
   paymentIntentId?: string;

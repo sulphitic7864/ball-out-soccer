@@ -2274,59 +2274,35 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                 )}
 
                 {/* Pending Invites */}
-                {db.teamInvites.filter((i) => (i.status === 'Pending' || i.status === 'Payment Pending') && i.teamId === team.id).length > 0 && (
+                {db.teamInvites.filter(
+                  (invite) =>
+                    (invite.status === 'Pending' || invite.status === 'Payment Pending') &&
+                    invite.teamId === team.id &&
+                    invite.source !== 'open-roster-application'
+                ).length > 0 && (
                   <div className="space-y-2">
-                    <div className="text-[11px] font-semibold text-slate-400">Pending Squad Invites</div>
+                    <div className="text-[11px] font-semibold text-slate-400">Invitations Awaiting Player Decision</div>
                     {db.teamInvites
-                  .filter((i) => (i.status === 'Pending' || i.status === 'Payment Pending') && i.teamId === team.id)
-                      .map((inv) => (
+                      .filter(
+                        (invite) =>
+                          (invite.status === 'Pending' || invite.status === 'Payment Pending') &&
+                          invite.teamId === team.id &&
+                          invite.source !== 'open-roster-application'
+                      )
+                      .map((invite) => (
                         <div
-                          key={inv.id}
+                          key={invite.id}
                           className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#090D12] px-3.5 py-2.5 text-xs"
                         >
                           <div>
-                            <span className="font-semibold text-white">{inv.invitedName}</span>
+                            <span className="font-semibold text-white">{invite.invitedName}</span>
                             <span className="text-slate-400 ml-2">
-                              ({inv.invitedGender} · {inv.position}) · {inv.source === 'open-roster' ? `Roster invite fee $${inv.feeDue ?? 0}` : inv.isPaidInFullFreeJoin ? 'Fee covered' : 'Split-Pay'}
+                              ({invite.invitedGender} · {invite.position}) · {invite.source === 'open-roster' ? `Roster invite fee $${invite.feeDue ?? 0}` : invite.isPaidInFullFreeJoin ? 'Fee covered' : 'Split-Pay'}
                             </span>
                           </div>
-                          <div className="flex gap-1.5">
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                const r = await fetch(`/api/invites/${inv.id}/respond`, {
-                                  method: 'POST',
-                                  headers: { 'Content-Type': 'application/json' },
-                                  body: JSON.stringify({ decision: 'Accepted' }),
-                                });
-                                const d = await r.json();
-                                if (r.ok) {
-                                  onDatabaseUpdate(d.db);
-                                  setStatusFeedback(`${inv.invitedName} accepted invite and joined ${team.name}!`);
-                                } else {
-                                  setStatusFeedback(d.error || 'Could not accept invite');
-                                }
-                              }}
-                              className="rounded bg-emerald-500 px-2.5 py-1 font-semibold text-slate-950 cursor-pointer"
-                            >
-                              Accept
-                            </button>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                const r = await fetch(`/api/invites/${inv.id}/respond`, {
-                                  method: 'POST',
-                                  headers: { 'Content-Type': 'application/json' },
-                                  body: JSON.stringify({ decision: 'Declined' }),
-                                });
-                                const d = await r.json();
-                                if (r.ok) onDatabaseUpdate(d.db);
-                              }}
-                              className="rounded border border-white/15 px-2.5 py-1 text-slate-300 cursor-pointer"
-                            >
-                              Decline
-                            </button>
-                          </div>
+                          <span className="shrink-0 text-[11px] text-amber-300">
+                            {invite.status === 'Payment Pending' ? 'Payment pending' : 'Awaiting player'}
+                          </span>
                         </div>
                       ))}
                   </div>

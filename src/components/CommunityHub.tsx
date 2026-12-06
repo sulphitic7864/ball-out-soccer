@@ -103,10 +103,25 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       invite.invitedEmail?.trim().toLowerCase() === player?.email.trim().toLowerCase() &&
       invite.status === 'Pending' &&
       invite.source !== 'program-registration' &&
-      invite.source !== 'open-roster'
+      invite.source !== 'open-roster' &&
+      invite.source !== 'open-roster-application'
   );
   const teamOpenings = (db.rosterOpenings || []).filter(
     (opening) => opening.teamId === team?.id && opening.status === 'Open'
+  );
+  const rosterApplications = db.teamInvites.filter(
+    (invite) =>
+      invite.leagueId === league?.id &&
+      invite.teamId === team?.id &&
+      invite.source === 'open-roster-application' &&
+      invite.status === 'Pending'
+  );
+  const myRosterApplications = db.teamInvites.filter(
+    (invite) =>
+      invite.leagueId === league?.id &&
+      invite.source === 'open-roster-application' &&
+      invite.invitedEmail?.trim().toLowerCase() === accountEmail &&
+      invite.status !== 'Accepted'
   );
   const leagueDeals = useMemo(
     () => db.doneDeals.filter((deal) => deal.leagueId === league?.id),
@@ -131,6 +146,10 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   }, [teamOpenings, teamOpeningId]);
 
   useEffect(() => {
+    if (auth.email && !openingEmail) setOpeningEmail(auth.email);
+  }, [auth.email, openingEmail]);
+
+  useEffect(() => {
     if (!leagueId && db.leagues[0]) setLeagueId(db.leagues[0].id);
   }, [db.leagues, leagueId]);
 
@@ -141,7 +160,10 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (authenticated) {
         const token = await auth.getToken();
-        if (!token) throw new Error('Sign in with the player account to continue.');
+        if (!token) {
+          auth.openSignIn();
+          throw new Error('Sign in with the player account to continue.');
+        }
         headers.Authorization = `Bearer ${token}`;
       }
       const response = await fetch(url, {
@@ -258,13 +280,27 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       gender: opening.gender,
       waiverSigned: waiverAccepted,
       waiverSignatureName: openingSignature,
-      paymentProcessed: opening.fee === 0,
-    });
+    }, true);
     if (joined) {
       setOpeningName('');
       setOpeningEmail('');
       setOpeningSignature('');
       setWaiverAccepted(false);
+      setFeedback('Your application was sent to the team captain for approval.');
+    }
+  };
+
+  const respondToRosterApplication = async (
+    applicationId: string,
+    decision: 'accept' | 'decline'
+  ) => {
+    const updated = await request(
+      `/api/roster-applications/${applicationId}/respond`,
+      { decision },
+      true
+    );
+    if (updated) {
+      setFeedback(decision === 'accept' ? 'Player application approved.' : 'Player application declined.');
     }
   };
 
@@ -324,7 +360,12 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   };
 
   const respondToInvite = async (inviteId: string, decision: 'accept' | 'decline') => {
-    const result = await request(`/api/invites/${inviteId}/respond`, { decision });
+    const responseDecision = decision === 'accept' ? 'Accepted' : 'Declined';
+    const result = await request(
+      `/api/invites/${inviteId}/respond`,
+      { decision: responseDecision },
+      true
+    );
     if (result) setFeedback(decision === 'accept' ? 'Team invitation accepted.' : 'Team invitation declined.');
   };
 
@@ -628,9 +669,24 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                     <span className="mt-1 block text-xs text-slate-400">{opening.gender} · {opening.playersJoined || 0}/{opening.playersNeeded || 1} spots filled · Fee ${opening.fee}</span>
                   </button>
                 )) : <p className="rounded-xl border border-white/10 bg-[#111821] p-6 text-center text-sm text-slate-400">No open roster spots in this league.</p>}
+                {myRosterApplications.map((application) => (
+                  <p
+                    key={application.id}
+                    className={`rounded-lg border px-3 py-2 text-xs ${
+                      application.status === 'Pending'
+                        ? 'border-amber-400/25 bg-amber-400/5 text-amber-200'
+                        : 'border-rose-400/25 bg-rose-400/5 text-rose-200'
+                    }`}
+                  >
+                    Your request to join {application.teamName}: {application.status === 'Pending' ? 'waiting for captain approval' : 'declined'}.
+                  </p>
+                ))}
                 {openingId && (
                   <form onSubmit={joinRosterOpening} className="space-y-2 rounded-xl border border-white/10 bg-[#111821] p-4">
                     <h3 className="text-sm font-bold text-white">Apply for an open spot</h3>
+                    <p className="text-xs text-slate-400">
+                      The team captain must approve your request before you join.
+                    </p>
                     {openings.find((opening) => opening.id === openingId)?.fee ? (
                       <p className="text-xs text-amber-200">
                         This spot requires payment. Ask the team for a secure invitation to complete registration and payment.
@@ -641,13 +697,17 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                     <input required value={openingSignature} onChange={(event) => setOpeningSignature(event.target.value)} placeholder="Type your name to sign the waiver" className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-sm text-white" />
                     <label className="flex gap-2 text-xs text-slate-300">
                       <input type="checkbox" checked={waiverAccepted} onChange={(event) => setWaiverAccepted(event.target.checked)} />
-                      I agree to the player waiver and listed team fee.
+                      I agree to the player waiver and this team’s roster requirements.
                     </label>
                     <button
-                      disabled={busy || !waiverAccepted || Boolean(openings.find((opening) => opening.id === openingId)?.fee)}
+                      disabled={busy || !waiverAccepted || !auth.isSignedIn || !auth.emailVerified || Boolean(openings.find((opening) => opening.id === openingId)?.fee)}
                       className="rounded-lg bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950 disabled:opacity-50 cursor-pointer"
                     >
-                      {openings.find((opening) => opening.id === openingId)?.fee ? 'Secure invitation required' : 'Apply to Join'}
+                      {openings.find((opening) => opening.id === openingId)?.fee
+                        ? 'Secure invitation required'
+                        : auth.isSignedIn && auth.emailVerified
+                          ? 'Request Captain Approval'
+                          : 'Sign in to Apply'}
                     </button>
                   </form>
                 )}
@@ -748,6 +808,42 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                       </button>
                     </form>
                   </div>
+                )}
+                {canManageTeamRoster && rosterApplications.length > 0 && (
+                  <section className="mb-5 rounded-xl border border-amber-400/25 bg-amber-400/5 p-4">
+                    <h3 className="font-display text-lg font-bold text-white">Player requests to join {team?.name}</h3>
+                    <p className="mt-1 text-xs text-slate-400">
+                      Applicants have agreed to join; approve or decline each request for your team.
+                    </p>
+                    <div className="mt-3 space-y-3">
+                      {rosterApplications.map((application) => (
+                        <article key={application.id} className="rounded-lg border border-white/10 bg-[#090D12] p-3">
+                          <p className="font-semibold text-white">{application.invitedName}</p>
+                          <p className="mt-1 text-xs text-slate-400">
+                            {application.position} · {application.invitedGender} · {application.invitedEmail}
+                          </p>
+                          <div className="mt-3 flex gap-2">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void respondToRosterApplication(application.id, 'accept')}
+                              className="rounded-lg bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950 disabled:opacity-50 cursor-pointer"
+                            >
+                              Approve &amp; Add Player
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void respondToRosterApplication(application.id, 'decline')}
+                              className="rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-slate-300 disabled:opacity-50 cursor-pointer"
+                            >
+                              Decline
+                            </button>
+                          </div>
+                        </article>
+                      ))}
+                    </div>
+                  </section>
                 )}
                 <div className="mb-3 flex items-center gap-2">
                   <MessageCircle className="h-5 w-5 text-emerald-400" />

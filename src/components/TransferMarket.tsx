@@ -10,11 +10,13 @@ import {
   Lock,
   UserPlus,
 } from 'lucide-react';
+import { useAppAuth } from '../auth/AuthProvider.tsx';
 import type {
   LeagueDatabase,
   MarketMode,
   Player,
   PlayerPosition,
+  TransferOrLoanRequest,
 } from '../types.ts';
 import {
   checkPlayerMarketCooldown,
@@ -28,8 +30,6 @@ interface TransferMarketProps {
   db: LeagueDatabase;
   selectedLeagueId: string;
   onSelectLeague: (id: string) => void;
-  activePlayerId: string;
-  onSelectActivePlayer: (id: string) => void;
   initialSubTab?: 'board' | 'requests' | 'subs' | 'deals' | 'roster';
   onDatabaseUpdate: (db: LeagueDatabase) => void;
   onRegisterForLeague: (leagueId: string) => void;
@@ -40,13 +40,12 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
   db,
   selectedLeagueId,
   onSelectLeague,
-  activePlayerId,
-  onSelectActivePlayer,
   initialSubTab = 'board',
   onDatabaseUpdate,
   onRegisterForLeague,
   onBrowseLeagues,
 }) => {
+  const auth = useAppAuth();
   const [marketTab, setMarketTab] = useState<
     'board' | 'requests' | 'subs' | 'deals' | 'roster' | 'news'
   >(initialSubTab === 'subs' || initialSubTab === 'roster' ? 'board' : initialSubTab);
@@ -55,8 +54,6 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
   const [listPos, setListPos] = useState<PlayerPosition>('MID');
   const [listNotes, setListNotes] = useState('');
   const [teamNeedPosition, setTeamNeedPosition] = useState<PlayerPosition>('FWD');
-  const [teamOfferPosition, setTeamOfferPosition] = useState<PlayerPosition>('DEF');
-  const [teamListingNotes, setTeamListingNotes] = useState('');
   const [replacementOpeningId, setReplacementOpeningId] = useState('');
   const [replacementName, setReplacementName] = useState('');
   const [replacementEmail, setReplacementEmail] = useState('');
@@ -68,7 +65,6 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
   const [proposalKind, setProposalKind] = useState<'swap' | 'loan' | null>(null);
   const [targetTeamId, setTargetTeamId] = useState<string>('');
   const [targetPlayerId, setTargetPlayerId] = useState<string>('');
-  const [offeredPlayerId, setOfferedPlayerId] = useState<string>('');
   const [loanMode, setLoanMode] = useState<'single' | 'rotating'>('single');
   const [rotatingPlayerIds, setRotatingPlayerIds] = useState<string[]>([]);
   const [proposalNote, setProposalNote] = useState('');
@@ -95,8 +91,11 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
     [league, db.teams, db.matches]
   );
 
+  const accountEmail = auth.email?.trim().toLowerCase();
   const activePlayer: Player | undefined =
-    leaguePlayers.find((p) => p.id === activePlayerId) || leaguePlayers[0];
+    auth.isSignedIn && auth.emailVerified && accountEmail
+      ? leaguePlayers.find((player) => player.email.trim().toLowerCase() === accountEmail)
+      : undefined;
   const activeTeam = db.teams.find((t) => t.id === activePlayer?.teamId);
   const activeRank = standings.find((s) => s.teamId === activeTeam?.id)?.rank ?? 99;
   const isStrugglingTeam = activeRank >= 8 && activeRank <= 10;
@@ -117,6 +116,18 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
   const playerCooldown = activePlayer
     ? checkPlayerMarketCooldown(activePlayer)
     : { unlocked: false, hoursRemaining: 0, label: '' };
+
+  const authenticatedHeaders = async () => {
+    const token = await auth.getToken();
+    if (!token) {
+      auth.openSignIn();
+      throw new Error('Sign in with the player account to continue.');
+    }
+    return {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    };
+  };
 
   const canInitiateMove =
     transferWindowOpen &&
@@ -233,10 +244,7 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
                       <div>
                         <h3 className="font-semibold text-white">{teamListing.name}</h3>
                         <p className="mt-1 text-xs text-slate-300">
-                          Needs {teamListing.teamMarketListing?.positionNeeded} · offers {teamListing.teamMarketListing?.positionOffered}
-                        </p>
-                        <p className="mt-1 text-xs text-slate-400">
-                          {teamListing.teamMarketListing?.availabilityNotes || 'Contact this team after joining the league.'}
+                          Needs {teamListing.teamMarketListing?.positionNeeded}
                         </p>
                       </div>
                       <button
@@ -332,9 +340,6 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
     );
   }
 
-  const myRoster = leaguePlayers.filter(
-    (p) => p.teamId === activeTeam.id && !p.activeLoanId
-  );
   const otherTeams = leagueTeams.filter((t) => t.id !== activeTeam.id);
 
   const myUpcomingMatches = db.matches.filter(
@@ -351,7 +356,6 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
     setProposalKind('swap');
     setTargetTeamId(tId);
     setTargetPlayerId(prefTargetPlayerId || tPlayers[0]?.id || '');
-    setOfferedPlayerId(myRoster[0]?.id || '');
     setProposalNote('');
     setFeedback(null);
   };
@@ -367,6 +371,56 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
       return `The struggling-team lifeline is on cooldown (${teamLifelineCooldown.label}).`;
     }
     return 'This move is not currently eligible. Check the transfer window and team/player eligibility.';
+  };
+
+  const canApproveTransfer = (
+    transfer: TransferOrLoanRequest,
+    role: string,
+    playerId?: string
+  ) => {
+    if (role === 'admin') return auth.role === 'admin';
+    if (!activePlayer) return false;
+    if (transfer.kind === 'swap') {
+      return (
+        (role === 'requestingCaptain' &&
+          activePlayer.teamId === transfer.fromTeamId &&
+          activePlayer.isCaptain) ||
+        (role === 'targetCaptain' &&
+          activePlayer.teamId === transfer.toTeamId &&
+          activePlayer.isCaptain) ||
+        (role === 'offeredPlayer' && activePlayer.id === transfer.offeredPlayerId) ||
+        (role === 'requestedPlayer' && activePlayer.id === transfer.requestedPlayerId)
+      );
+    }
+    return (
+      (role === 'borrowingCaptain' &&
+        activePlayer.teamId === transfer.borrowingTeamId &&
+        activePlayer.isCaptain) ||
+      (role === 'lendingCaptain' &&
+        activePlayer.teamId === transfer.lendingTeamId &&
+        activePlayer.isCaptain) ||
+      (role === 'player' &&
+        playerId === activePlayer.id &&
+        transfer.loanPlayerIds?.includes(activePlayer.id) === true)
+    );
+  };
+
+  const canRejectTransfer = (transfer: TransferOrLoanRequest) => {
+    if (auth.role === 'admin') return true;
+    if (!activePlayer) return false;
+    const teamIds =
+      transfer.kind === 'swap'
+        ? [transfer.fromTeamId, transfer.toTeamId]
+        : [transfer.borrowingTeamId, transfer.lendingTeamId];
+    const playerIds =
+      transfer.kind === 'swap'
+        ? [transfer.offeredPlayerId, transfer.requestedPlayerId]
+        : transfer.loanPlayerIds || [];
+    return (
+      activePlayer.id === transfer.initiatedByPlayerId ||
+      playerIds.includes(activePlayer.id) ||
+      (activePlayer.isCaptain && teamIds.includes(activePlayer.teamId))
+    );
   };
 
   const requestSwap = (teamId?: string, playerId?: string) => {
@@ -407,7 +461,7 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
     try {
       const res = await fetch(`/api/players/${activePlayer.id}/market-listing`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await authenticatedHeaders(),
         body: JSON.stringify({
           action: 'list',
           mode: listMode,
@@ -433,7 +487,7 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
     try {
       const res = await fetch(`/api/players/${activePlayer.id}/market-listing`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await authenticatedHeaders(),
         body: JSON.stringify({ action: 'unlist' }),
       });
       const data = await res.json();
@@ -453,13 +507,11 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
     try {
       const response = await fetch(`/api/teams/${activeTeam.id}/market-listing`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await authenticatedHeaders(),
         body: JSON.stringify({
           action,
           playerId: activePlayer.id,
           positionNeeded: teamNeedPosition,
-          positionOffered: teamOfferPosition,
-          availabilityNotes: teamListingNotes,
         }),
       });
       const data = await response.json();
@@ -482,25 +534,24 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
       if (!opening) throw new Error('This replacement spot is no longer available.');
       const response = await fetch(`/api/roster-openings/${opening.id}/join`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await authenticatedHeaders(),
         body: JSON.stringify({
           name: replacementName,
-          email: replacementEmail,
+          email: replacementEmail || auth.email || '',
           position: replacementPosition,
           gender: replacementGender,
           waiverSigned: true,
           waiverSignatureName: replacementWaiverName,
-          paymentProcessed: true,
         }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Could not join this roster.');
-      onDatabaseUpdate(data);
+      onDatabaseUpdate(data.db || data);
       setReplacementOpeningId('');
       setReplacementName('');
       setReplacementEmail('');
       setReplacementWaiverName('');
-      setFeedback({ type: 'ok', msg: `Joined ${opening.teamName}; the standard $${opening.fee} solo fee has been recorded.` });
+      setFeedback({ type: 'ok', msg: `Your request to join ${opening.teamName} was sent to the captain.` });
     } catch (error) {
       setFeedback({ type: 'err', msg: error instanceof Error ? error.message : 'Could not join this roster.' });
     } finally {
@@ -516,13 +567,13 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
       if (proposalKind === 'swap') {
         const res = await fetch('/api/transfers/swap', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: await authenticatedHeaders(),
           body: JSON.stringify({
             leagueId: league.id,
             initiatedByPlayerId: activePlayer.id,
             fromTeamId: activeTeam.id,
             toTeamId: targetTeamId,
-            offeredPlayerId,
+            offeredPlayerId: activePlayer.id,
             requestedPlayerId: targetPlayerId,
             note: proposalNote,
           }),
@@ -538,7 +589,7 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
           loanMode === 'single' ? (targetPlayerId ? [targetPlayerId] : []) : rotatingPlayerIds;
         const res = await fetch('/api/transfers/loan', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: await authenticatedHeaders(),
           body: JSON.stringify({
             leagueId: league.id,
             initiatedByPlayerId: activePlayer.id,
@@ -569,7 +620,7 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
     try {
       const res = await fetch(`/api/transfers/${transferId}/approve`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await authenticatedHeaders(),
         body: JSON.stringify({ role, playerId }),
       });
       const data = await res.json();
@@ -585,10 +636,18 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
 
   const handleReject = async (transferId: string) => {
     setBusy(true);
+    setFeedback(null);
     try {
-      const res = await fetch(`/api/transfers/${transferId}/reject`, { method: 'POST' });
+      const res = await fetch(`/api/transfers/${transferId}/reject`, {
+        method: 'POST',
+        headers: await authenticatedHeaders(),
+      });
       const data = await res.json();
-      if (res.ok) onDatabaseUpdate(data);
+      if (!res.ok) throw new Error(data.error || 'Could not reject the transfer request.');
+      onDatabaseUpdate(data);
+      setFeedback({ type: 'ok', msg: 'Transfer request rejected.' });
+    } catch (error) {
+      setFeedback({ type: 'err', msg: error instanceof Error ? error.message : 'Could not reject the transfer request.' });
     } finally {
       setBusy(false);
     }
@@ -688,24 +747,11 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
       <div className="rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6 space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1">
-            <label className="block text-xs font-medium text-slate-400">
-              Active Player / Captain Profile (Switch to test Cooldowns, Captains, 8th–10th Lifeline & Sub Claims)
-            </label>
-            <select
-              value={activePlayer.id}
-              onChange={(e) => onSelectActivePlayer(e.target.value)}
-              className="w-full sm:w-[420px] min-h-[44px] rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-sm font-medium text-white"
-            >
-              {leaguePlayers.map((p) => {
-                const tm = db.teams.find((t) => t.id === p.teamId);
-                const rnk = standings.find((s) => s.teamId === p.teamId)?.rank ?? '?';
-                return (
-                  <option key={p.id} value={p.id}>
-                    {p.name} ({p.isCaptain ? 'Captain' : p.position}) — #{rnk} {tm?.name}
-                  </option>
-                );
-              })}
-            </select>
+            <p className="text-xs font-medium text-slate-400">Your player profile</p>
+            <p className="text-sm font-semibold text-white">{activePlayer.name} · {activeTeam.name}</p>
+            <p className="text-xs text-slate-400">
+              Only your verified player account can list itself or approve a move.
+            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
@@ -881,13 +927,13 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
             <div>
               <h3 className="text-sm font-bold text-white">Team Recruitment / Transfer Need</h3>
               <p className="mt-1 text-xs text-slate-400">
-                Post your team’s position need and the position it can offer. This is separate from individual player swap approvals.
+                Captains can post the position their team needs. Players list themselves; team listings cannot offer or transfer a player.
               </p>
             </div>
             {activeTeam.teamMarketListing ? (
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-xs text-amber-200">
-                  Seeking {activeTeam.teamMarketListing.positionNeeded}; offering {activeTeam.teamMarketListing.positionOffered}.
+                  Seeking {activeTeam.teamMarketListing.positionNeeded}.
                 </p>
                 <button
                   type="button"
@@ -899,7 +945,7 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
                 </button>
               </div>
             ) : (
-              <div className="grid gap-3 sm:grid-cols-4">
+              <div className="grid gap-3 sm:grid-cols-3">
                 <select
                   value={teamNeedPosition}
                   onChange={(event) => setTeamNeedPosition(event.target.value as PlayerPosition)}
@@ -910,23 +956,6 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
                     <option key={position} value={position}>Need: {position}</option>
                   ))}
                 </select>
-                <select
-                  value={teamOfferPosition}
-                  onChange={(event) => setTeamOfferPosition(event.target.value as PlayerPosition)}
-                  className="rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs text-white"
-                  aria-label="Position your team offers"
-                >
-                  {(['GK', 'DEF', 'MID', 'FWD'] as const).map((position) => (
-                    <option key={position} value={position}>Offer: {position}</option>
-                  ))}
-                </select>
-                <input
-                  value={teamListingNotes}
-                  onChange={(event) => setTeamListingNotes(event.target.value)}
-                  maxLength={300}
-                  placeholder="Notes (optional)"
-                  className="rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs text-white"
-                />
                 <button
                   type="button"
                   disabled={busy}
@@ -993,11 +1022,7 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
               <h3 className="font-display text-lg font-bold text-white">{team.name}</h3>
               <p className="text-sm text-slate-300">
                 Seeking <strong className="text-white">{team.teamMarketListing?.positionNeeded}</strong>
-                {' · '}offering <strong className="text-white">{team.teamMarketListing?.positionOffered}</strong>
               </p>
-              {team.teamMarketListing?.availabilityNotes && (
-                <p className="text-xs text-slate-400">{team.teamMarketListing.availabilityNotes}</p>
-              )}
               <div className="text-[11px] text-slate-500">
                 Captain: {team.captainName} · Listing is a recruitment post; player moves still require normal approvals.
               </div>
@@ -1036,24 +1061,24 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
               <p className="text-sm text-slate-300">
                 {Math.max(0, (opening.playersNeeded ?? 1) - (opening.playersJoined ?? (opening.filledByPlayerId ? 1 : 0)))} player spot(s) · {opening.position} · {opening.gender}
               </p>
-              {openingTeam?.stripeCustomerId ? (
+              {openingTeam?.stripeCustomerId || opening.fee > 0 ? (
                 <p className="text-xs text-emerald-300">
                   Captain invitation required · {gamesRemaining} games remain
                 </p>
               ) : (
                 <p className="text-xs text-emerald-300">Posted roster fee: ${opening.fee} · {gamesRemaining} games remain</p>
               )}
-              {openingTeam?.stripeCustomerId ? (
+              {openingTeam?.stripeCustomerId || opening.fee > 0 ? (
                 <div className="space-y-2">
                   <p className="rounded-lg border border-white/10 bg-[#090D12] p-3 text-xs text-slate-300">
-                    This team fills open spots through secure email invitations. Contact {openingTeam.captainName} to invite your email address.
+                    This spot requires captain approval and an invitation to complete registration. Contact {openingTeam?.captainName || 'the team captain'} using your verified account email.
                   </p>
                   <button
                     type="button"
                     onClick={() =>
                       setFeedback({
                         type: 'err',
-                        msg: `This spot requires a secure invitation from ${openingTeam.captainName}. Contact the captain with the email on your verified account.`,
+                        msg: `This spot requires an invitation from ${openingTeam?.captainName || 'the captain'}. Contact the captain with the email on your verified account.`,
                       })
                     }
                     className="w-full rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/5 cursor-pointer"
@@ -1073,9 +1098,9 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
                   <input
                     required
                     type="email"
-                    value={replacementEmail}
+                    value={replacementEmail || auth.email || ''}
                     onChange={(event) => setReplacementEmail(event.target.value)}
-                    placeholder="Email"
+                    placeholder="Verified account email"
                     className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs text-white"
                   />
                   <div className="grid grid-cols-2 gap-2">
@@ -1103,11 +1128,11 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
                     className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs text-white"
                   />
                   <p className="text-[10px] text-amber-200">
-                    Demo checkout records the posted fee of ${opening.fee}; connect a payment provider before accepting real payments.
+                    Your account email must be verified. You join only after the team captain approves.
                   </p>
                   <div className="flex gap-2">
-                    <button type="submit" disabled={busy} className="flex-1 rounded-lg bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950">
-                      Join &amp; Record Fee
+                    <button type="submit" disabled={busy || !auth.isSignedIn || !auth.emailVerified} className="flex-1 rounded-lg bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950">
+                      Request Captain Approval
                     </button>
                     <button type="button" onClick={() => setReplacementOpeningId('')} className="rounded-lg border border-white/15 px-3 py-2 text-xs text-slate-300">
                       Cancel
@@ -1124,7 +1149,7 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
                   }}
                   className="w-full rounded-lg bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950"
                 >
-                  Apply &amp; Pay ${opening.fee}
+                  Request to Join
                 </button>
               )}
             </div>
@@ -1277,7 +1302,9 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
                               {step.ok ? 'Approved' : 'Pending'}
                             </div>
                           </div>
-                          {tr.status === 'Pending' && !step.ok && (
+                          {tr.status === 'Pending' &&
+                            !step.ok &&
+                            canApproveTransfer(tr, step.key) && (
                             <button
                               type="button"
                               disabled={busy}
@@ -1295,26 +1322,32 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
                     {tr.status === 'Pending' && (
                       <div className="flex items-center justify-between pt-2 border-t border-white/5 text-xs">
                         {league.requireAdminTransferSignOff && !app.admin ? (
-                          <button
-                            type="button"
-                            onClick={() => handleApprove(tr.id, 'admin')}
-                            className="text-amber-400 font-semibold hover:underline cursor-pointer"
-                          >
-                            Admin Sign-Off Required — Approve
-                          </button>
+                          auth.role === 'admin' ? (
+                            <button
+                              type="button"
+                              onClick={() => handleApprove(tr.id, 'admin')}
+                              className="text-amber-400 font-semibold hover:underline cursor-pointer"
+                            >
+                              Admin Sign-Off Required — Approve
+                            </button>
+                          ) : (
+                            <span className="text-amber-400">Admin sign-off required</span>
+                          )
                         ) : (
                           <span className="text-slate-500">
                             Rosters swap automatically once all 4 approvals complete.
                           </span>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => handleReject(tr.id)}
-                          className="inline-flex items-center gap-1 text-rose-400 cursor-pointer"
-                        >
-                          <XCircle className="h-3.5 w-3.5" />
-                          <span>Cancel Swap</span>
-                        </button>
+                        {canRejectTransfer(tr) && (
+                          <button
+                            type="button"
+                            onClick={() => handleReject(tr.id)}
+                            className="inline-flex items-center gap-1 text-rose-400 cursor-pointer"
+                          >
+                            <XCircle className="h-3.5 w-3.5" />
+                            <span>Cancel Swap</span>
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1402,7 +1435,8 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
                             {tr.loanApprovals.borrowingCaptain ? 'Approved' : 'Pending'}
                           </div>
                         </div>
-                        {!tr.loanApprovals.borrowingCaptain && (
+                        {!tr.loanApprovals.borrowingCaptain &&
+                          canApproveTransfer(tr, 'borrowingCaptain') && (
                           <button
                             type="button"
                             onClick={() => handleApprove(tr.id, 'borrowingCaptain')}
@@ -1420,7 +1454,8 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
                             {tr.loanApprovals.lendingCaptain ? 'Approved' : 'Pending'}
                           </div>
                         </div>
-                        {!tr.loanApprovals.lendingCaptain && (
+                        {!tr.loanApprovals.lendingCaptain &&
+                          canApproveTransfer(tr, 'lendingCaptain') && (
                           <button
                             type="button"
                             onClick={() => handleApprove(tr.id, 'lendingCaptain')}
@@ -1441,13 +1476,15 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
                               {ok ? (
                                 <span className="text-emerald-400 font-semibold">Accepted</span>
                               ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => handleApprove(tr.id, 'player', lp.id)}
-                                  className="rounded bg-amber-400 px-2 py-0.5 text-[11px] font-semibold text-slate-950 cursor-pointer"
-                                >
-                                  Accept
-                                </button>
+                                canApproveTransfer(tr, 'player', lp.id) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleApprove(tr.id, 'player', lp.id)}
+                                    className="rounded bg-amber-400 px-2 py-0.5 text-[11px] font-semibold text-slate-950 cursor-pointer"
+                                  >
+                                    Accept
+                                  </button>
+                                )
                               )}
                             </div>
                           );
@@ -1688,18 +1725,12 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
                       </select>
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-slate-300 mb-1">
-                        Outgoing Player ({activeTeam.name})
-                      </label>
-                      <select
-                        value={offeredPlayerId}
-                        onChange={(e) => setOfferedPlayerId(e.target.value)}
-                        className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2.5 text-sm text-white"
-                      >
-                        {myRoster.map((p) => (
-                          <option key={p.id} value={p.id}>{p.name} ({p.position})</option>
-                        ))}
-                      </select>
+                      <p className="mb-1 text-xs font-medium text-slate-300">
+                        Player requesting the move
+                      </p>
+                      <p className="rounded-lg border border-white/15 bg-[#090D12] px-3 py-2.5 text-sm text-white">
+                        {activePlayer.name} ({activePlayer.position})
+                      </p>
                     </div>
                   </div>
                 </>

@@ -4485,7 +4485,9 @@ export async function createApp() {
     res.json({ db, promotedName, opening });
   });
 
-  app.post('/api/roster-openings/:id/join', (req, res) => {
+  app.post('/api/roster-openings/:id/join', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
     const openings = db.rosterOpenings || [];
     const opening = openings.find((entry) => entry.id === req.params.id);
     if (!opening || opening.status !== 'Open') {
@@ -4497,38 +4499,91 @@ export async function createApp() {
     if (team.stripeCustomerId) {
       return res.status(403).json({ error: 'This roster spot is filled through a secure email invitation from the captain.' });
     }
-    const gamesRemaining = db.matches.filter(
-      (match) =>
-        match.leagueId === league.id &&
-        match.status === 'Scheduled' &&
-        (match.stage === 'Regular' || match.stage === 'Group') &&
-        (match.homeTeamId === team.id || match.awayTeamId === team.id)
-    ).length;
+    const gamesRemaining = remainingTeamGames(team.id, league.id);
     if (gamesRemaining < 4) {
       opening.status = 'Closed';
       saveDatabase(db);
       return res.status(400).json({ error: 'Replacement registration closes when fewer than 4 games remain.' });
     }
 
-    const { name, email, position, gender, waiverSigned, waiverSignatureName, paymentProcessed } =
-      req.body as {
+    const { name, email, position, gender, waiverSigned, waiverSignatureName } = req.body as {
         name: string;
         email: string;
         position?: Player['position'];
         gender?: 'Male' | 'Female';
         waiverSigned: boolean;
         waiverSignatureName: string;
-        paymentProcessed?: boolean;
       };
-    if (!name?.trim() || !email?.trim() || !email.includes('@')) {
-      return res.status(400).json({ error: 'Player full name and valid email are required.' });
+    const normalizedEmail = email?.trim().toLowerCase();
+    if (!name?.trim() || !normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      return res.status(400).json({ error: 'Player name and a valid account email are required.' });
+    }
+    if (normalizedEmail !== identity.email) {
+      return res.status(403).json({ error: 'Apply using the email address on your verified account.' });
+    }
+    if (opening.fee > 0) {
+      return res.status(402).json({ error: 'Paid roster spots require an invitation from the team captain.' });
     }
     if (!waiverSigned || !waiverSignatureName?.trim()) {
       return res.status(400).json({ error: 'Digital liability waiver signature is required.' });
     }
-    const playerGender: 'Male' | 'Female' = gender === 'Female' ? 'Female' : opening.gender;
+    if (gender && gender !== opening.gender) {
+      return res.status(400).json({ error: `This roster opening is for ${opening.gender} players.` });
+    }
+    const playerGender = opening.gender;
+    const existingPlayer = db.players.find(
+      (player) => player.leagueId === league.id && player.email.trim().toLowerCase() === identity.email
+    );
+    if (existingPlayer && existingPlayer.teamId !== team.id && !existingPlayer.isFreeAgent) {
+      return res.status(409).json({ error: 'Players on another team must use the transfer request process.' });
+    }
+    if (existingPlayer?.teamId === team.id) {
+      return res.status(409).json({ error: 'You are already on this team.' });
+    }
+    if (existingPlayer?.activeLoanId) {
+      return res.status(409).json({ error: 'Players on an active loan cannot apply to join another team.' });
+    }
+    const priorApplication = db.teamInvites.find(
+      (invite) =>
+        invite.source === 'open-roster-application' &&
+        invite.teamId === team.id &&
+        invite.invitedEmail?.trim().toLowerCase() === identity.email &&
+        invite.status === 'Pending'
+    );
+    if (priorApplication) {
+      return res.status(409).json({ error: 'You already have a pending request to join this team.' });
+    }
+    const openingInvites = db.teamInvites.filter(
+      (invite) =>
+        invite.rosterOpeningId === opening.id &&
+        (invite.source === 'open-roster' || invite.source === 'open-roster-application') &&
+        (invite.status === 'Pending' || invite.status === 'Payment Pending')
+    );
+    if (
+      (opening.playersJoined ?? (opening.filledByPlayerId ? 1 : 0)) + openingInvites.length >=
+      Math.max(1, opening.playersNeeded ?? 1)
+    ) {
+      return res.status(409).json({ error: 'All spots for this roster opening are awaiting a response.' });
+    }
     const roster = db.players.filter((player) => player.teamId === team.id);
-    const evaluation = evaluateTeamRosterAddition(team, league, roster, playerGender);
+    const pendingTeamInvites = db.teamInvites.filter(
+      (invite) =>
+        invite.teamId === team.id &&
+        (invite.source === 'open-roster' || invite.source === 'open-roster-application') &&
+        (invite.status === 'Pending' || invite.status === 'Payment Pending')
+    );
+    const rosterTemplate = roster[0];
+    const simulatedRoster = [
+      ...roster,
+      ...(rosterTemplate
+        ? pendingTeamInvites.map((invite, index) => ({
+            ...rosterTemplate,
+            id: `pending-roster-application-${index}`,
+            gender: invite.invitedGender,
+          }))
+        : []),
+    ];
+    const evaluation = evaluateTeamRosterAddition(team, league, simulatedRoster, playerGender);
     if (!evaluation.allowed) {
       if (evaluation.reason.startsWith('Team roster is full')) {
         opening.status = 'Closed';
@@ -4536,20 +4591,111 @@ export async function createApp() {
       }
       return res.status(400).json({ error: evaluation.reason });
     }
-    const paid = opening.fee === 0 || paymentProcessed === true;
-    if (!paid) {
-      return res.status(402).json({ error: `The standard solo entry fee of $${opening.fee} is required.` });
+    const rosterCap = Math.min(team.rosterLimit || league.rosterMaxCap, league.rosterMaxCap || 22);
+    if (simulatedRoster.length >= rosterCap) {
+      return res.status(409).json({ error: 'The team roster has no available spots.' });
+    }
+    const application: TeamInvite = {
+      id: uid('app'),
+      teamId: team.id,
+      teamName: team.name,
+      leagueId: league.id,
+      leagueName: league.name,
+      invitedPlayerId: existingPlayer?.id,
+      applicantPlayerId: existingPlayer?.id,
+      invitedName: name.trim(),
+      invitedEmail: identity.email,
+      invitedGender: playerGender,
+      position: position || opening.position,
+      isPaidInFullFreeJoin: true,
+      status: 'Pending',
+      createdAt: new Date().toISOString(),
+      source: 'open-roster-application',
+      rosterOpeningId: opening.id,
+      waiverSignatureName: waiverSignatureName.trim(),
+      feeDue: 0,
+    };
+    db.teamInvites.unshift(application);
+    saveDatabase(db);
+    res.json({ db, application });
+  });
+
+  app.post('/api/roster-applications/:id/respond', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const application = db.teamInvites.find(
+      (entry) => entry.id === req.params.id && entry.source === 'open-roster-application'
+    );
+    if (!application) return res.status(404).json({ error: 'Roster application not found.' });
+    if (application.status !== 'Pending') {
+      return res.status(409).json({ error: 'This roster application has already been processed.' });
+    }
+    const team = db.teams.find((entry) => entry.id === application.teamId);
+    const league = db.leagues.find((entry) => entry.id === application.leagueId);
+    const opening = (db.rosterOpenings || []).find(
+      (entry) => entry.id === application.rosterOpeningId && entry.teamId === application.teamId
+    );
+    if (!team || !league || !opening) {
+      return res.status(404).json({ error: 'Team, league, or roster opening not found.' });
+    }
+    const captain = db.players.find(
+      (player) =>
+        player.teamId === team.id &&
+        player.isCaptain &&
+        player.email.trim().toLowerCase() === identity.email
+    );
+    if (!captain) {
+      return res.status(403).json({ error: 'Only this team’s verified captain can review roster applications.' });
+    }
+    const { decision } = req.body as { decision: 'accept' | 'decline' };
+    if (decision !== 'accept' && decision !== 'decline') {
+      return res.status(400).json({ error: 'Choose whether to accept or decline this application.' });
+    }
+    if (decision === 'decline') {
+      application.status = 'Declined';
+      saveDatabase(db);
+      return res.json({ db });
+    }
+    if (
+      opening.status !== 'Open' ||
+      opening.fee > 0 ||
+      remainingTeamGames(team.id, league.id) < 4
+    ) {
+      return res.status(409).json({ error: 'This roster opening is no longer available for approval.' });
+    }
+    const player = application.applicantPlayerId
+      ? db.players.find((entry) => entry.id === application.applicantPlayerId)
+      : db.players.find(
+          (entry) =>
+            entry.leagueId === league.id &&
+            entry.email.trim().toLowerCase() === application.invitedEmail?.trim().toLowerCase()
+        );
+    if (player && player.teamId !== team.id && !player.isFreeAgent) {
+      return res.status(409).json({ error: 'The applicant joined another team and must use the transfer process.' });
+    }
+    if (player?.activeLoanId) {
+      return res.status(409).json({ error: 'The applicant is on an active loan and cannot join this team yet.' });
+    }
+    const roster = db.players.filter((entry) => entry.teamId === team.id);
+    const evaluation = evaluateTeamRosterAddition(team, league, roster, application.invitedGender);
+    if (!evaluation.allowed) {
+      return res.status(409).json({ error: evaluation.reason });
+    }
+    const rosterCap = Math.min(team.rosterLimit || league.rosterMaxCap, league.rosterMaxCap || 22);
+    if (roster.length >= rosterCap) {
+      return res.status(409).json({ error: 'The team roster has no available spots.' });
     }
 
     const now = new Date().toISOString();
-    const player: Player = {
+    const previousTeam = player ? db.teams.find((entry) => entry.id === player.teamId) : undefined;
+    const joiningPlayer: Player = player || {
       id: uid('pl'),
-      name: name.trim(),
-      email: email.trim(),
+      name: application.invitedName,
+      email: application.invitedEmail || '',
       teamId: team.id,
       leagueId: league.id,
-      position: position || opening.position,
-      gender: playerGender,
+      position: application.position,
+      gender: application.invitedGender,
       jerseyNumber: roster.length + 1,
       skillRating: league.skillLevel,
       isCaptain: false,
@@ -4569,30 +4715,48 @@ export async function createApp() {
       activeLoanId: null,
       waiverSigned: true,
       waiverSignedAt: now,
-      waiverSignatureName: waiverSignatureName.trim(),
-      registrationPaidAmount: opening.fee,
+      waiverSignatureName: application.waiverSignatureName || application.invitedName,
+      registrationPaidAmount: 0,
       registrationStatus: 'Complete',
       registrationCompletedAt: now,
     };
-    db.players.push(player);
+    if (!player) db.players.push(joiningPlayer);
+    joiningPlayer.teamId = team.id;
+    joiningPlayer.leagueId = league.id;
+    joiningPlayer.isFreeAgent = false;
+    joiningPlayer.isCaptain = false;
+    joiningPlayer.isViceCaptain = false;
+    joiningPlayer.joinedTeamAt = now;
+    joiningPlayer.lastMarketActionAt = now;
+    joiningPlayer.marketListing = null;
+    joiningPlayer.waiverSigned = true;
+    joiningPlayer.waiverSignedAt = now;
+    joiningPlayer.waiverSignatureName = application.waiverSignatureName || application.invitedName;
+    joiningPlayer.registrationStatus = 'Complete';
+    joiningPlayer.registrationCompletedAt = now;
+    joiningPlayer.registrationPaidAmount = 0;
+    joiningPlayer.jerseyNumber = roster.length + 1;
+
+    if (previousTeam && previousTeam.id !== team.id) markTeamRosterChanged(previousTeam, now);
     markTeamRosterChanged(team, now);
     setTeamConfirmation(team, league);
     opening.playersJoined = (opening.playersJoined ?? (opening.filledByPlayerId ? 1 : 0)) + 1;
-    opening.filledPlayerIds = [...(opening.filledPlayerIds || []), player.id];
+    opening.filledPlayerIds = [...(opening.filledPlayerIds || []), joiningPlayer.id];
     opening.status =
       opening.playersJoined >= Math.max(1, opening.playersNeeded ?? 1) ? 'Filled' : 'Open';
     opening.filledByPlayerId = opening.filledPlayerIds[0];
-    team.leagueCreditBalance = (team.leagueCreditBalance || 0) + opening.fee;
+    application.invitedPlayerId = joiningPlayer.id;
+    application.status = 'Accepted';
     db.doneDeals.unshift({
       id: uid('dd'),
       leagueId: league.id,
       kind: 'free_agent',
-      summary: `${player.name} joined ${team.name} as a replacement`,
-      details: `Replacement registration · $${opening.fee} standard solo fee paid`,
+      summary: `${joiningPlayer.name} joined ${team.name} as a replacement`,
+      details: 'Player application approved by the team captain.',
       timestamp: now,
     });
     saveDatabase(db);
-    res.json(db);
+    res.json({ db });
   });
 
   app.post('/api/teams/:id/captain-contribution', (req, res) => {
@@ -4757,30 +4921,38 @@ export async function createApp() {
     res.json(db);
   });
 
-  app.post('/api/teams/:id/market-listing', (req, res) => {
+  app.post('/api/teams/:id/market-listing', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
     const team = db.teams.find((entry) => entry.id === req.params.id);
     if (!team) return res.status(404).json({ error: 'Team not found.' });
-    const { action, playerId, positionNeeded, positionOffered, availabilityNotes } = req.body as {
+    const { action, playerId, positionNeeded } = req.body as {
       action: 'list' | 'unlist';
       playerId: string;
       positionNeeded?: Player['position'];
-      positionOffered?: Player['position'];
-      availabilityNotes?: string;
     };
+    if (action !== 'list' && action !== 'unlist') {
+      return res.status(400).json({ error: 'Choose whether to post or remove the team position need.' });
+    }
     const captain = db.players.find(
-      (player) => player.id === playerId && player.teamId === team.id && player.isCaptain
+      (player) =>
+        player.id === playerId &&
+        player.teamId === team.id &&
+        player.isCaptain &&
+        player.email.trim().toLowerCase() === identity.email
     );
-    if (!captain) return res.status(403).json({ error: 'Only this team’s captain can manage its transfer listing.' });
+    if (!captain) return res.status(403).json({ error: 'Only this team’s verified captain can post its position need.' });
     if (action === 'unlist') {
       team.teamMarketListing = null;
     } else {
-      if (!positionNeeded || !positionOffered) {
-        return res.status(400).json({ error: 'Choose both the position needed and position offered.' });
+      const requestedPosition = (['GK', 'DEF', 'MID', 'FWD'] as Player['position'][]).find(
+        (position) => position === positionNeeded
+      );
+      if (!requestedPosition) {
+        return res.status(400).json({ error: 'Choose the position your team needs.' });
       }
       team.teamMarketListing = {
-        positionNeeded,
-        positionOffered,
-        availabilityNotes: String(availabilityNotes || '').trim().slice(0, 300),
+        positionNeeded: requestedPosition,
         listedAt: new Date().toISOString(),
       };
     }
@@ -4859,15 +5031,27 @@ export async function createApp() {
     res.json({ db, invite });
   });
 
-  app.post('/api/invites/:id/respond', (req, res) => {
+  app.post('/api/invites/:id/respond', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
     const invite = db.teamInvites.find((i) => i.id === req.params.id);
     if (!invite) return res.status(404).json({ error: 'Invite not found' });
-    if (invite.source === 'program-registration' || invite.source === 'open-roster') {
+    if (
+      invite.source === 'program-registration' ||
+      invite.source === 'open-roster' ||
+      invite.source === 'open-roster-application'
+    ) {
       return res.status(403).json({ error: 'Use the verified registration invitation flow.' });
     }
     if (invite.status !== 'Pending') return res.status(400).json({ error: 'Invite already processed' });
+    if (invite.invitedEmail?.trim().toLowerCase() !== identity.email) {
+      return res.status(403).json({ error: 'Only the invited player can accept or decline this invitation.' });
+    }
 
     const { decision } = req.body as { decision: 'Accepted' | 'Declined' };
+    if (decision !== 'Accepted' && decision !== 'Declined') {
+      return res.status(400).json({ error: 'Choose whether to accept or decline the invitation.' });
+    }
     if (decision === 'Declined') {
       invite.status = 'Declined';
       saveDatabase(db);
@@ -5074,9 +5258,15 @@ export async function createApp() {
   });
 
   // Market Self-Listing
-  app.post('/api/players/:id/market-listing', (req, res) => {
-    const player = db.players.find((p) => p.id === req.params.id);
-    if (!player) return res.status(404).json({ error: 'Player not found' });
+  app.post('/api/players/:id/market-listing', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const player = db.players.find(
+      (entry) =>
+        entry.id === req.params.id &&
+        entry.email.trim().toLowerCase() === identity.email
+    );
+    if (!player) return res.status(403).json({ error: 'You can only manage your own transfer listing.' });
 
     const { action, mode, preferredPosition, availabilityNotes } = req.body as {
       action: 'list' | 'unlist';
@@ -5084,6 +5274,9 @@ export async function createApp() {
       preferredPosition?: Player['position'];
       availabilityNotes?: string;
     };
+    if (action !== 'list' && action !== 'unlist') {
+      return res.status(400).json({ error: 'Choose whether to list or unlist your player profile.' });
+    }
 
     if (action === 'unlist') {
       player.marketListing = null;
@@ -5103,10 +5296,23 @@ export async function createApp() {
       });
     }
 
+    const listingMode =
+      mode === undefined
+        ? 'Both'
+        : (['Swap Transfer', '4-Game Loan', 'Both'] as const).find(
+            (candidate) => candidate === mode
+          );
+    if (!listingMode) return res.status(400).json({ error: 'Choose a valid transfer listing type.' });
+    const listingPosition = (['GK', 'DEF', 'MID', 'FWD'] as Player['position'][]).find(
+      (position) => position === preferredPosition
+    );
     player.marketListing = {
-      mode: mode || 'Both',
-      preferredPosition: preferredPosition || player.position,
-      availabilityNotes: availabilityNotes || 'Available for league fixtures.',
+      mode: listingMode,
+      preferredPosition: listingPosition || player.position,
+      availabilityNotes:
+        typeof availabilityNotes === 'string' && availabilityNotes.trim()
+          ? availabilityNotes.trim().slice(0, 300)
+          : 'Available for league fixtures.',
       listedAt: new Date().toISOString(),
     };
     saveDatabase(db);
@@ -5114,7 +5320,9 @@ export async function createApp() {
   });
 
   // 1-for-1 Swap Transfer
-  app.post('/api/transfers/swap', (req, res) => {
+  app.post('/api/transfers/swap', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
     const {
       leagueId,
       initiatedByPlayerId,
@@ -5161,8 +5369,19 @@ export async function createApp() {
     const offeredPlayer = db.players.find((p) => p.id === offeredPlayerId && p.teamId === fromTeamId);
     const requestedPlayer = db.players.find((p) => p.id === requestedPlayerId && p.teamId === toTeamId);
 
-    if (!initiator || initiator.teamId !== fromTeamId || !fromTeam || !toTeam || !offeredPlayer || !requestedPlayer) {
+    if (
+      !initiator ||
+      initiator.email.trim().toLowerCase() !== identity.email ||
+      initiator.teamId !== fromTeamId ||
+      !fromTeam ||
+      !toTeam ||
+      !offeredPlayer ||
+      !requestedPlayer
+    ) {
       return res.status(400).json({ error: 'Both teams and both swapped players must be valid (1-for-1 Swap required).' });
+    }
+    if (initiator.id !== offeredPlayer.id) {
+      return res.status(403).json({ error: 'A player can only propose a swap for themselves.' });
     }
     if (offeredPlayer.activeLoanId || requestedPlayer.activeLoanId) {
       return res.status(400).json({ error: 'Players currently on an active loan cannot be permanently swapped.' });
@@ -5216,7 +5435,9 @@ export async function createApp() {
   });
 
   // 4-Game Loan
-  app.post('/api/transfers/loan', (req, res) => {
+  app.post('/api/transfers/loan', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
     const {
       leagueId,
       initiatedByPlayerId,
@@ -5273,6 +5494,9 @@ export async function createApp() {
     const lendingTeam = db.teams.find((t) => t.id === lendingTeamId);
     if (!initiator || !borrowingTeam || !lendingTeam) {
       return res.status(400).json({ error: 'Invalid team or initiator.' });
+    }
+    if (initiator.email.trim().toLowerCase() !== identity.email) {
+      return res.status(403).json({ error: 'You can only propose a loan as yourself.' });
     }
     if (initiator.teamId !== borrowingTeamId) {
       return res.status(403).json({ error: 'Only a member of the borrowing team can initiate this loan.' });
@@ -5354,13 +5578,41 @@ export async function createApp() {
     res.json(db);
   });
 
-  app.post('/api/transfers/:id/approve', (req, res) => {
+  app.post('/api/transfers/:id/approve', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
     const tr = db.transfers.find((t) => t.id === req.params.id);
     if (!tr) return res.status(404).json({ error: 'Request not found' });
     if (tr.status !== 'Pending') return res.status(400).json({ error: 'Request is no longer pending' });
 
     const league = db.leagues.find((l) => l.id === tr.leagueId);
     const { role, playerId } = req.body as { role: string; playerId?: string };
+    const actor = db.players.find(
+      (player) =>
+        player.leagueId === tr.leagueId &&
+        player.email.trim().toLowerCase() === identity.email
+    );
+    const isAdmin = identity.role === 'admin';
+    const allowed =
+      role === 'admin'
+        ? isAdmin
+        : tr.kind === 'swap'
+          ? Boolean(
+              actor &&
+                ((role === 'requestingCaptain' && actor.teamId === tr.fromTeamId && actor.isCaptain) ||
+                  (role === 'targetCaptain' && actor.teamId === tr.toTeamId && actor.isCaptain) ||
+                  (role === 'offeredPlayer' && actor.id === tr.offeredPlayerId) ||
+                  (role === 'requestedPlayer' && actor.id === tr.requestedPlayerId))
+            )
+          : Boolean(
+              actor &&
+                ((role === 'borrowingCaptain' && actor.teamId === tr.borrowingTeamId && actor.isCaptain) ||
+                  (role === 'lendingCaptain' && actor.teamId === tr.lendingTeamId && actor.isCaptain) ||
+                  (role === 'player' && playerId === actor.id && tr.loanPlayerIds?.includes(actor.id)))
+            );
+    if (!allowed) {
+      return res.status(403).json({ error: 'Only the verified player, team captain, or league admin for this approval can approve it.' });
+    }
 
     if (tr.kind === 'swap' && tr.swapApprovals) {
       if (role === 'requestingCaptain') tr.swapApprovals.requestingCaptain = true;
@@ -5450,9 +5702,34 @@ export async function createApp() {
     res.json(db);
   });
 
-  app.post('/api/transfers/:id/reject', (req, res) => {
+  app.post('/api/transfers/:id/reject', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
     const tr = db.transfers.find((t) => t.id === req.params.id);
     if (!tr) return res.status(404).json({ error: 'Request not found' });
+    const actor = db.players.find(
+      (player) =>
+        player.leagueId === tr.leagueId &&
+        player.email.trim().toLowerCase() === identity.email
+    );
+    const involvedTeamIds =
+      tr.kind === 'swap'
+        ? [tr.fromTeamId, tr.toTeamId]
+        : [tr.borrowingTeamId, tr.lendingTeamId];
+    const involvedPlayerIds =
+      tr.kind === 'swap'
+        ? [tr.offeredPlayerId, tr.requestedPlayerId]
+        : tr.loanPlayerIds || [];
+    const isInvolved = Boolean(
+      actor &&
+        (actor.id === tr.initiatedByPlayerId ||
+          involvedPlayerIds.includes(actor.id) ||
+          (actor.isCaptain && involvedTeamIds.includes(actor.teamId)))
+    );
+    if (identity.role !== 'admin' && !isInvolved) {
+      return res.status(403).json({ error: 'Only a participant, team captain, or league admin can reject this request.' });
+    }
+    if (tr.status !== 'Pending') return res.status(400).json({ error: 'Request is no longer pending' });
     tr.status = 'Rejected';
     saveDatabase(db);
     res.json(db);
