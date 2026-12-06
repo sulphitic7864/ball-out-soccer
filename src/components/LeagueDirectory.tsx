@@ -418,11 +418,11 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
       <section id="programs" className="order-first mx-auto w-full max-w-7xl px-4 sm:px-6 space-y-6 scroll-mt-24">
         <div className="flex flex-col gap-4 border-b border-white/10 pb-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h2 className="font-display text-3xl font-bold text-white tracking-tight">
-              Explore &amp; Play
+            <h2 className="font-display text-2xl font-bold leading-tight text-white tracking-tight sm:text-3xl">
+              Ball Out Soccer: Changing the Game for Everyone.
             </h2>
-            <p className="mt-1 text-sm text-slate-400">
-              Find your next league or tournament.
+            <p className="mt-2 max-w-3xl text-sm leading-relaxed text-slate-400">
+              New Men&apos;s, Women&apos;s &amp; Co-Ed leagues loading now. Join as a full squad or free agent, play for cash prizes, and let&apos;s make soccer fun again.
             </p>
             <div className="mt-2 inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#111821] px-3 py-1.5">
               <span className="text-[11px] text-slate-400">Leagues &amp; Tournaments</span>
