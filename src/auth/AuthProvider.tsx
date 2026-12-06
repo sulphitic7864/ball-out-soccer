@@ -14,6 +14,7 @@ interface AuthState {
   signIn: (email: string, password: string) => Promise<AuthUser>;
   signOut: () => Promise<void>;
   openSignIn: () => void;
+  openPasswordReset: (email?: string) => void;
   openRegister: () => void;
 }
 
@@ -49,6 +50,7 @@ const AuthContext = createContext<AuthState>({
   },
   signOut: async () => undefined,
   openSignIn: () => undefined,
+  openPasswordReset: () => undefined,
   openRegister: () => undefined,
 });
 
@@ -151,6 +153,20 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
 
   const openRegister = useCallback(() => {
     setDialogMode('register');
+    setPasswordVisible(false);
+    setResetCode('');
+    setResetToken('');
+    setConfirmPassword('');
+    setConfirmPasswordVisible(false);
+    setMessage('');
+    setError('');
+    setDialogOpen(true);
+  }, []);
+
+  const openPasswordReset = useCallback((recoveryEmail = '') => {
+    setDialogMode('forgot-password');
+    setEmail(recoveryEmail.trim());
+    setPassword('');
     setPasswordVisible(false);
     setResetCode('');
     setResetToken('');
@@ -350,6 +366,7 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
     signIn,
     signOut,
     openSignIn,
+    openPasswordReset,
     openRegister,
   };
 

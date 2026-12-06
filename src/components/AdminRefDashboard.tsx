@@ -475,13 +475,22 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
             </button>
           </form>
 
-          <a
-            href="/"
-            className="inline-flex items-center gap-2 text-xs font-semibold text-slate-400 hover:text-white"
-          >
-            <ExternalLink className="h-3.5 w-3.5" />
-            Return to public website
-          </a>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <a
+              href="/"
+              className="inline-flex items-center gap-2 text-xs font-semibold text-slate-400 hover:text-white"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              Return to public website
+            </a>
+            <button
+              type="button"
+              onClick={() => account.openPasswordReset(adminEmail)}
+              className="text-sm text-slate-400 hover:text-white cursor-pointer"
+            >
+              Forget Password
+            </button>
+          </div>
         </div>
       </div>
     );

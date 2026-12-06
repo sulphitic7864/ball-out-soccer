@@ -59,7 +59,7 @@ Administrators can set tournament capacity, entry prices, phases, and any knocko
 Team registration, paid roster invitations, and season-balance collection use the database accounts, SMTP, and Stripe. Copy the placeholders from `.env.example` into your local environment or Hosting.com app settings; never commit live credentials.
 
 - Set the SMTP variables to deliver account verification codes and team invitations. The sender address should match an authenticated mailbox; for Gmail, use the same address as `SMTP_USER`.
-- Password recovery is available from the sign-in dialog. Users verify the emailed reset code before setting and confirming a new password. Codes expire after 15 minutes and allow five attempts; local development can use the code printed in the server terminal when `LOCAL_EMAIL_VERIFICATION_FALLBACK` is enabled.
+- Password recovery is available from the public and admin sign-in screens. Users and administrators verify the emailed reset code before setting and confirming a new password. Codes expire after 15 minutes and allow five attempts; local development can use the code printed in the server terminal when `LOCAL_EMAIL_VERIFICATION_FALLBACK` is enabled.
 - Set `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, and `STRIPE_CURRENCY`. Register `https://YOUR_DOMAIN/api/webhooks/stripe` in Stripe and subscribe to `checkout.session.completed`.
 - Set `APP_URL` to the canonical deployed URL.
 
