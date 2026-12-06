@@ -6798,6 +6798,39 @@ export async function createApp() {
     res.json(db);
   });
 
+  app.post('/api/clubhouse/team-chat/:id/reply', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const { senderId, text } = req.body as {
+      senderId?: string;
+      text?: unknown;
+    };
+    const message = db.teamMessages.find((entry) => entry.id === req.params.id);
+    if (!message) return res.status(404).json({ error: 'Team message not found.' });
+    const sender = db.players.find(
+      (entry) =>
+        entry.id === senderId &&
+        entry.teamId === message.teamId &&
+        entry.email.trim().toLowerCase() === identity.email
+    );
+    if (!sender) {
+      return res.status(403).json({ error: 'You can only reply as yourself in your team.' });
+    }
+    if (typeof text !== 'string' || !text.trim() || text.trim().length > 500) {
+      return res.status(400).json({ error: 'Write a reply of 1–500 characters.' });
+    }
+    message.replies = message.replies || [];
+    message.replies.push({
+      id: uid('tmsg_reply'),
+      senderId: sender.id,
+      senderName: sender.name,
+      text: text.trim(),
+      timestamp: new Date().toISOString(),
+    });
+    saveDatabase(db);
+    res.json(db);
+  });
+
   app.post('/api/clubhouse/dm', async (req, res) => {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;

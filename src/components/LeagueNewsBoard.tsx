@@ -31,6 +31,7 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
   const imageInputRef = useRef<HTMLInputElement>(null);
   const [pollOptions, setPollOptions] = useState(DEFAULT_POLL_OPTIONS);
   const [comments, setComments] = useState<Record<string, string>>({});
+  const [replyingToPostId, setReplyingToPostId] = useState('');
   const [feedback, setFeedback] = useState('');
   const league = db.leagues.find((entry) => entry.id === leagueId);
   const globalBoard = isGlobalBoard || !league;
@@ -452,7 +453,21 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
                       <span className="text-slate-200">{comment.text}</span>
                     </div>
                   ))}
-                  {canParticipate && <form
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!canParticipate) {
+                        auth.openSignIn();
+                        return;
+                      }
+                      setReplyingToPostId((current) => current === post.id ? '' : post.id);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:border-emerald-400/40 hover:text-white"
+                  >
+                    <MessageSquare className="h-3.5 w-3.5" />
+                    Reply{post.comments.length > 0 ? ` (${post.comments.length})` : ''}
+                  </button>
+                  {canParticipate && replyingToPostId === post.id && <form
                     onSubmit={async (event) => {
                       event.preventDefault();
                       const comment = comments[post.id]?.trim();

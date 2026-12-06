@@ -441,6 +441,13 @@ export interface TeamChatMessage {
   senderName: string;
   text: string;
   timestamp: string;
+  replies?: {
+    id: string;
+    senderId: string;
+    senderName: string;
+    text: string;
+    timestamp: string;
+  }[];
 }
 
 export interface DirectMessage {

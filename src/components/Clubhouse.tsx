@@ -80,6 +80,8 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
 
   // Locker Room states
   const [teamMsgText, setTeamMsgText] = useState('');
+  const [teamReplyText, setTeamReplyText] = useState('');
+  const [replyingToTeamMessageId, setReplyingToTeamMessageId] = useState('');
   const [dmTargetId, setDmTargetId] = useState('');
   const [dmText, setDmText] = useState('');
   const [pollQuestion, setPollQuestion] = useState('');
@@ -444,6 +446,23 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
       setStatusFeedback('');
     } catch (error) {
       setStatusFeedback(error instanceof Error ? error.message : 'Unable to send your message.');
+    }
+  };
+
+  const handleReplyToTeamMessage = async (e: React.FormEvent, messageId: string) => {
+    e.preventDefault();
+    if (!teamReplyText.trim()) return;
+    try {
+      const data = await postAuthenticatedMessage(`/api/clubhouse/team-chat/${messageId}/reply`, {
+        teamId: team.id,
+        senderId: actingPlayer.id,
+        text: teamReplyText,
+      });
+      onDatabaseUpdate(data);
+      setTeamReplyText('');
+      setStatusFeedback('');
+    } catch (error) {
+      setStatusFeedback(error instanceof Error ? error.message : 'Unable to send your reply.');
     }
   };
 
@@ -1021,6 +1040,49 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                       </span>
                     </div>
                     <p className="text-xs text-slate-100 mt-1">{m.text}</p>
+                    {m.replies?.map((reply) => (
+                      <div key={reply.id} className="ml-4 mt-2 rounded-lg border-l-2 border-emerald-400/40 bg-[#111821] px-3 py-2">
+                        <div className="flex items-center justify-between text-[10px] text-slate-500">
+                          <span className="font-semibold text-emerald-300">{reply.senderName}</span>
+                          <span>{new Date(reply.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                        </div>
+                        <p className="mt-1 text-xs text-slate-200">{reply.text}</p>
+                      </div>
+                    ))}
+                    <div className="mt-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReplyingToTeamMessageId((current) => current === m.id ? '' : m.id);
+                          setTeamReplyText('');
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1 text-[11px] font-semibold text-slate-300 hover:border-emerald-400/40 hover:text-white"
+                      >
+                        <MessageSquare className="h-3 w-3" />
+                        Reply{m.replies?.length ? ` (${m.replies.length})` : ''}
+                      </button>
+                      {replyingToTeamMessageId === m.id && (
+                        <form onSubmit={(event) => void handleReplyToTeamMessage(event, m.id)} className="mt-2 flex gap-2">
+                          <input
+                            type="text"
+                            required
+                            maxLength={500}
+                            aria-label={`Reply to ${m.senderName}'s message`}
+                            placeholder={`Reply to ${m.senderName}…`}
+                            value={teamReplyText}
+                            onChange={(event) => setTeamReplyText(event.target.value)}
+                            className="min-w-0 flex-1 rounded-lg border border-white/15 bg-[#111821] px-3 py-2 text-xs text-white"
+                          />
+                          <button
+                            type="submit"
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-3 py-2 text-xs font-semibold text-slate-950"
+                          >
+                            <Send className="h-3 w-3" />
+                            Reply
+                          </button>
+                        </form>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
