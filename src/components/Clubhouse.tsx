@@ -62,6 +62,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
 }) => {
   const auth = useAppAuth();
   const [subTab, setSubTab] = useState(initialSubTab);
+  const [previewLeagueId, setPreviewLeagueId] = useState(db.leagues[0]?.id || '');
   const [copied, setCopied] = useState(false);
   const [inviteName, setInviteName] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
@@ -134,8 +135,14 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
   );
 
   useEffect(() => {
-    if (subTab === 'studio' && !isActingRosterCaptain) setSubTab('locker');
-  }, [isActingRosterCaptain, subTab]);
+    if (!db.leagues.some((entry) => entry.id === previewLeagueId)) {
+      setPreviewLeagueId(db.leagues[0]?.id || '');
+    }
+  }, [db.leagues, previewLeagueId]);
+
+  useEffect(() => {
+    if (team && subTab === 'studio' && !isActingRosterCaptain) setSubTab('locker');
+  }, [isActingRosterCaptain, subTab, team]);
 
   if (!auth.isLoaded) {
     return (
@@ -148,26 +155,90 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
   }
 
   if (!team || !league || !actingPlayer) {
+    const previewTabs = [
+      { id: 'locker' as const, label: 'Locker Room & RSVP', detail: 'Team chat, match RSVP, polls, and matchday updates.' },
+      { id: 'press' as const, label: 'Post-Match Press', detail: 'Share match reports, reactions, and player highlights.' },
+      { id: 'honors' as const, label: 'Board & Badges', detail: 'View team achievements, honors, and badges.' },
+      { id: 'opponent' as const, label: 'Opponent Match Lobby', detail: 'Connect with the opposing team around an upcoming match.' },
+      { id: 'rides' as const, label: 'Ride Hub', detail: 'Coordinate rides and pickup plans for matchday.' },
+      { id: 'roster' as const, label: 'Team Roster & Fees', detail: 'Manage your roster, invitations, and team fees.' },
+      { id: 'studio' as const, label: 'Team Studio & QR', detail: 'Customize your team space and share its QR code.' },
+    ];
+    const selectedPreviewTab = previewTabs.find((tab) => tab.id === subTab) || previewTabs[0];
+    const previewLeague = db.leagues.find((entry) => entry.id === previewLeagueId);
     return (
-      <div className="mx-auto max-w-3xl px-4 py-16">
+      <div className="mx-auto max-w-7xl space-y-5 px-4 py-8 pb-24 sm:px-6">
+        <header className="rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wide text-emerald-400">Team Hub</p>
+              <h1 className="mt-1 font-display text-3xl font-bold text-white">Your Clubhouse</h1>
+              <p className="mt-2 max-w-2xl text-sm text-slate-400">
+                Explore the team features. Register for a league and join a team to unlock them.
+              </p>
+            </div>
+            {db.leagues.length > 0 && (
+              <label className="text-xs font-semibold text-slate-300">
+                Choose a league
+                <select
+                  aria-label="Choose a league to register for"
+                  value={previewLeagueId}
+                  onChange={(event) => setPreviewLeagueId(event.target.value)}
+                  className="mt-1 block min-h-10 min-w-56 rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white"
+                >
+                  {db.leagues.map((entry) => (
+                    <option key={entry.id} value={entry.id}>{entry.name}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+          <nav className="scrollbar-hidden mt-5 flex items-center gap-2 overflow-x-auto border-t border-white/10 pt-4" aria-label="Clubhouse Features">
+            {previewTabs.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                aria-pressed={subTab === tab.id}
+                onClick={() => setSubTab(tab.id)}
+                className={`min-h-[40px] shrink-0 rounded-lg px-3.5 py-2 text-xs font-semibold cursor-pointer ${
+                  subTab === tab.id
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'border border-white/10 bg-[#090D12] text-slate-300 hover:text-white'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </nav>
+        </header>
+
         <section className="rounded-2xl border border-white/10 bg-[#111821] p-8 text-center sm:p-10">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-400">
             <Shield className="h-6 w-6" />
           </div>
-          <h1 className="mt-5 font-display text-3xl font-bold text-white">Your Clubhouse</h1>
-          <p className="mx-auto mt-3 max-w-lg text-sm leading-relaxed text-slate-400">
-            {auth.isSignedIn
-              ? 'You are not on a team in a league yet. Join a league and team to access your Clubhouse.'
-              : 'Sign in with the account linked to your roster, or join a league and team to access your Clubhouse.'}
-          </p>
+          <p className="mt-4 text-xs font-semibold uppercase tracking-wide text-emerald-400">{selectedPreviewTab.label}</p>
+          <h2 className="mt-2 font-display text-2xl font-bold text-white">
+            {previewLeague ? `Register for ${previewLeague.name} to unlock this feature` : 'Register for a league to unlock this feature'}
+          </h2>
+          <p className="mx-auto mt-3 max-w-lg text-sm leading-relaxed text-slate-400">{selectedPreviewTab.detail}</p>
           <div className="mt-6 flex flex-wrap justify-center gap-3">
-            <button
-              type="button"
-              onClick={onBrowseLeagues}
-              className="min-h-[42px] rounded-lg bg-emerald-500 px-5 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
-            >
-              Browse Leagues
-            </button>
+            {previewLeague ? (
+              <button
+                type="button"
+                onClick={() => onOpenRegister(previewLeague.id, 'team')}
+                className="min-h-[42px] rounded-lg bg-emerald-500 px-5 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
+              >
+                Register for a League
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onBrowseLeagues}
+                className="min-h-[42px] rounded-lg bg-emerald-500 px-5 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
+              >
+                Browse Leagues
+              </button>
+            )}
             {!auth.isSignedIn && (
               <button
                 type="button"

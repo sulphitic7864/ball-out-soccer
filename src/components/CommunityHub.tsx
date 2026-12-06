@@ -11,6 +11,7 @@ interface CommunityHubProps {
   db: LeagueDatabase;
   onDatabaseUpdate: (db: LeagueDatabase) => void;
   onBrowseLeagues: () => void;
+  onOpenRegister: (leagueId: string, mode?: 'team' | 'split' | 'solo' | 'waitlist') => void;
   onOpenMarket: (tab: 'deals', leagueId: string) => void;
   initialSection?: CommunitySection;
 }
@@ -28,6 +29,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   db,
   onDatabaseUpdate,
   onBrowseLeagues,
+  onOpenRegister,
   onOpenMarket,
   initialSection = 'chat',
 }) => {
@@ -59,6 +61,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   const [busy, setBusy] = useState(false);
 
   const league = db.leagues.find((entry) => entry.id === leagueId);
+  const sectionInfo = sections.find((entry) => entry.id === section);
   const leaguePlayers = useMemo(
     () => db.players.filter((player) => player.leagueId === league?.id),
     [db.players, league?.id]
@@ -474,20 +477,30 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
         </p>
       )}
 
-      {!league ? (
-        <section className="rounded-2xl border border-white/10 bg-[#111821] p-8 text-center">
-          <Users className="mx-auto h-9 w-9 text-emerald-400" />
-          <h2 className="mt-3 font-display text-xl font-bold text-white">Community features are ready</h2>
-          <p className="mx-auto mt-2 max-w-lg text-sm text-slate-400">
-            Browse leagues to join a community. These features remain available here even before a league is selected.
-          </p>
-          <button
-            type="button"
-            onClick={onBrowseLeagues}
-            className="mt-5 rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 cursor-pointer"
-          >
-            Browse Leagues
-          </button>
+      {!league || !player ? (
+        <section className="rounded-2xl border border-white/10 bg-[#111821] p-6 sm:p-8">
+          <div className="mx-auto max-w-xl text-center">
+            <Users className="mx-auto h-9 w-9 text-emerald-400" />
+            <p className="mt-3 text-xs font-semibold uppercase tracking-wide text-emerald-400">
+              {sectionInfo?.label || 'Community'}
+            </p>
+            <h2 className="mt-2 font-display text-2xl font-bold text-white">
+              {league ? `Register for ${league.name} to use this feature` : 'Register for a league to join the community'}
+            </h2>
+            <p className="mx-auto mt-2 max-w-lg text-sm text-slate-400">
+              {sectionInfo?.description}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                if (league) onOpenRegister(league.id, 'team');
+                else onBrowseLeagues();
+              }}
+              className="mt-5 min-h-11 rounded-lg bg-emerald-500 px-5 py-2.5 text-sm font-bold text-slate-950 cursor-pointer"
+            >
+              {league ? 'Register for a League' : 'Browse Leagues'}
+            </button>
+          </div>
         </section>
       ) : (
         <>
