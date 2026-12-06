@@ -888,7 +888,9 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                         ? 'Female division — only Female players may register.'
                         : activeTargetLeague?.division === 'Co-Ed'
                           ? 'Co-Ed division — mixed-gender rosters follow the league caps.'
-                          : 'Choose your gender to see eligible leagues.'}
+                          : activeTargetLeague?.division === 'Any'
+                            ? 'Open division — players of any gender may register.'
+                            : 'Choose your gender to see eligible leagues.'}
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5">

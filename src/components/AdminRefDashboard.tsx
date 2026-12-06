@@ -1565,6 +1565,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                       if (selectedType === 'League') {
                         setNewLeagueType('League');
                         setNewTournamentEventFormat('standard');
+                        setNewLeagueDivision('Co-Ed');
                         setNewCompetitionStructure('league-only');
                         setNewLeagueMaxTeams(10);
                         setNewLeagueGameWeeks(15);
@@ -1818,6 +1819,9 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                       <option value="Male">Male</option>
                       <option value="Female">Female</option>
                       <option value="Co-Ed">Co-Ed</option>
+                      {newLeagueType === 'Tournament' && (
+                        <option value="Any">Any / Open to all</option>
+                      )}
                     </select>
                   </div>
                   <div>
@@ -2482,7 +2486,13 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                             <label className="block text-[10px] text-slate-400 mb-1">Event Type</label>
                             <select
                               value={String(draft.leagueType ?? 'League')}
-                              onChange={(e) => updateLeagueDraftField(lg.id, 'leagueType', e.target.value)}
+                              onChange={(e) => {
+                                const nextType = e.target.value;
+                                updateLeagueDraftField(lg.id, 'leagueType', nextType);
+                                if (nextType === 'League' && draft.division === 'Any') {
+                                  updateLeagueDraftField(lg.id, 'division', 'Co-Ed');
+                                }
+                              }}
                               className="w-full rounded-lg border border-white/15 bg-[#111821] px-3 py-1.5 text-white"
                             >
                               <option value="League">Regular League</option>
@@ -2651,6 +2661,9 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                               <option value="Male">Male</option>
                               <option value="Female">Female</option>
                               <option value="Co-Ed">Co-Ed</option>
+                              {String(draft.leagueType ?? lg.leagueType) === 'Tournament' && (
+                                <option value="Any">Any / Open to all</option>
+                              )}
                             </select>
                           </div>
                           <div>

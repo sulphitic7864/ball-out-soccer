@@ -2859,8 +2859,11 @@ export async function createApp() {
     ) {
       return res.status(400).json({ error: 'One-day event formats require the Tournament type.' });
     }
-    if (body.division !== undefined && !['Male', 'Female', 'Co-Ed'].includes(body.division)) {
+    if (body.division !== undefined && !['Male', 'Female', 'Co-Ed', 'Any'].includes(body.division)) {
       return res.status(400).json({ error: 'Choose a valid league division.' });
+    }
+    if (body.division === 'Any' && body.leagueType !== 'Tournament') {
+      return res.status(400).json({ error: 'The Any division is available for tournaments and one-day events.' });
     }
     if (body.competitionStructure !== undefined && !isCompetitionStructure(body.competitionStructure)) {
       return res.status(400).json({ error: 'Choose a valid competition structure.' });
@@ -3108,10 +3111,14 @@ export async function createApp() {
     if (body.tournamentEventDates !== undefined && !isValidTournamentEventDates(body.tournamentEventDates)) {
       return res.status(400).json({ error: 'Tournament event dates must be valid, chronological dates in YYYY-MM-DD format.' });
     }
-    if (body.division !== undefined && !['Male', 'Female', 'Co-Ed'].includes(body.division)) {
+    if (body.division !== undefined && !['Male', 'Female', 'Co-Ed', 'Any'].includes(body.division)) {
       return res.status(400).json({ error: 'Choose a valid league division.' });
     }
     const updatedDivision: LeagueDivision = body.division ?? league.division;
+    const updatedLeagueType = body.leagueType ?? league.leagueType;
+    if (updatedDivision === 'Any' && updatedLeagueType !== 'Tournament') {
+      return res.status(400).json({ error: 'The Any division is available for tournaments and one-day events.' });
+    }
     if (body.division !== undefined && body.division !== league.division) {
       const incompatiblePlayer = db.players.find(
         (player) =>

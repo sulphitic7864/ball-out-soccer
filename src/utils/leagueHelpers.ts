@@ -957,6 +957,9 @@ export function checkDivisionGenderEligibility(
   division: League['division'],
   gender?: 'Male' | 'Female' | 'Non-Binary'
 ): { allowed: boolean; reason: string } {
+  if (division === 'Any') {
+    return { allowed: true, reason: '' };
+  }
   if (division === 'Male' && gender !== 'Male') {
     return { allowed: false, reason: 'Only Male players can register for this division.' };
   }
