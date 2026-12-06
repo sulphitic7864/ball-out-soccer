@@ -36,8 +36,7 @@ interface ClubhouseProps {
   selectedTeamId: string;
   onSelectTeam: (id: string) => void;
   initialSubTab?: 'locker' | 'press' | 'honors' | 'opponent' | 'rides' | 'roster' | 'studio';
-  activePlayerId: string;
-  onSelectActivePlayer: (id: string) => void;
+  onBrowseLeagues: () => void;
   onOpenSplitJoin: (splitCode: string) => void;
   onOpenRegister: (
     leagueId: string,
@@ -54,8 +53,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
   selectedTeamId,
   onSelectTeam,
   initialSubTab = 'locker',
-  activePlayerId,
-  onSelectActivePlayer,
+  onBrowseLeagues,
   onOpenSplitJoin,
   onOpenRegister,
   onGoToMarket,
@@ -102,8 +100,15 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
 
   const [statusFeedback, setStatusFeedback] = useState('');
 
-  const team = db.teams.find((t) => t.id === selectedTeamId) || db.teams[0];
-  const league = db.leagues.find((l) => l.id === team?.leagueId) || db.leagues[0];
+  const accountEmail = auth.email?.trim().toLowerCase();
+  const userPlayers =
+    auth.isSignedIn && auth.emailVerified && accountEmail
+      ? db.players.filter((player) => player.email.trim().toLowerCase() === accountEmail)
+      : [];
+  const userTeamIds = new Set(userPlayers.map((player) => player.teamId));
+  const userTeams = db.teams.filter((entry) => userTeamIds.has(entry.id));
+  const team = userTeams.find((entry) => entry.id === selectedTeamId) || userTeams[0];
+  const league = team ? db.leagues.find((entry) => entry.id === team.leagueId) : undefined;
   const venue = db.venues.find((v) => v.id === league?.venueId);
 
   const roster = useMemo(
@@ -111,10 +116,9 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
     [db.players, team]
   );
 
-  const actingPlayer =
-    roster.find((p) => p.id === activePlayerId) ||
-    db.players.find((p) => p.id === activePlayerId) ||
-    roster[0];
+  const actingPlayer = roster.find(
+    (player) => player.email.trim().toLowerCase() === accountEmail
+  );
   const isActingRosterCaptain = Boolean(
     team &&
       actingPlayer?.teamId === team.id &&
@@ -124,20 +128,6 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
       auth.emailVerified &&
       auth.email?.trim().toLowerCase() === actingPlayer.email.trim().toLowerCase()
   );
-  const invitedPlayers = db.players.filter(
-    (player) =>
-      team &&
-      !roster.some((rosterPlayer) => rosterPlayer.id === player.id) &&
-      db.teamInvites.some(
-        (invite) =>
-          invite.status === 'Pending' &&
-          invite.teamId === team.id &&
-          (invite.invitedPlayerId === player.id ||
-            invite.invitedEmail?.trim().toLowerCase() === player.email.trim().toLowerCase())
-      )
-  );
-  const selectablePlayers = [...roster, ...invitedPlayers];
-
   const standings = useMemo(
     () => (league ? computeStandings(league.id, db.teams, db.matches) : []),
     [league, db.teams, db.matches]
@@ -147,86 +137,48 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
     if (subTab === 'studio' && !isActingRosterCaptain) setSubTab('locker');
   }, [isActingRosterCaptain, subTab]);
 
-  if (!team || !league || !actingPlayer) {
-    const firstLeague = db.leagues[0];
-    const clubhouseFeatures = [
-      { label: 'Locker Room', description: 'Team chat, match RSVP, and player awards.' },
-      { label: 'Press Room', description: 'Team news, match interviews, and league updates.' },
-      { label: 'Honors & Stats', description: 'Player records, awards, and season achievements.' },
-      { label: 'Opponent Lobby', description: 'Matchday chat and coordination with the opposing team.' },
-      { label: 'Roster & Fees', description: 'Manage teammates and team fees.' },
-    ];
+  if (!auth.isLoaded) {
     return (
-      <div className="mx-auto max-w-4xl px-4 sm:px-6 py-16">
-        <div className="rounded-2xl border border-white/10 bg-[#111821] p-8 sm:p-10 space-y-5">
-          <div className="text-center space-y-5">
+      <div className="mx-auto max-w-3xl px-4 py-16">
+        <div className="rounded-2xl border border-white/10 bg-[#111821] p-8 text-center">
+          <p className="text-sm text-slate-400">Loading your Clubhouse...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!team || !league || !actingPlayer) {
+    return (
+      <div className="mx-auto max-w-3xl px-4 py-16">
+        <section className="rounded-2xl border border-white/10 bg-[#111821] p-8 text-center sm:p-10">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-400">
             <Shield className="h-6 w-6" />
           </div>
-          <h1 className="font-display text-3xl font-bold text-white">
-            Player Team Clubhouse &amp; Hub
-          </h1>
-          <p className="text-sm text-slate-400 max-w-lg mx-auto leading-relaxed">
-            {!firstLeague
-              ? 'No active leagues are available yet. Once a league is published, players can form, join, and manage their teams right here.'
-              : 'Teams are formed directly by players in the Hub. Create a new squad, join an existing team via Split-Pay code, or enter as a Solo Free Agent to unlock team management features.'}
+          <h1 className="mt-5 font-display text-3xl font-bold text-white">Your Clubhouse</h1>
+          <p className="mx-auto mt-3 max-w-lg text-sm leading-relaxed text-slate-400">
+            {auth.isSignedIn
+              ? 'You are not on a team in a league yet. Join a league and team to access your Clubhouse.'
+              : 'Sign in with the account linked to your roster, or join a league and team to access your Clubhouse.'}
           </p>
-          {firstLeague && (
-            <div className="flex flex-wrap items-center justify-center gap-3">
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
+            <button
+              type="button"
+              onClick={onBrowseLeagues}
+              className="min-h-[42px] rounded-lg bg-emerald-500 px-5 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
+            >
+              Browse Leagues
+            </button>
+            {!auth.isSignedIn && (
               <button
                 type="button"
-                onClick={() => onOpenRegister(firstLeague.id, 'team')}
-                className="min-h-[42px] rounded-lg bg-emerald-500 px-5 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
-              >
-                Create a Team (${firstLeague.entryFeeTeam})
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenRegister(firstLeague.id, 'split')}
+                onClick={auth.openSignIn}
                 className="min-h-[42px] rounded-lg border border-white/15 bg-[#090D12] px-5 py-2 text-xs font-semibold text-white hover:bg-white/5 cursor-pointer"
               >
-                Join via Split-Pay Code
+                Sign In
               </button>
-              <button
-                type="button"
-                onClick={() => onOpenRegister(firstLeague.id, 'solo')}
-                className="min-h-[42px] rounded-lg border border-amber-400/35 bg-amber-400/10 px-5 py-2 text-xs font-semibold text-amber-300 hover:bg-amber-400/20 cursor-pointer"
-              >
-                Free Agent (${firstLeague.entryFeeSolo})
-              </button>
-            </div>
-          )}
+            )}
           </div>
-          <div>
-            <h2 className="mb-3 text-center text-xs font-semibold uppercase tracking-wide text-slate-400">
-              Clubhouse Features
-            </h2>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {clubhouseFeatures.map((feature) => (
-                <button
-                  key={feature.label}
-                  type="button"
-                  onClick={() =>
-                    setStatusFeedback(
-                      firstLeague
-                        ? `${feature.label} is ready to use after you register or join a team in ${firstLeague.name}.`
-                        : `${feature.label} becomes available when an administrator publishes a league.`
-                    )
-                  }
-                  className="rounded-xl border border-white/10 bg-[#090D12] p-4 text-left hover:border-emerald-500/40 hover:bg-white/5 cursor-pointer"
-                >
-                  <span className="block text-sm font-semibold text-white">{feature.label}</span>
-                  <span className="mt-1 block text-xs text-slate-400">{feature.description}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-          {statusFeedback && (
-            <p role="status" className="rounded-lg border border-amber-400/25 bg-amber-400/5 px-4 py-3 text-center text-xs text-amber-200">
-              {statusFeedback}
-            </p>
-          )}
-        </div>
+        </section>
       </div>
     );
   }
@@ -357,42 +309,62 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
     if (res.ok) onDatabaseUpdate(await res.json());
   };
 
+  const postAuthenticatedMessage = async (
+    endpoint: string,
+    body: Record<string, unknown>
+  ): Promise<LeagueDatabase> => {
+    const token = await auth.getToken();
+    if (!token) {
+      auth.openSignIn();
+      throw new Error('Sign in to send messages as yourself.');
+    }
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(body),
+    });
+    const data = (await response.json()) as LeagueDatabase & { error?: string };
+    if (!response.ok) throw new Error(data.error || 'Unable to send your message.');
+    return data;
+  };
+
   const handleSendTeamMsg = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!teamMsgText.trim()) return;
-    const res = await fetch('/api/clubhouse/team-chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    try {
+      const data = await postAuthenticatedMessage('/api/clubhouse/team-chat', {
         teamId: team.id,
         senderId: actingPlayer.id,
         senderName: actingPlayer.name,
         text: teamMsgText,
-      }),
-    });
-    if (res.ok) {
-      onDatabaseUpdate(await res.json());
+      });
+      onDatabaseUpdate(data);
       setTeamMsgText('');
+      setStatusFeedback('');
+    } catch (error) {
+      setStatusFeedback(error instanceof Error ? error.message : 'Unable to send your message.');
     }
   };
 
   const handleSendDm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!dmText.trim() || !dmPeer) return;
-    const res = await fetch('/api/clubhouse/dm', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    try {
+      const data = await postAuthenticatedMessage('/api/clubhouse/dm', {
         fromPlayerId: actingPlayer.id,
         fromName: actingPlayer.name,
         toPlayerId: dmPeer.id,
         toName: dmPeer.name,
         text: dmText,
-      }),
-    });
-    if (res.ok) {
-      onDatabaseUpdate(await res.json());
+      });
+      onDatabaseUpdate(data);
       setDmText('');
+      setStatusFeedback('');
+    } catch (error) {
+      setStatusFeedback(error instanceof Error ? error.message : 'Unable to send your message.');
     }
   };
 
@@ -554,42 +526,26 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
               {team.name} Clubhouse
             </h1>
             <p className="text-xs text-slate-400 mt-1">
-              {league.name} · Rank #{rank} · Acting as: <span className="text-white font-semibold">{actingPlayer.name}</span>
+              {league.name} · Rank #{rank} · Signed in as:{' '}
+              <span className="text-white font-semibold">{actingPlayer.name}</span>
             </p>
           </div>
 
           <div className="flex flex-wrap gap-2.5">
-            <select
-              aria-label="Select Team"
-              value={team.id}
-              onChange={(e) => {
-                onSelectTeam(e.target.value);
-                const captainOrFirstOnTeam =
-                  db.players.find((p) => p.teamId === e.target.value && p.isCaptain) ||
-                  db.players.find((p) => p.teamId === e.target.value);
-                if (captainOrFirstOnTeam) onSelectActivePlayer(captainOrFirstOnTeam.id);
-              }}
-              className="min-h-[42px] rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs font-medium text-white"
-            >
-              {db.teams.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-
-            <select
-              aria-label="Acting Player"
-              value={actingPlayer.id}
-              onChange={(e) => onSelectActivePlayer(e.target.value)}
-              className="min-h-[42px] rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs font-medium text-white"
-            >
-              {selectablePlayers.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} ({roster.some((player) => player.id === p.id) ? p.isCaptain ? 'Captain' : p.position : `Invite for ${team.name}`})
-                </option>
-              ))}
-            </select>
+            {userTeams.length > 1 && (
+              <select
+                aria-label="Select your team"
+                value={team.id}
+                onChange={(event) => onSelectTeam(event.target.value)}
+                className="min-h-[42px] rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs font-medium text-white"
+              >
+                {userTeams.map((entry) => (
+                  <option key={entry.id} value={entry.id}>
+                    {entry.name}
+                  </option>
+                ))}
+              </select>
+            )}
 
             <button
               type="button"

@@ -336,8 +336,7 @@ export default function App() {
             selectedTeamId={selectedTeamId}
             onSelectTeam={setSelectedTeamId}
             initialSubTab={selectedClubhouseTab}
-            activePlayerId={activePlayerId}
-            onSelectActivePlayer={setActivePlayerId}
+            onBrowseLeagues={() => navigateToLeagueType('All')}
             onOpenSplitJoin={(code) => {
               setRegMode('split');
               setRegSplitCode(code);

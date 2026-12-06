@@ -34,7 +34,6 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   const auth = useAppAuth();
   const [section, setSection] = useState<CommunitySection>(initialSection);
   const [leagueId, setLeagueId] = useState(db.leagues[0]?.id || '');
-  const [playerId, setPlayerId] = useState('');
   const [peerId, setPeerId] = useState('');
   const [messageText, setMessageText] = useState('');
   const [rideLandmark, setRideLandmark] = useState('');
@@ -64,10 +63,11 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     () => db.players.filter((player) => player.leagueId === league?.id),
     [db.players, league?.id]
   );
+  const accountEmail = auth.email?.trim().toLowerCase();
   const player: Player | undefined =
-    leaguePlayers.find((entry) => entry.id === playerId) ||
-    leaguePlayers.find((entry) => entry.email.trim().toLowerCase() === auth.email?.trim().toLowerCase()) ||
-    leaguePlayers[0];
+    auth.isSignedIn && auth.emailVerified && accountEmail
+      ? leaguePlayers.find((entry) => entry.email.trim().toLowerCase() === accountEmail)
+      : undefined;
   const team = db.teams.find((entry) => entry.id === player?.teamId);
   const peerPlayers = leaguePlayers.filter((entry) => entry.id !== player?.id);
   const peer =
@@ -119,16 +119,10 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   const canManageTeamRoster = Boolean(team && player?.isCaptain);
 
   useEffect(() => {
-    if (!leaguePlayers.some((entry) => entry.id === playerId)) {
-      const signedInPlayer = leaguePlayers.find(
-        (entry) => entry.email.trim().toLowerCase() === auth.email?.trim().toLowerCase()
-      );
-      setPlayerId(signedInPlayer?.id || leaguePlayers[0]?.id || '');
-    }
     if (!peerPlayers.some((entry) => entry.id === peerId)) setPeerId(peerPlayers[0]?.id || '');
     if (!teamMatches.some((match) => match.id === rideMatchId)) setRideMatchId(teamMatches[0]?.id || '');
     if (!teamMatches.some((match) => match.id === subMatchId)) setSubMatchId(teamMatches[0]?.id || '');
-  }, [leaguePlayers, peerPlayers, playerId, peerId, teamMatches, rideMatchId, subMatchId, auth.email]);
+  }, [peerPlayers, peerId, teamMatches, rideMatchId, subMatchId]);
 
   useEffect(() => {
     if (!teamOpenings.some((opening) => opening.id === teamOpeningId)) {
@@ -176,7 +170,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       toPlayerId: peer.id,
       toName: peer.name,
       text: messageText,
-    });
+    }, true);
     if (sent) setMessageText('');
   };
 
@@ -406,23 +400,11 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
         <>
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#111821] px-4 py-3">
             <div className="text-sm font-semibold text-white">{league.name}</div>
-            {leaguePlayers.length > 0 ? (
-              <label className="text-xs text-slate-400">
-                Community player
-                <select
-                  aria-label="Select community player"
-                  value={player?.id || ''}
-                  onChange={(event) => setPlayerId(event.target.value)}
-                  className="ml-2 min-h-9 rounded-lg border border-white/15 bg-[#090D12] px-2.5 text-xs text-white"
-                >
-                  {leaguePlayers.map((entry) => (
-                    <option key={entry.id} value={entry.id}>{entry.name} · {entry.teamId ? db.teams.find((t) => t.id === entry.teamId)?.name || 'Free Agent' : 'Free Agent'}</option>
-                  ))}
-                </select>
-              </label>
-            ) : (
-              <span className="text-xs text-slate-400">No players have joined this league yet. You can still browse all community sections.</span>
-            )}
+            <span className="text-xs text-slate-400">
+              {player
+                ? `Signed in as ${player.name}`
+                : 'Join a team in this league to post and message as yourself.'}
+            </span>
           </div>
 
           {section === 'chat' && (

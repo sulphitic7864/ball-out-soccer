@@ -5751,19 +5751,30 @@ export async function createApp() {
   });
 
   // Team Locker Room: Group Chat, 1-on-1 DMs, RSVP, Polls, MOTM
-  app.post('/api/clubhouse/team-chat', (req, res) => {
-    const { teamId, senderId, senderName, text } = req.body as {
+  app.post('/api/clubhouse/team-chat', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const { teamId, senderId, text } = req.body as {
       teamId: string;
       senderId: string;
-      senderName: string;
       text: string;
     };
+    const team = db.teams.find((entry) => entry.id === teamId);
+    const sender = db.players.find(
+      (entry) =>
+        entry.id === senderId &&
+        entry.teamId === team?.id &&
+        entry.email.trim().toLowerCase() === identity.email
+    );
+    if (!team || !sender) {
+      return res.status(403).json({ error: 'You can only send messages as yourself in your team.' });
+    }
     if (!text?.trim()) return res.status(400).json({ error: 'Message required' });
     db.teamMessages.push({
       id: uid('tmsg'),
-      teamId,
-      senderId,
-      senderName,
+      teamId: team.id,
+      senderId: sender.id,
+      senderName: sender.name,
       text: text.trim(),
       timestamp: new Date().toISOString(),
     });
@@ -5771,21 +5782,30 @@ export async function createApp() {
     res.json(db);
   });
 
-  app.post('/api/clubhouse/dm', (req, res) => {
-    const { fromPlayerId, fromName, toPlayerId, toName, text } = req.body as {
+  app.post('/api/clubhouse/dm', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const { fromPlayerId, toPlayerId, text } = req.body as {
       fromPlayerId: string;
-      fromName: string;
       toPlayerId: string;
-      toName: string;
       text: string;
     };
+    const sender = db.players.find(
+      (entry) =>
+        entry.id === fromPlayerId &&
+        entry.email.trim().toLowerCase() === identity.email
+    );
+    const recipient = db.players.find((entry) => entry.id === toPlayerId);
+    if (!sender || !recipient || sender.leagueId !== recipient.leagueId) {
+      return res.status(403).json({ error: 'Choose a player in your league and send as yourself.' });
+    }
     if (!text?.trim()) return res.status(400).json({ error: 'Message required' });
     db.directMessages.push({
       id: uid('dm'),
-      fromPlayerId,
-      fromName,
-      toPlayerId,
-      toName,
+      fromPlayerId: sender.id,
+      fromName: sender.name,
+      toPlayerId: recipient.id,
+      toName: recipient.name,
       text: text.trim(),
       timestamp: new Date().toISOString(),
     });
@@ -6060,7 +6080,9 @@ export async function createApp() {
     res.json(db);
   });
 
-  app.post('/api/leagues/:id/news', (req, res) => {
+  app.post('/api/leagues/:id/news', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
     const league = db.leagues.find((entry) => entry.id === req.params.id);
     const { playerId, kind, text, options } = req.body as {
       playerId: string;
@@ -6074,7 +6096,12 @@ export async function createApp() {
           .map((option) => option.trim().slice(0, 100))
           .filter(Boolean)
       : [];
-    const player = db.players.find((entry) => entry.id === playerId && entry.leagueId === league?.id);
+    const player = db.players.find(
+      (entry) =>
+        entry.id === playerId &&
+        entry.leagueId === league?.id &&
+        entry.email.trim().toLowerCase() === identity.email
+    );
     const team = db.teams.find((entry) => entry.id === player?.teamId);
     if (!league || !player || !team) return res.status(403).json({ error: 'Join a team in this league to post.' });
     if (!text?.trim() || text.trim().length > 1000) {
@@ -6110,11 +6137,18 @@ export async function createApp() {
     res.json(db);
   });
 
-  app.post('/api/news/:id/comment', (req, res) => {
+  app.post('/api/news/:id/comment', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
     const post = (db.newsPosts || []).find((entry) => entry.id === req.params.id);
     if (!post) return res.status(404).json({ error: 'News post not found.' });
     const { playerId, text } = req.body as { playerId: string; text: string };
-    const player = db.players.find((entry) => entry.id === playerId && entry.leagueId === post.leagueId);
+    const player = db.players.find(
+      (entry) =>
+        entry.id === playerId &&
+        entry.leagueId === post.leagueId &&
+        entry.email.trim().toLowerCase() === identity.email
+    );
     if (!player) return res.status(403).json({ error: 'Join a team in this league to reply.' });
     if (!text?.trim() || text.trim().length > 500) {
       return res.status(400).json({ error: 'Write a reply of 1–500 characters.' });
@@ -6130,13 +6164,20 @@ export async function createApp() {
     res.json(db);
   });
 
-  app.post('/api/news/:id/vote', (req, res) => {
+  app.post('/api/news/:id/vote', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
     const post = (db.newsPosts || []).find((entry) => entry.id === req.params.id);
     if (!post || post.kind !== 'poll' || post.week !== db.leagues.find((entry) => entry.id === post.leagueId)?.currentWeek) {
       return res.status(404).json({ error: 'This poll is closed.' });
     }
     const { playerId, optionId } = req.body as { playerId: string; optionId: string };
-    const player = db.players.find((entry) => entry.id === playerId && entry.leagueId === post.leagueId);
+    const player = db.players.find(
+      (entry) =>
+        entry.id === playerId &&
+        entry.leagueId === post.leagueId &&
+        entry.email.trim().toLowerCase() === identity.email
+    );
     if (!player) return res.status(403).json({ error: 'Join a team in this league to vote.' });
     if (!post.options?.some((option) => option.id === optionId)) {
       return res.status(400).json({ error: 'Choose a valid poll option.' });
@@ -6149,12 +6190,20 @@ export async function createApp() {
     res.json(db);
   });
 
-  app.post('/api/news/:id/reaction', (req, res) => {
+  app.post('/api/news/:id/reaction', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
     const post = (db.newsPosts || []).find((entry) => entry.id === req.params.id);
     if (!post) return res.status(404).json({ error: 'News post not found.' });
     const { playerId, emoji } = req.body as { playerId: string; emoji: string };
-    const player = db.players.find((entry) => entry.id === playerId && entry.leagueId === post.leagueId);
-    if (!player || !['👍', '👎', '🔥', '😂', '⚽'].includes(emoji)) {
+    const player = db.players.find(
+      (entry) =>
+        entry.id === playerId &&
+        entry.leagueId === post.leagueId &&
+        entry.email.trim().toLowerCase() === identity.email
+    );
+    if (!player) return res.status(403).json({ error: 'Join a team in this league to react.' });
+    if (!['👍', '👎', '🔥', '😂', '⚽'].includes(emoji)) {
       return res.status(400).json({ error: 'Choose a valid reaction as a player in this league.' });
     }
     post.reactions = post.reactions || [];

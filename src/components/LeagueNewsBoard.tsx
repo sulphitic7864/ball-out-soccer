@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { MessageSquare, Newspaper, Plus, Send, Vote, X } from 'lucide-react';
 import type { LeagueDatabase, LeagueNewsPost } from '../types.ts';
+import { useAppAuth } from '../auth/AuthProvider.tsx';
 
 interface LeagueNewsBoardProps {
   db: LeagueDatabase;
@@ -18,6 +19,7 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
   activePlayerId,
   onDatabaseUpdate,
 }) => {
+  const auth = useAppAuth();
   const [kind, setKind] = useState<'message' | 'poll'>('message');
   const [text, setText] = useState('');
   const [pollOptions, setPollOptions] = useState(DEFAULT_POLL_OPTIONS);
@@ -38,9 +40,17 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
 
   const update = async (url: string, body: object): Promise<boolean> => {
     try {
+      const token = await auth.getToken();
+      if (!token) {
+        auth.openSignIn();
+        throw new Error('Sign in with the player account to continue.');
+      }
       const response = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
         body: JSON.stringify(body),
       });
       const data = (await response.json()) as LeagueDatabase & { error?: string };
@@ -77,7 +87,7 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
   if (!league || !player) {
     return (
       <div className="rounded-2xl border border-white/10 bg-[#111821] p-6 text-sm text-slate-400">
-        Choose a player registered in this league to join the division news board.
+        Join a team in this league to post, reply, react, or vote as yourself.
       </div>
     );
   }
