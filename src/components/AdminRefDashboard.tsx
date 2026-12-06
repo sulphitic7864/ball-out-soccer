@@ -92,6 +92,9 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const [communityRetentionDays, setCommunityRetentionDays] = useState<0 | 7 | 14>(
     db.communityRetentionDays === 7 ? 7 : db.communityRetentionDays === 14 ? 14 : 0
   );
+  const [communityPostingMode, setCommunityPostingMode] = useState<'everyone' | 'admin-only'>(
+    db.communityPostingMode === 'admin-only' ? 'admin-only' : 'everyone'
+  );
   const [communityBusy, setCommunityBusy] = useState(false);
   const navigateSection = (nextSection: AdminSection) => {
     setSection(nextSection);
@@ -105,7 +108,8 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
     setCommunityRetentionDays(
       db.communityRetentionDays === 7 ? 7 : db.communityRetentionDays === 14 ? 14 : 0
     );
-  }, [db.communityRetentionDays]);
+    setCommunityPostingMode(db.communityPostingMode === 'admin-only' ? 'admin-only' : 'everyone');
+  }, [db.communityRetentionDays, db.communityPostingMode]);
 
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
@@ -664,10 +668,11 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
 
   const communityPosts = db.newsPosts || [];
 
-  const handleSaveCommunityRetention = async (event: React.FormEvent) => {
+  const handleSaveCommunitySettings = async (event: React.FormEvent) => {
     event.preventDefault();
     if (
       communityRetentionDays > 0 &&
+      communityRetentionDays !== (db.communityRetentionDays ?? 0) &&
       !window.confirm(
         `Apply the ${communityRetentionDays}-week retention policy? Community messages and polls older than this period will be removed. Clubhouse polls will not be affected.`
       )
@@ -685,18 +690,23 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ retentionDays: communityRetentionDays }),
+        body: JSON.stringify({
+          retentionDays: communityRetentionDays,
+          postingMode: communityPostingMode,
+        }),
       });
       const data = (await response.json()) as LeagueDatabase & { error?: string };
       if (!response.ok) throw new Error(data.error || 'Could not save Community retention settings.');
       onDatabaseUpdate(data);
       setStatusMsg(
-        communityRetentionDays === 0
-          ? 'Community messages and polls will be kept until an admin resets them.'
-          : `Community messages and polls will be removed after ${communityRetentionDays === 7 ? '1 week' : '2 weeks'}.`
+        `Community posting is set to ${communityPostingMode === 'everyone' ? 'everyone' : 'administrators only'}. ${
+          communityRetentionDays === 0
+            ? 'Messages and polls will be kept until an admin resets them.'
+            : `Messages and polls will be removed after ${communityRetentionDays === 7 ? '1 week' : '2 weeks'}.`
+        }`
       );
     } catch (error) {
-      setStatusMsg(error instanceof Error ? error.message : 'Could not save Community retention settings.');
+      setStatusMsg(error instanceof Error ? error.message : 'Could not save Community settings.');
     } finally {
       setCommunityBusy(false);
     }
@@ -1211,7 +1221,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
       {section === 'community' && authRole === 'admin' && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <form
-            onSubmit={handleSaveCommunityRetention}
+            onSubmit={handleSaveCommunitySettings}
             className="rounded-2xl border border-white/10 bg-[#111821] p-6 space-y-5"
           >
             <div className="flex items-center gap-2">
@@ -1222,6 +1232,25 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
               Community polls and messages stay global and remain visible even when there are no active leagues.
               Clubhouse polls are managed separately.
             </p>
+            <div>
+              <label htmlFor="community-posting-mode" className="mb-1.5 block text-xs font-semibold text-slate-300">
+                Who can publish Community posts and pictures?
+              </label>
+              <select
+                id="community-posting-mode"
+                value={communityPostingMode}
+                onChange={(event) =>
+                  setCommunityPostingMode(event.target.value === 'admin-only' ? 'admin-only' : 'everyone')
+                }
+                className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2.5 text-sm text-white"
+              >
+                <option value="everyone">Everyone can post</option>
+                <option value="admin-only">Administrators only</option>
+              </select>
+              <p className="mt-2 text-xs text-slate-500">
+                When set to administrators only, non-admins can still read posts and participate in polls and replies.
+              </p>
+            </div>
             <div>
               <label htmlFor="community-retention" className="mb-1.5 block text-xs font-semibold text-slate-300">
                 Community message and poll retention
@@ -1250,7 +1279,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
               disabled={communityBusy}
               className="min-h-11 rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
             >
-              {communityBusy ? 'Saving…' : 'Save Retention Setting'}
+              {communityBusy ? 'Saving…' : 'Save Community Settings'}
             </button>
           </form>
 

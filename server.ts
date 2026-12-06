@@ -106,6 +106,49 @@ function isValidLeagueImageUrl(value: string): boolean {
   }
 }
 
+const IMAGE_FILE_EXTENSIONS: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/avif': 'avif',
+  'image/bmp': 'bmp',
+};
+
+function getImageFileExtension(mimeType: string, file: Buffer): string | null {
+  const extension = IMAGE_FILE_EXTENSIONS[mimeType];
+  const validSignature =
+    mimeType === 'image/jpeg'
+      ? file.length >= 3 && file[0] === 0xff && file[1] === 0xd8 && file[2] === 0xff
+      : mimeType === 'image/png'
+        ? file.length >= 8 && file.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+        : mimeType === 'image/webp'
+          ? file.length >= 12 &&
+            file.toString('ascii', 0, 4) === 'RIFF' &&
+            file.toString('ascii', 8, 12) === 'WEBP'
+          : mimeType === 'image/gif'
+            ? file.length >= 6 && ['GIF87a', 'GIF89a'].includes(file.toString('ascii', 0, 6))
+            : mimeType === 'image/avif'
+              ? file.length >= 12 &&
+                file.toString('ascii', 4, 8) === 'ftyp' &&
+                ['avif', 'avis'].includes(file.toString('ascii', 8, 12))
+              : mimeType === 'image/bmp'
+                ? file.length >= 2 && file[0] === 0x42 && file[1] === 0x4d
+                : false;
+  return extension && validSignature ? extension : null;
+}
+
+async function saveImageUpload(directory: string, file: Buffer, extension: string): Promise<string> {
+  const filename = `${randomBytes(16).toString('hex')}.${extension}`;
+  await mkdir(directory, { recursive: true });
+  await writeFile(path.join(directory, filename), file, { flag: 'wx' });
+  return `/uploads/${filename}`;
+}
+
+function isValidCommunityImageUrl(value: string): boolean {
+  return /^\/uploads\/[a-f0-9]{32}\.(jpg|png|webp|gif|avif|bmp)$/.test(value);
+}
+
 function markTeamRosterChanged(team: Team, changedAt = new Date().toISOString()): void {
   team.rosterRevision = (team.rosterRevision ?? 0) + 1;
   team.rosterChemistrySince = changedAt;
@@ -227,6 +270,7 @@ function createEmptyDatabase(): LeagueDatabase {
     teamAchievements,
     schemaVersion: 4,
     communityRetentionDays: 0,
+    communityPostingMode: 'everyone',
   };
 }
 
@@ -295,6 +339,9 @@ function normalizeLeagueDatabase(state: LeagueDatabase): LeagueDatabase {
   state.newsPosts = state.newsPosts || [];
   if (state.communityRetentionDays !== 7 && state.communityRetentionDays !== 14) {
     state.communityRetentionDays = 0;
+  }
+  if (state.communityPostingMode !== 'admin-only') {
+    state.communityPostingMode = 'everyone';
   }
   return state;
 }
@@ -2629,48 +2676,52 @@ export async function createApp() {
         return res.status(400).json({ error: 'Choose a JPEG, PNG, WebP, GIF, AVIF, or BMP image to upload.' });
       }
 
-      const fileExtensions: Record<string, string> = {
-        'image/jpeg': 'jpg',
-        'image/png': 'png',
-        'image/webp': 'webp',
-        'image/gif': 'gif',
-        'image/avif': 'avif',
-        'image/bmp': 'bmp',
-      };
-      const extension = fileExtensions[mimeType];
-      const validSignature =
-        mimeType === 'image/jpeg'
-          ? file.length >= 3 && file[0] === 0xff && file[1] === 0xd8 && file[2] === 0xff
-          : mimeType === 'image/png'
-            ? file.length >= 8 && file.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
-            : mimeType === 'image/webp'
-              ? file.length >= 12 &&
-                file.toString('ascii', 0, 4) === 'RIFF' &&
-                file.toString('ascii', 8, 12) === 'WEBP'
-              : mimeType === 'image/gif'
-                ? file.length >= 6 &&
-                  ['GIF87a', 'GIF89a'].includes(file.toString('ascii', 0, 6))
-                : mimeType === 'image/avif'
-                  ? file.length >= 12 &&
-                    file.toString('ascii', 4, 8) === 'ftyp' &&
-                    ['avif', 'avis'].includes(file.toString('ascii', 8, 12))
-                  : mimeType === 'image/bmp'
-                    ? file.length >= 2 && file[0] === 0x42 && file[1] === 0x4d
-                : false;
-      if (!extension || !validSignature) {
+      const extension = getImageFileExtension(mimeType, file);
+      if (!extension) {
         return res.status(400).json({ error: 'The uploaded file is not a valid supported image.' });
       }
 
-      const filename = `${randomBytes(16).toString('hex')}.${extension}`;
       try {
-        await mkdir(leagueImageDirectory, { recursive: true });
-        await writeFile(path.join(leagueImageDirectory, filename), file, { flag: 'wx' });
+        const imageUrl = await saveImageUpload(leagueImageDirectory, file, extension);
+        res.status(201).json({ imageUrl });
       } catch (error) {
         console.error('Unable to save uploaded league image.', error);
         return res.status(500).json({ error: 'Could not save the image. Please try again.' });
       }
+    }
+  );
 
-      res.status(201).json({ imageUrl: `/uploads/${filename}` });
+  app.post(
+    '/api/community/images',
+    async (req, res, next) => {
+      const identity = await verifiedIdentity(req, res);
+      if (!identity) return;
+      if (db.communityPostingMode === 'admin-only' && identity.role !== 'admin') {
+        return res.status(403).json({ error: 'Only an administrator can post to the Community right now.' });
+      }
+      next();
+    },
+    express.raw({
+      type: Object.keys(IMAGE_FILE_EXTENSIONS),
+      limit: '5mb',
+    }),
+    async (req, res) => {
+      const mimeType = (req.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      const file = req.body;
+      if (!Buffer.isBuffer(file) || file.length === 0) {
+        return res.status(400).json({ error: 'Choose a JPEG, PNG, WebP, GIF, AVIF, or BMP image to upload.' });
+      }
+      const extension = getImageFileExtension(mimeType, file);
+      if (!extension) {
+        return res.status(400).json({ error: 'The uploaded file is not a valid supported image.' });
+      }
+      try {
+        const imageUrl = await saveImageUpload(leagueImageDirectory, file, extension);
+        res.status(201).json({ imageUrl });
+      } catch (error) {
+        console.error('Unable to save uploaded community image.', error);
+        return res.status(500).json({ error: 'Could not save the image. Please try again.' });
+      }
     }
   );
 
@@ -2681,12 +2732,25 @@ export async function createApp() {
       return res.status(403).json({ error: 'Administrator access is required.' });
     }
 
-    const { retentionDays } = req.body as { retentionDays?: unknown };
+    const { retentionDays, postingMode } = req.body as {
+      retentionDays?: unknown;
+      postingMode?: unknown;
+    };
     if (retentionDays !== 0 && retentionDays !== 7 && retentionDays !== 14) {
       return res.status(400).json({ error: 'Choose Never, 1 week, or 2 weeks.' });
     }
+    if (
+      postingMode !== undefined &&
+      postingMode !== 'everyone' &&
+      postingMode !== 'admin-only'
+    ) {
+      return res.status(400).json({ error: 'Choose whether everyone or administrators can post.' });
+    }
 
     db.communityRetentionDays = retentionDays;
+    if (postingMode !== undefined) {
+      db.communityPostingMode = postingMode;
+    }
     pruneExpiredCommunityPosts();
     saveDatabase(db);
     res.json(db);
@@ -7044,13 +7108,19 @@ export async function createApp() {
   app.post('/api/leagues/:id/news', async (req, res) => {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
+    if (db.communityPostingMode === 'admin-only' && identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Only an administrator can post to the Community right now.' });
+    }
     const league = db.leagues.find((entry) => entry.id === req.params.id);
-    const { authorName, kind, text, options } = req.body as {
+    const { authorName, kind, text, options, imageUrl } = req.body as {
       authorName?: string;
       kind: 'message' | 'poll';
-      text: string;
+      text?: unknown;
       options?: string[];
+      imageUrl?: unknown;
     };
+    const cleanText = typeof text === 'string' ? text.trim() : '';
+    const communityImageUrl = typeof imageUrl === 'string' ? imageUrl.trim() : '';
     const pollOptions = Array.isArray(options)
       ? options
           .filter((option): option is string => typeof option === 'string')
@@ -7069,8 +7139,19 @@ export async function createApp() {
     const team = db.teams.find((entry) => entry.id === player?.teamId);
     const displayName = player?.name || (typeof authorName === 'string' ? authorName.trim().slice(0, 60) : '');
     if (!displayName) return res.status(400).json({ error: 'Enter a community display name.' });
-    if (!text?.trim() || text.trim().length > 1000) {
-      return res.status(400).json({ error: 'Write a post of 1–1,000 characters.' });
+    if (imageUrl !== undefined && (
+      typeof imageUrl !== 'string' ||
+      imageUrl.length > 256 ||
+      !isValidCommunityImageUrl(communityImageUrl)
+    )) {
+      return res.status(400).json({ error: 'Choose a valid uploaded community image.' });
+    }
+    if (
+      cleanText.length > 1000 ||
+      (kind === 'poll' && !cleanText) ||
+      (!cleanText && !communityImageUrl)
+    ) {
+      return res.status(400).json({ error: 'Write a post or attach an image. Polls need a question.' });
     }
     if (kind === 'poll' && pollOptions.length < 2) {
       return res.status(400).json({ error: 'A poll needs at least two options.' });
@@ -7086,7 +7167,8 @@ export async function createApp() {
       authorPlayerId: identity.userId,
       authorName: displayName,
       kind: kind === 'poll' ? 'poll' : 'message',
-      text: text.trim(),
+      text: cleanText,
+      imageUrl: communityImageUrl || undefined,
       options:
         kind === 'poll'
           ? pollOptions.map((label, index) => ({
@@ -7106,12 +7188,18 @@ export async function createApp() {
   app.post('/api/community/news', async (req, res) => {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
-    const { authorName, kind, text, options } = req.body as {
+    if (db.communityPostingMode === 'admin-only' && identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Only an administrator can post to the Community right now.' });
+    }
+    const { authorName, kind, text, options, imageUrl } = req.body as {
       authorName?: string;
       kind: 'message' | 'poll';
-      text: string;
+      text?: unknown;
       options?: string[];
+      imageUrl?: unknown;
     };
+    const cleanText = typeof text === 'string' ? text.trim() : '';
+    const communityImageUrl = typeof imageUrl === 'string' ? imageUrl.trim() : '';
     const pollOptions = Array.isArray(options)
       ? options
           .filter((option): option is string => typeof option === 'string')
@@ -7123,8 +7211,19 @@ export async function createApp() {
     }
     const displayName = typeof authorName === 'string' ? authorName.trim().slice(0, 60) : '';
     if (!displayName) return res.status(400).json({ error: 'Enter a community display name.' });
-    if (typeof text !== 'string' || !text.trim() || text.trim().length > 1000) {
-      return res.status(400).json({ error: 'Write a post of 1–1,000 characters.' });
+    if (imageUrl !== undefined && (
+      typeof imageUrl !== 'string' ||
+      imageUrl.length > 256 ||
+      !isValidCommunityImageUrl(communityImageUrl)
+    )) {
+      return res.status(400).json({ error: 'Choose a valid uploaded community image.' });
+    }
+    if (
+      cleanText.length > 1000 ||
+      (kind === 'poll' && !cleanText) ||
+      (!cleanText && !communityImageUrl)
+    ) {
+      return res.status(400).json({ error: 'Write a post or attach an image. Polls need a question.' });
     }
     if (kind === 'poll' && pollOptions.length < 2) {
       return res.status(400).json({ error: 'A poll needs at least two options.' });
@@ -7141,7 +7240,8 @@ export async function createApp() {
       authorPlayerId: identity.userId,
       authorName: displayName,
       kind: kind === 'poll' ? 'poll' : 'message',
-      text: text.trim(),
+      text: cleanText,
+      imageUrl: communityImageUrl || undefined,
       options:
         kind === 'poll'
           ? pollOptions.map((label, index) => ({

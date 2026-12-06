@@ -483,6 +483,7 @@ export interface LeagueNewsPost {
   authorName: string;
   kind: 'message' | 'poll';
   text: string;
+  imageUrl?: string;
   options?: { id: string; label: string; voterIds: string[] }[];
   comments: { id: string; playerId: string; playerName: string; text: string; createdAt: string }[];
   reactions: { emoji: string; playerIds: string[] }[];
@@ -666,4 +667,5 @@ export interface LeagueDatabase {
   schemaVersion?: number;
   stripeProcessedEventIds?: string[];
   communityRetentionDays?: 0 | 7 | 14;
+  communityPostingMode?: 'everyone' | 'admin-only';
 }
