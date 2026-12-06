@@ -277,21 +277,21 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
             </label>
           )}
         </div>
-        <div className="mt-5 grid gap-2 sm:grid-cols-2 lg:grid-cols-6">
+        <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {sections.map((item) => (
             <button
               key={item.id}
               type="button"
+              aria-label={`${item.label}. ${item.description}`}
               aria-pressed={section === item.id}
               onClick={() => setSection(item.id)}
-              className={`min-h-16 rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+              className={`flex min-h-16 items-center rounded-xl border p-3 text-left transition-colors cursor-pointer ${
                 section === item.id
                   ? 'border-emerald-400/50 bg-emerald-500/10'
                   : 'border-white/10 bg-[#090D12] hover:border-white/25'
               }`}
             >
-              <span className="block text-xs font-bold text-white">{item.label}</span>
-              <span className="mt-1 block text-[11px] leading-4 text-slate-400">{item.description}</span>
+              <span className="text-xs font-bold text-white">{item.label}</span>
             </button>
           ))}
         </div>
