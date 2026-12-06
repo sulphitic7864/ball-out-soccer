@@ -174,6 +174,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const [brandRules, setBrandRules] = useState(db.brand.rulesSummary);
   const [brandBannerEnabled, setBrandBannerEnabled] = useState(db.brand.bannerEnabled);
   const [brandBannerText, setBrandBannerText] = useState(db.brand.bannerText);
+  const [imageUploading, setImageUploading] = useState(false);
 
   // League Builder & Profit Estimator State (Blank Launch: Manual venue/city entry; $250 Solo / $2,500 Team defaults)
   const [editLeagueId, setEditLeagueId] = useState<string>(db.leagues[0]?.id || '');
@@ -188,6 +189,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const [newLeagueVenueAddress, setNewLeagueVenueAddress] = useState('');
   const [newLeagueIndoorOutdoor, setNewLeagueIndoorOutdoor] = useState<Venue['indoorOutdoor']>('Outdoor Turf');
   const [newLeagueVenueFields, setNewLeagueVenueFields] = useState('Turf 1, Turf 2');
+  const [newLeagueImageUrl, setNewLeagueImageUrl] = useState('');
   const [newLeagueDescription, setNewLeagueDescription] = useState('');
   const [newLeagueRules, setNewLeagueRules] = useState('');
   const [newLeagueType, setNewLeagueType] = useState<LeagueType>('League');
@@ -744,6 +746,57 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
       setStatusMsg(`League & field configuration updated live.${waitlistNotificationMessage(data.waitlistNotification)}`);
     } else {
       setStatusMsg(data.error || 'Could not update league');
+    }
+  };
+
+  const uploadLeagueImage = async (file: File): Promise<string> => {
+    const supportedTypes = [
+      'image/jpeg',
+      'image/png',
+      'image/webp',
+      'image/gif',
+      'image/avif',
+      'image/bmp',
+    ];
+    if (!supportedTypes.includes(file.type)) {
+      throw new Error('Choose a JPEG, PNG, WebP, GIF, AVIF, or BMP image.');
+    }
+    if (file.size === 0 || file.size > 5 * 1024 * 1024) {
+      throw new Error('Choose an image smaller than 5 MB.');
+    }
+
+    const token = await account.getToken();
+    if (!token) {
+      account.openSignIn();
+      throw new Error('Sign in with the administrator account to upload an image.');
+    }
+    const response = await fetch('/api/admin/league-images', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': file.type,
+      },
+      body: file,
+    });
+    const data = (await response.json()) as { imageUrl?: string; error?: string };
+    if (!response.ok || !data.imageUrl) {
+      throw new Error(data.error || 'Could not upload the image.');
+    }
+    return data.imageUrl;
+  };
+
+  const handleProgramImageUpload = async (
+    file: File,
+    applyImageUrl: (imageUrl: string) => void
+  ) => {
+    setImageUploading(true);
+    try {
+      applyImageUrl(await uploadLeagueImage(file));
+      setStatusMsg('Image uploaded. Save the program to apply it.');
+    } catch (error) {
+      setStatusMsg(error instanceof Error ? error.message : 'Could not upload the image.');
+    } finally {
+      setImageUploading(false);
     }
   };
 
@@ -1377,6 +1430,10 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                     setStatusMsg('Set one-day event capacity between 2 and 128 teams, or league capacity between 0 and 128 teams.');
                     return;
                   }
+                  if (imageUploading) {
+                    setStatusMsg('Wait for the program image upload to finish before creating the program.');
+                    return;
+                  }
                   if (
                     newLeagueType === 'Tournament' &&
                     newTournamentEventFormat !== 'standard' &&
@@ -1423,6 +1480,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                       indoorOutdoor: newLeagueIndoorOutdoor,
                       venueFields: fieldsArr.length > 0 ? fieldsArr : ['Turf 1'],
                       description: newLeagueDescription,
+                      imageUrl: newLeagueImageUrl.trim(),
                       rulesSummary: newLeagueRules,
                       leagueType: newLeagueType,
                       tournamentEventFormat:
@@ -1466,6 +1524,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                     setNewLeagueVenueName('');
                     setNewLeagueVenueAddress('');
                     setNewLeagueDescription('');
+                    setNewLeagueImageUrl('');
                     setNewTournamentEventDatesText('');
                     setStatusMsg(
                       `Published "${newLeagueName}" at ${newLeagueVenueName} (${newLeagueCity}).${waitlistNotificationMessage(data.waitlistNotification)}`
@@ -1685,6 +1744,41 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                       </div>
                     </div>
                   </div>
+                </div>
+
+                <div className="rounded-xl border border-white/10 bg-[#090D12] p-3.5 space-y-2.5">
+                  <label className="block text-[11px] font-semibold text-emerald-400">
+                    Program Image — League, Tournament, Pickup Soccer or Event
+                  </label>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/gif,image/avif,image/bmp"
+                    disabled={imageUploading}
+                    onChange={(e) => {
+                      const input = e.currentTarget;
+                      const file = input.files?.[0];
+                      input.value = '';
+                      if (file) void handleProgramImageUpload(file, setNewLeagueImageUrl);
+                    }}
+                    className="w-full text-xs text-slate-300 file:mr-3 file:rounded-md file:border-0 file:bg-emerald-500 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-slate-950"
+                  />
+                  <input
+                    type="text"
+                    value={newLeagueImageUrl}
+                    onChange={(e) => setNewLeagueImageUrl(e.target.value)}
+                    placeholder="Or paste an image URL"
+                    className="w-full rounded-lg border border-white/15 bg-[#111821] px-3 py-2 text-xs text-white"
+                  />
+                  {imageUploading && (
+                    <p className="text-[10px] text-amber-300">Uploading image…</p>
+                  )}
+                  {newLeagueImageUrl && (
+                    <img
+                      src={newLeagueImageUrl}
+                      alt={`${newLeagueName || 'Program'} image preview`}
+                      className="h-28 w-full rounded-lg object-cover"
+                    />
+                  )}
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -1961,7 +2055,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                     </button>
                     <button
                       type="submit"
-                      disabled={busy}
+                      disabled={busy || imageUploading}
                       className="rounded-lg bg-emerald-500 px-5 py-2 text-xs font-semibold text-slate-950 cursor-pointer disabled:cursor-wait disabled:opacity-50"
                     >
                       {busy ? 'Publishing…' : 'Publish League'}
@@ -2775,14 +2869,40 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                               className="w-full rounded-lg border border-white/15 bg-[#111821] px-3 py-1.5 text-white"
                             />
                           </div>
-                          <div>
-                            <label className="block text-[10px] text-slate-400 mb-1">Banner Image URL</label>
+                          <div className="space-y-2 sm:col-span-2">
+                            <label className="block text-[10px] text-slate-400 mb-1">
+                              Program Image — League, Tournament, Pickup Soccer or Event
+                            </label>
+                            <input
+                              type="file"
+                              accept="image/jpeg,image/png,image/webp,image/gif,image/avif,image/bmp"
+                              disabled={imageUploading}
+                              onChange={(e) => {
+                                const input = e.currentTarget;
+                                const file = input.files?.[0];
+                                input.value = '';
+                                if (file) {
+                                  void handleProgramImageUpload(file, (imageUrl) =>
+                                    updateLeagueDraftField(lg.id, 'imageUrl', imageUrl)
+                                  );
+                                }
+                              }}
+                              className="w-full text-[10px] text-slate-300 file:mr-2 file:rounded-md file:border-0 file:bg-emerald-500 file:px-2 file:py-1 file:text-[10px] file:font-semibold file:text-slate-950"
+                            />
                             <input
                               type="text"
                               value={String(draft.imageUrl ?? '')}
+                              placeholder="Upload an image or paste a URL"
                               onChange={(e) => updateLeagueDraftField(lg.id, 'imageUrl', e.target.value)}
                               className="w-full rounded-lg border border-white/15 bg-[#111821] px-3 py-1.5 text-white"
                             />
+                            {draft.imageUrl && (
+                              <img
+                                src={String(draft.imageUrl)}
+                                alt={`${lg.name} image preview`}
+                                className="h-24 w-full rounded-lg object-cover"
+                              />
+                            )}
                           </div>
                         </div>
 

@@ -1,6 +1,7 @@
 import dotenv from 'dotenv';
 import express from 'express';
 import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from 'crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import mysql from 'mysql2/promise';
@@ -89,6 +90,20 @@ function escapeHtml(value: string): string {
     };
     return entities[character];
   });
+}
+
+function isValidLeagueImageUrl(value: string): boolean {
+  const imageUrl = value.trim();
+  if (!imageUrl) return true;
+  if (imageUrl.startsWith('/') && !imageUrl.startsWith('//')) {
+    return !imageUrl.split(/[?#]/, 1)[0].split('/').includes('..');
+  }
+  try {
+    const url = new URL(imageUrl);
+    return url.protocol === 'http:' || url.protocol === 'https:';
+  } catch {
+    return false;
+  }
 }
 
 function markTeamRosterChanged(team: Team, changedAt = new Date().toISOString()): void {
@@ -691,6 +706,7 @@ export async function createApp() {
   await ensureMariaDbSchema(pool);
   db = await initializeMariaDbState(pool);
   console.info('MariaDB tables are ready.');
+  const leagueImageDirectory = path.join(__dirname, 'data', 'uploads');
   app.use('/api/webhooks/stripe', express.raw({ type: 'application/json' }));
   app.use(express.json({ limit: '4mb' }));
   app.set('json replacer', (key: string, value: unknown) =>
@@ -2592,6 +2608,72 @@ export async function createApp() {
     res.json(db);
   });
 
+  app.post(
+    '/api/admin/league-images',
+    async (req, res, next) => {
+      const identity = await verifiedIdentity(req, res);
+      if (!identity) return;
+      if (identity.role !== 'admin') {
+        return res.status(403).json({ error: 'Administrator access is required.' });
+      }
+      next();
+    },
+    express.raw({
+      type: ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif', 'image/bmp'],
+      limit: '5mb',
+    }),
+    async (req, res) => {
+      const mimeType = (req.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      const file = req.body;
+      if (!Buffer.isBuffer(file) || file.length === 0) {
+        return res.status(400).json({ error: 'Choose a JPEG, PNG, WebP, GIF, AVIF, or BMP image to upload.' });
+      }
+
+      const fileExtensions: Record<string, string> = {
+        'image/jpeg': 'jpg',
+        'image/png': 'png',
+        'image/webp': 'webp',
+        'image/gif': 'gif',
+        'image/avif': 'avif',
+        'image/bmp': 'bmp',
+      };
+      const extension = fileExtensions[mimeType];
+      const validSignature =
+        mimeType === 'image/jpeg'
+          ? file.length >= 3 && file[0] === 0xff && file[1] === 0xd8 && file[2] === 0xff
+          : mimeType === 'image/png'
+            ? file.length >= 8 && file.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+            : mimeType === 'image/webp'
+              ? file.length >= 12 &&
+                file.toString('ascii', 0, 4) === 'RIFF' &&
+                file.toString('ascii', 8, 12) === 'WEBP'
+              : mimeType === 'image/gif'
+                ? file.length >= 6 &&
+                  ['GIF87a', 'GIF89a'].includes(file.toString('ascii', 0, 6))
+                : mimeType === 'image/avif'
+                  ? file.length >= 12 &&
+                    file.toString('ascii', 4, 8) === 'ftyp' &&
+                    ['avif', 'avis'].includes(file.toString('ascii', 8, 12))
+                  : mimeType === 'image/bmp'
+                    ? file.length >= 2 && file[0] === 0x42 && file[1] === 0x4d
+                : false;
+      if (!extension || !validSignature) {
+        return res.status(400).json({ error: 'The uploaded file is not a valid supported image.' });
+      }
+
+      const filename = `${randomBytes(16).toString('hex')}.${extension}`;
+      try {
+        await mkdir(leagueImageDirectory, { recursive: true });
+        await writeFile(path.join(leagueImageDirectory, filename), file, { flag: 'wx' });
+      } catch (error) {
+        console.error('Unable to save uploaded league image.', error);
+        return res.status(500).json({ error: 'Could not save the image. Please try again.' });
+      }
+
+      res.status(201).json({ imageUrl: `/uploads/${filename}` });
+    }
+  );
+
   app.patch('/api/admin/community/retention', async (req, res) => {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
@@ -2747,6 +2829,15 @@ export async function createApp() {
     };
     if (!body.name?.trim()) {
       return res.status(400).json({ error: 'League title is required' });
+    }
+    const imageUrl = typeof body.imageUrl === 'string' ? body.imageUrl.trim() : '';
+    if (
+      body.imageUrl !== undefined &&
+      (typeof body.imageUrl !== 'string' ||
+        imageUrl.length > 2048 ||
+        !isValidLeagueImageUrl(imageUrl))
+    ) {
+      return res.status(400).json({ error: 'Enter a valid HTTP(S) image URL or upload an image.' });
     }
     if (
       body.registrationAudience !== undefined &&
@@ -2932,7 +3023,7 @@ export async function createApp() {
       customPrizeText: body.customPrizeText || 'Cash Prize ($500 – $1,000+)',
       dynamicPrizeScaling: Boolean(body.dynamicPrizeScaling),
       prizeTiers: body.prizeTiers || [],
-      imageUrl: body.imageUrl || '/src/assets/images/league_turf_downtown_1795345163078.jpg',
+      imageUrl: imageUrl || '/src/assets/images/league_turf_downtown_1795345163078.jpg',
       startDate: body.tournamentEventDates?.[0] || body.startDate || 'Kickoff Date TBD',
       matchTimeWindow: body.matchTimeWindow || '3:00 PM – 9:00 PM',
       tournamentEventDates: body.tournamentEventDates || [],
@@ -2960,6 +3051,14 @@ export async function createApp() {
       venueFields?: string[];
       entryFeeDeposit?: number;
     };
+    if (
+      body.imageUrl !== undefined &&
+      (typeof body.imageUrl !== 'string' ||
+        body.imageUrl.trim().length > 2048 ||
+        !isValidLeagueImageUrl(body.imageUrl))
+    ) {
+      return res.status(400).json({ error: 'Enter a valid HTTP(S) image URL or upload an image.' });
+    }
     if (
       body.registrationAudience !== undefined &&
       body.registrationAudience !== 'free-agents-only' &&
@@ -7653,6 +7752,8 @@ export async function createApp() {
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API route not found.' });
   });
+
+  app.use('/uploads', express.static(leagueImageDirectory));
 
   if (!process.env.VERCEL) {
     if (process.env.NODE_ENV !== 'production') {

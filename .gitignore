@@ -6,6 +6,7 @@
 /out/
 /build/
 /dist/
+/data/uploads/
 
 # Local deployment configuration
 /.vercel/
