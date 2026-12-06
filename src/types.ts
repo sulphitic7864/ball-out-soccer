@@ -510,8 +510,16 @@ export interface SubRequest {
   skillLevel: SkillLevel;
   subFee: string;
   status: 'Open' | 'Claimed';
+  applications?: SubRequestApplication[];
   claimedByPlayerId?: string;
   claimedByName?: string;
+  createdAt: string;
+}
+
+export interface SubRequestApplication {
+  playerId: string;
+  playerName: string;
+  status: 'Pending' | 'Accepted' | 'Declined';
   createdAt: string;
 }
 

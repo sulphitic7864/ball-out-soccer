@@ -29,7 +29,7 @@ Signed-in users can open the account dashboard from the avatar menu in the publi
 
 ## Local test-data seed
 
-The app stores competition and community data in the JSON payload in `ball_out_state`, not in separate league/player tables. To seed a fresh local database, start the app once so it creates the schema, stop the server, then run [seed-test-data.sql](./database/seed-test-data.sql) in phpMyAdmin and restart the app. The script only updates the state when every data collection is empty, preserves the current brand settings, and skips populated databases without overwriting them. It contains synthetic `.test` email addresses and no Stripe customer/payment credentials. It does not create login accounts; register test accounts through the app and add the admin email to `ADMIN_EMAILS` when testing admin access. Do not run test data against production.
+The app stores competition and community data in the JSON payload in `ball_out_state`, not in separate league/player tables. To seed a local database, start the app once so it creates the schema, stop the server, then run [seed-test-data.sql](./database/seed-test-data.sql) in phpMyAdmin and restart the app. The script fills empty collections while preserving the current brand and any non-empty collections, so existing promo codes or waitlist entries do not prevent leagues, teams, players, and matches from being seeded. It contains synthetic `.test` email addresses and no Stripe customer/payment credentials. It does not create login accounts; register test accounts through the app and add the admin email to `ADMIN_EMAILS` when testing admin access. Do not run test data against production.
 
 ## Tournament configuration
 

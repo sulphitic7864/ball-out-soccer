@@ -248,39 +248,6 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-emerald-500/20 bg-[#090D12] px-4 py-3">
-          <div className="text-xs text-slate-300">
-            <span className="font-semibold text-white">Player-Managed Teams:</span>{' '}
-            Register as a Team (${league.entryFeeTeam} split evenly across players) or Free Agent (${league.entryFeeSolo} self / ${league.entryFeeSolo * 2} w/ friend).
-          </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => onOpenRegister(league.id, 'team')}
-              className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
-            >
-              <Users className="h-3.5 w-3.5" />
-              <span>Create Team (${league.entryFeeTeam})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenMarket('roster', league.id)}
-              className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#111821] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-white/5 cursor-pointer"
-            >
-              <ArrowLeftRight className="h-3.5 w-3.5 text-emerald-400" />
-              <span>Roster Invites in Player Market</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenRegister(league.id, 'solo')}
-              className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-400/10 px-3.5 py-1.5 text-xs font-semibold text-amber-300 hover:bg-amber-400/20 cursor-pointer"
-            >
-              <UserPlus className="h-3.5 w-3.5" />
-              <span>Free Agent (${league.entryFeeSolo})</span>
-            </button>
-          </div>
-        </div>
-
         {/* Sub-Navigation */}
         <div className="flex items-center gap-2 overflow-x-auto pt-2 border-t border-white/10">
           {[
@@ -342,34 +309,11 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
               <Users className="h-9 w-9 text-emerald-400 mx-auto" />
               <div className="space-y-1">
                 <h3 className="font-display text-xl font-bold text-white">
-                  No Teams Formed in {league.name} Yet
+                  No Teams in {league.name} Yet
                 </h3>
                 <p className="text-xs text-slate-400 max-w-md mx-auto">
-                  Players form, join, and manage teams directly here in the Hub. Start a squad as Captain, join via a teammate&apos;s split-pay code, or sign up as a Solo Free Agent.
+                  Standings will appear here once teams join this league. You can still browse its schedule, community, and other league features.
                 </p>
-              </div>
-              <div className="flex flex-wrap items-center justify-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => onOpenRegister(league.id, 'team')}
-                  className="min-h-[40px] rounded-lg bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
-                >
-                  Create a Team (${league.entryFeeTeam})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenRegister(league.id, 'split')}
-                  className="min-h-[40px] rounded-lg border border-white/15 bg-[#090D12] px-4 py-2 text-xs font-semibold text-white hover:bg-white/5 cursor-pointer"
-                >
-                  Join Team by Code
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenRegister(league.id, 'solo')}
-                  className="min-h-[40px] rounded-lg border border-amber-400/35 bg-amber-400/10 px-4 py-2 text-xs font-semibold text-amber-300 hover:bg-amber-400/20 cursor-pointer"
-                >
-                  Solo Free Agent (${league.entryFeeSolo})
-                </button>
               </div>
             </div>
           ) : (
@@ -580,6 +524,9 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
                   m.halftimeMins ?? 5,
                   m.secondHalfMins ?? 25
                 );
+                const acceptedSubs = db.subRequests.filter(
+                  (request) => request.matchId === m.id && request.status === 'Claimed' && request.claimedByPlayerId
+                );
                 const hypeCount = hypeByMatch[m.id]?.hypeCount ?? m.hypeCount ?? 0;
                 const hypeProgress = Math.min(100, (hypeCount / MATCH_OF_NIGHT_HYPE_THRESHOLD) * 100);
                 return (
@@ -607,6 +554,21 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
                         {m.awayTeamName}
                       </div>
                     </div>
+
+                    {acceptedSubs.length > 0 && (
+                      <div className="space-y-2 rounded-lg border border-emerald-400/20 bg-emerald-500/5 p-3">
+                        {acceptedSubs.map((request) => (
+                          <div key={request.id} className="text-xs">
+                            <p className="font-semibold text-emerald-300">
+                              Sub confirmed: {request.claimedByName} · {request.teamName}
+                            </p>
+                            <p className="mt-1 text-slate-300">
+                              {request.matchDate} · {request.matchTime} · {request.fieldLocation}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
 
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pt-2 border-t border-white/5">
                       <span

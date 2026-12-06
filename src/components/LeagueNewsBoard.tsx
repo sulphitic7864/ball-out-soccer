@@ -60,7 +60,7 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
       playerId: player.id,
       kind,
       text,
-      options: optionsText.split(',').map((option) => option.trim()).filter(Boolean),
+      options: optionsText.split(/[,\n]/).map((option) => option.trim()).filter(Boolean),
     });
     if (saved) setText('');
   };
@@ -118,7 +118,7 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
             <input
               value={optionsText}
               onChange={(event) => setOptionsText(event.target.value)}
-              placeholder="Poll choices, separated by commas"
+              placeholder="Add any poll choices, separated by commas or new lines (for example: Yes, No, Not sure)"
               className="w-full rounded-lg border border-white/15 bg-[#111821] px-3 py-2 text-xs text-white"
             />
           )}

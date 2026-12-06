@@ -45,7 +45,7 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
 }) => {
   const [marketTab, setMarketTab] = useState<
     'board' | 'requests' | 'subs' | 'deals' | 'roster' | 'news'
-  >(initialSubTab);
+  >(initialSubTab === 'subs' || initialSubTab === 'roster' ? 'board' : initialSubTab);
   const [showListForm, setShowListForm] = useState(false);
   const [listMode, setListMode] = useState<MarketMode>('Both');
   const [listPos, setListPos] = useState<PlayerPosition>('MID');
@@ -167,11 +167,8 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
   if (!league || !activePlayer || !activeTeam) {
     const emptyFeatures = [
       { id: 'board' as const, label: 'Transfer Market', detail: 'Self-listing and player transfer listings become available when a team and player are registered.' },
-      { id: 'roster' as const, label: 'Roster Invites', detail: 'Open roster spots appear after teams post available positions.' },
       { id: 'requests' as const, label: 'Swaps & 4-Game Loans', detail: 'Transfer proposals require registered teams, eligible players, and an open transfer window.' },
-      { id: 'subs' as const, label: 'Emergency Sub Board', detail: 'Sub requests require a team and an upcoming regular-season match.' },
-      { id: 'deals' as const, label: 'Done Deals', detail: 'Completed transfers and sub claims will appear here.' },
-      { id: 'news' as const, label: 'Division News & Polls', detail: 'League news and polls become available after a league is published.' },
+      { id: 'deals' as const, label: 'Done Deals', detail: 'Completed transfers will appear here.' },
     ];
     return (
       <div className="mx-auto max-w-4xl px-4 sm:px-6 py-16 pb-24">
@@ -179,12 +176,12 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
           <div className="text-center space-y-4">
           <ArrowLeftRight className="h-10 w-10 text-emerald-400 mx-auto" />
           <h1 className="font-display text-3xl font-bold text-white">
-            Transfer Market &amp; Emergency Sub Board Standby
+            Transfer Market Standby
           </h1>
           <p className="text-sm text-slate-400 max-w-lg mx-auto">
             {!league
-              ? 'No active leagues are running yet. Check back when leagues open to access 1-for-1 swaps, 4-game loans, and emergency sub requests.'
-              : `${league.name} has ${leagueTeams.length} registered squad(s). Once squads and players register, players can list for swaps, 4-game loans, and sub cover here.`}
+              ? 'No active leagues are running yet. Community features remain available from the Community page.'
+              : `${league.name} has ${leagueTeams.length} registered squad(s). Once squads and players register, eligible transfers and loans will appear here. Sub requests and roster opportunities are in Community.`}
           </p>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
@@ -541,13 +538,13 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-white/10 pb-5">
         <div>
           <div className="text-xs font-medium text-emerald-400">
-            Player Swaps, 4-Game Loans & Single-Game Emergency Subs
+            Player Swaps & 4-Game Loans
           </div>
           <h1 className="font-display text-3xl sm:text-4xl font-bold text-white mt-0.5">
-            Transfer Market & Sub Board
+            Transfer Market
           </h1>
           <p className="text-sm text-slate-400 mt-1">
-            3-day self-listing timer · 1-for-1 mandatory swaps · 8th–10th Struggling Team Lifeline · Single/Rotating 4-game loans · Emergency Sub Board.
+            3-day self-listing timer · 1-for-1 mandatory swaps · 8th–10th Struggling Team Lifeline · Single/Rotating 4-game loans.
           </p>
         </div>
 
@@ -838,11 +835,8 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
       <div className="flex items-center gap-2 overflow-x-auto">
         {[
           { id: 'board' as const, label: `Market Board (${listedPlayers.length})` },
-          { id: 'roster' as const, label: `Roster Invites (${rosterOpenings.length})` },
           { id: 'requests' as const, label: `Swaps & 4-Game Loans (${leagueTransfers.length})` },
-          { id: 'subs' as const, label: `Emergency Sub Board (${leagueSubs.filter((s) => s.status === 'Open').length} Open)` },
           { id: 'deals' as const, label: `Done Deals (${leagueDeals.length})` },
-          { id: 'news' as const, label: 'Division News & Polls' },
         ].map((t) => (
           <button
             key={t.id}

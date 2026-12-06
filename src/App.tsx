@@ -5,6 +5,7 @@ import { LeagueDirectory } from './components/LeagueDirectory.tsx';
 import { LiveLeagueHub } from './components/LiveLeagueHub.tsx';
 import { TransferMarket } from './components/TransferMarket.tsx';
 import { Clubhouse } from './components/Clubhouse.tsx';
+import { CommunityHub, type CommunitySection } from './components/CommunityHub.tsx';
 import { AdminRefDashboard, type AdminSection } from './components/AdminRefDashboard.tsx';
 import { RegistrationModal } from './components/RegistrationModal.tsx';
 import { UserDashboard } from './components/UserDashboard.tsx';
@@ -39,6 +40,7 @@ function getRouteState(): {
   }
   if (pathname === '/schedule') return { tab: 'hub', leagueType: 'All', adminSection: 'leagues' };
   if (pathname === '/teams') return { tab: 'clubhouse', leagueType: 'All', adminSection: 'leagues' };
+  if (pathname === '/community') return { tab: 'community', leagueType: 'All', adminSection: 'leagues' };
   if (pathname === '/market') return { tab: 'market', leagueType: 'All', adminSection: 'leagues' };
   if (pathname === '/dashboard') return { tab: 'account', leagueType: 'All', adminSection: 'leagues' };
   return {
@@ -60,6 +62,7 @@ export default function App() {
   const [selectedLeagueType, setSelectedLeagueType] = useState(initialRoute.leagueType);
   const [activeAdminSection, setActiveAdminSection] = useState<AdminSection>(initialRoute.adminSection);
   const [currentPath, setCurrentPath] = useState(window.location.pathname);
+  const [communitySection, setCommunitySection] = useState<CommunitySection>('chat');
   const [marketSubTab, setMarketSubTab] = useState<
     'board' | 'requests' | 'subs' | 'deals' | 'roster'
   >('board');
@@ -86,6 +89,7 @@ export default function App() {
       hub: '/schedule',
       market: '/market',
       clubhouse: '/teams',
+      community: '/community',
       account: '/dashboard',
       admin: '/admin',
     };
@@ -94,6 +98,11 @@ export default function App() {
     setCurrentPath(nextPath);
     setActiveTab(tab);
     window.scrollTo({ top: 0 });
+  };
+
+  const navigateToCommunity = (section: CommunitySection = 'chat') => {
+    setCommunitySection(section);
+    navigateToTab('community');
   };
 
   const navigateToLeagueType = (type: 'All' | 'League' | 'Tournament') => {
@@ -339,7 +348,17 @@ export default function App() {
               setMarketSubTab(tab);
               navigateToTab('market');
             }}
+            onGoToCommunity={navigateToCommunity}
             onDatabaseUpdate={handleDatabaseUpdate}
+          />
+        )}
+
+        {activeTab === 'community' && (
+          <CommunityHub
+            db={db}
+            onDatabaseUpdate={handleDatabaseUpdate}
+            onBrowseLeagues={() => navigateToLeagueType('All')}
+            initialSection={communitySection}
           />
         )}
 

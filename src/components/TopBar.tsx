@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { LogOut, Trophy, Calendar, ArrowLeftRight, MessageSquare } from 'lucide-react';
+import { LogOut, Trophy, Calendar, ArrowLeftRight, MessageSquare, Users } from 'lucide-react';
 import type { BrandConfig } from '../types.ts';
 import { useAppAuth } from '../auth/AuthProvider.tsx';
 
-export type AppTab = 'leagues' | 'hub' | 'market' | 'clubhouse' | 'account' | 'admin';
+export type AppTab = 'leagues' | 'hub' | 'market' | 'clubhouse' | 'community' | 'account' | 'admin';
 
 interface TopBarProps {
   brand: BrandConfig;
@@ -64,6 +64,12 @@ export const TopBar: React.FC<TopBarProps> = ({
       href: '/teams',
       isActive: activeTab === 'clubhouse',
       onClick: () => onSelectTab('clubhouse'),
+    },
+    {
+      label: 'Community',
+      href: '/community',
+      isActive: activeTab === 'community',
+      onClick: () => onSelectTab('community'),
     },
     {
       label: 'Player Market',
@@ -238,6 +244,7 @@ export const MobileBottomBar: React.FC<{
     { id: 'hub', label: 'Hub', icon: <Calendar className="h-5 w-5" />, href: '/schedule' },
     { id: 'market', label: 'Market', icon: <ArrowLeftRight className="h-5 w-5" />, href: '/market' },
     { id: 'clubhouse', label: 'Clubhouse', icon: <MessageSquare className="h-5 w-5" />, href: '/teams' },
+    { id: 'community', label: 'Community', icon: <Users className="h-5 w-5" />, href: '/community' },
   ];
 
   return (
@@ -245,7 +252,7 @@ export const MobileBottomBar: React.FC<{
       className="lg:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-white/10 bg-[#090D12]/95 backdrop-blur-md"
       aria-label="Mobile Navigation"
     >
-      <div className="grid grid-cols-4 h-14">
+      <div className="grid grid-cols-5 h-14">
         {items.map((item) => {
           const isActive = activeTab === item.id;
           return (

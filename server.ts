@@ -5448,18 +5448,38 @@ export async function createApp() {
   });
 
   // Emergency Sub Request Board
-  app.post('/api/subs', (req, res) => {
-    const { leagueId, matchId, teamId, positionNeeded, subFee } = req.body as {
+  app.post('/api/subs', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const { leagueId, matchId, teamId, requestedByPlayerId, positionNeeded, subFee } = req.body as {
       leagueId: string;
       matchId: string;
       teamId: string;
+      requestedByPlayerId?: string;
       positionNeeded: SubRequest['positionNeeded'];
       subFee: string;
     };
     const league = db.leagues.find((l) => l.id === leagueId);
     const match = db.matches.find((m) => m.id === matchId);
     const team = db.teams.find((t) => t.id === teamId);
-    if (!league || !match || !team) return res.status(400).json({ error: 'Invalid sub request data' });
+    const requester = db.players.find(
+      (player) => player.id === requestedByPlayerId && player.teamId === teamId
+    );
+    if (
+      !league ||
+      !match ||
+      !team ||
+      team.leagueId !== leagueId ||
+      match.leagueId !== leagueId ||
+      match.status !== 'Scheduled' ||
+      (match.homeTeamId !== teamId && match.awayTeamId !== teamId) ||
+      !requester
+    ) {
+      return res.status(400).json({ error: 'A team player must select one of their team’s upcoming matches.' });
+    }
+    if (requester.email.trim().toLowerCase() !== identity.email) {
+      return res.status(403).json({ error: 'Sign in with the team player account that is posting this request.' });
+    }
     if (league.isPlayoffsActive || (match.stage !== 'Regular' && match.stage !== 'Group')) {
       return res.status(400).json({
         error: 'Cash-prize anti-ringer guardrail: Emergency sub requests are disabled during playoffs.',
@@ -5474,38 +5494,146 @@ export async function createApp() {
       teamName: team.name,
       matchDate: match.scheduledDate,
       matchTime: match.scheduledTime,
-      fieldLocation: `${venue?.name || league.locationName} · ${match.fieldNumber}`,
+      fieldLocation: [venue?.name || league.locationName, venue?.address, match.fieldNumber]
+        .filter(Boolean)
+        .join(' · '),
       positionNeeded: positionNeeded || 'ANY',
       skillLevel: league.skillLevel,
       subFee: subFee || 'Free / Covered by Team',
       status: 'Open',
+      applications: [],
       createdAt: new Date().toISOString(),
     });
     saveDatabase(db);
     res.json(db);
   });
 
-  app.post('/api/subs/:id/claim', (req, res) => {
+  app.post('/api/subs/:id/claim', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
     const sub = db.subRequests.find((s) => s.id === req.params.id);
     if (!sub) return res.status(404).json({ error: 'Sub request not found' });
-    if (sub.status !== 'Open') return res.status(400).json({ error: 'Sub spot already claimed' });
     const { playerId } = req.body as { playerId: string };
     const player = db.players.find((p) => p.id === playerId);
     if (!player) return res.status(404).json({ error: 'Player not found' });
+    if (player.email.trim().toLowerCase() !== identity.email) {
+      return res.status(403).json({ error: 'Sign in with the player account applying for this sub request.' });
+    }
+    if (sub.status !== 'Open') return res.status(400).json({ error: 'Sub request is no longer accepting applications.' });
+    if (player.leagueId !== sub.leagueId) {
+      return res.status(403).json({ error: 'Apply only to requests in your league.' });
+    }
     if (player.teamId === sub.teamId) {
       return res.status(400).json({ error: 'You are already on this team roster.' });
     }
     if (player.suspendedNextMatch) {
       return res.status(400).json({ error: 'Suspended players cannot claim sub spots.' });
     }
+    sub.applications = sub.applications || [];
+    if (sub.applications.some((application) => application.playerId === player.id)) {
+      return res.status(409).json({ error: 'You have already applied to this sub request.' });
+    }
+    sub.applications.push({
+      playerId: player.id,
+      playerName: player.name,
+      status: 'Pending',
+      createdAt: new Date().toISOString(),
+    });
+    saveDatabase(db);
+    res.json(db);
+  });
+
+  app.post('/api/subs/:id/apply', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const sub = db.subRequests.find((entry) => entry.id === req.params.id);
+    if (!sub) return res.status(404).json({ error: 'Sub request not found.' });
+    if (sub.status !== 'Open') {
+      return res.status(409).json({ error: 'This sub request is no longer accepting applications.' });
+    }
+    const { playerId } = req.body as { playerId: string };
+    const player = db.players.find((entry) => entry.id === playerId);
+    if (!player) return res.status(404).json({ error: 'Player not found.' });
+    if (player.email.trim().toLowerCase() !== identity.email) {
+      return res.status(403).json({ error: 'Sign in with the player account applying for this sub request.' });
+    }
+    if (player.leagueId !== sub.leagueId) {
+      return res.status(403).json({ error: 'Apply only to sub requests in your league.' });
+    }
+    if (player.teamId === sub.teamId) {
+      return res.status(400).json({ error: 'Players on the requesting team cannot apply.' });
+    }
+    if (player.suspendedNextMatch) {
+      return res.status(400).json({ error: 'Suspended players cannot apply for a sub spot.' });
+    }
+    sub.applications = sub.applications || [];
+    const existingApplication = sub.applications.find((entry) => entry.playerId === player.id);
+    if (existingApplication) {
+      return res.status(409).json({ error: 'You have already applied to this sub request.' });
+    }
+    sub.applications.push({
+      playerId: player.id,
+      playerName: player.name,
+      status: 'Pending',
+      createdAt: new Date().toISOString(),
+    });
+    saveDatabase(db);
+    res.json(db);
+  });
+
+  app.post('/api/subs/:id/respond', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const sub = db.subRequests.find((entry) => entry.id === req.params.id);
+    if (!sub) return res.status(404).json({ error: 'Sub request not found.' });
+    const { captainPlayerId, applicantPlayerId, decision } = req.body as {
+      captainPlayerId: string;
+      applicantPlayerId: string;
+      decision: 'accept' | 'decline';
+    };
+    const team = db.teams.find((entry) => entry.id === sub.teamId);
+    const captain = db.players.find(
+      (entry) => entry.id === captainPlayerId && entry.teamId === sub.teamId && entry.isCaptain
+    );
+    if (!team || !captain || team.captainId !== captain.id) {
+      return res.status(403).json({ error: 'Only the requesting team captain can review applications.' });
+    }
+    if (captain.email.trim().toLowerCase() !== identity.email) {
+      return res.status(403).json({ error: 'Sign in with the requesting team captain account to review applications.' });
+    }
+    if (decision !== 'accept' && decision !== 'decline') {
+      return res.status(400).json({ error: 'Choose accept or decline.' });
+    }
+    if (sub.status !== 'Open') {
+      return res.status(409).json({ error: 'This sub request has already been filled or closed.' });
+    }
+    const application = (sub.applications || []).find(
+      (entry) => entry.playerId === applicantPlayerId && entry.status === 'Pending'
+    );
+    if (!application) return res.status(404).json({ error: 'Pending application not found.' });
+    const applicant = db.players.find(
+      (entry) => entry.id === application.playerId && entry.leagueId === sub.leagueId
+    );
+    if (!applicant || applicant.teamId === sub.teamId || applicant.suspendedNextMatch) {
+      application.status = 'Declined';
+      saveDatabase(db);
+      return res.status(409).json({ error: 'This player is no longer eligible for the sub request.' });
+    }
+    if (decision === 'decline') {
+      application.status = 'Declined';
+      saveDatabase(db);
+      return res.json(db);
+    }
+
+    application.status = 'Accepted';
     sub.status = 'Claimed';
-    sub.claimedByPlayerId = player.id;
-    sub.claimedByName = player.name;
+    sub.claimedByPlayerId = applicant.id;
+    sub.claimedByName = applicant.name;
     db.doneDeals.unshift({
       id: uid('dd'),
       leagueId: sub.leagueId,
       kind: 'sub',
-      summary: `Emergency Sub Claimed: ${player.name} -> ${sub.teamName}`,
+      summary: `Sub Request Accepted: ${applicant.name} -> ${sub.teamName}`,
       details: `${sub.matchDate} ${sub.matchTime} · ${sub.positionNeeded} · ${sub.subFee}`,
       timestamp: new Date().toISOString(),
     });
