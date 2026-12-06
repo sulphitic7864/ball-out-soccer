@@ -5,14 +5,10 @@ import {
   Calendar,
   Filter,
   RotateCcw,
-  ArrowRight,
   Handshake,
   ExternalLink,
   GitBranch,
   ShieldCheck,
-  UserRound,
-  Users,
-  UsersRound,
 } from 'lucide-react';
 import heroImage from '../assets/images/hero_floodlit_pitch_1795345163452.jpg';
 import type { League, LeagueDatabase, LeagueType, Partner } from '../types.ts';
@@ -115,8 +111,6 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
   ]);
 
   const approvedPartners = db.partners.filter((p) => p.status === 'Approved');
-  const marketListedCount = db.players.filter((p) => p.marketListing !== null).length;
-  const activeLoansCount = db.transfers.filter((t) => t.kind === 'loan' && t.status === 'Active').length;
 
   const cup = db.championsCup;
   const cupSeeds = useMemo(
@@ -193,146 +187,9 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
 
       <TeamRegistrationInvites onDatabaseUpdate={onDatabaseUpdate} />
 
-      <section className="order-2 mx-auto max-w-7xl px-4 sm:px-6 pt-5">
-        <div className="relative min-h-[440px] sm:min-h-[540px] overflow-hidden rounded-2xl border border-white/10 bg-[#111821]">
-          {!imgErrors.hero ? (
-            <img
-              src={heroImage}
-              alt="Adult soccer match under stadium floodlights"
-              onError={() => setImgErrors((prev) => ({ ...prev, hero: true }))}
-              className="absolute inset-0 h-full w-full object-cover"
-            />
-          ) : (
-            <div className="absolute inset-0 bg-gradient-to-br from-emerald-950 via-[#111821] to-[#090D12]" />
-          )}
-          <div className="absolute inset-0 bg-gradient-to-r from-[#090D12]/90 via-[#090D12]/50 to-transparent" />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#090D12]/75 via-transparent to-transparent" />
-          <div className="relative flex min-h-[440px] sm:min-h-[540px] items-end px-6 py-8 sm:px-10 sm:py-12">
-            <div className="max-w-3xl">
-              <div className="mb-4 inline-flex items-center gap-2 rounded-md border border-white/20 bg-[#090D12]/65 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur">
-                <Trophy className="h-4 w-4" style={{ color: db.brand.primaryColor }} />
-                <span>Adult leagues · Tournaments · Community</span>
-              </div>
-              <h1
-                className="font-display text-5xl sm:text-7xl lg:text-8xl font-extrabold tracking-tight leading-[0.9] text-white"
-                style={{ textWrap: 'balance' }}
-              >
-                {db.brand.tagline}
-              </h1>
-              <p className="mt-5 max-w-2xl text-sm sm:text-base leading-relaxed text-slate-200">
-                {db.brand.aboutText}
-              </p>
-              <div className="mt-6 flex flex-wrap gap-3">
-                <button
-                  type="button"
-                  onClick={() => document.getElementById('programs')?.scrollIntoView({ behavior: 'smooth' })}
-                  style={{ backgroundColor: db.brand.primaryColor }}
-                  className="min-h-[46px] rounded-lg px-5 py-2.5 text-sm font-bold text-slate-950 hover:opacity-90 transition-opacity cursor-pointer"
-                >
-                  Find a League
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onRegisterLeague(db.leagues[0]?.id || '', 'team')}
-                  className="min-h-[46px] rounded-lg border border-white/25 bg-[#090D12]/60 px-5 py-2.5 text-sm font-semibold text-white backdrop-blur hover:bg-[#090D12]/80 transition-colors cursor-pointer"
-                >
-                  Register Your Team
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="mt-4 grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-          <div className="rounded-xl border border-white/10 bg-[#111821] px-5 py-4">
-            <div className="text-xs text-slate-400">Leagues & Tournaments</div>
-            <div className="font-mono-num text-2xl font-bold text-white mt-1">
-              {db.leagues.length}
-            </div>
-          </div>
-          <div className="rounded-xl border border-white/10 bg-[#111821] px-5 py-4">
-            <div className="text-xs text-slate-400">Teams & Waitlist</div>
-            <div className="font-mono-num text-2xl font-bold text-emerald-400 mt-1">
-              {db.teams.length} / {db.waitlist.length}
-            </div>
-          </div>
-          <div className="rounded-xl border border-white/10 bg-[#111821] px-5 py-4">
-            <div className="text-xs text-slate-400">Market / Active 4G Loans</div>
-            <div className="font-mono-num text-2xl font-bold text-amber-400 mt-1">
-              {marketListedCount} / {activeLoansCount}
-            </div>
-          </div>
-          <div className="rounded-xl border border-white/10 bg-[#111821] px-5 py-4">
-            <div className="text-xs text-slate-400">Open Sub / Ride Requests</div>
-            <div className="font-mono-num text-2xl font-bold text-white mt-1">
-              {db.subRequests.filter((s) => s.status === 'Open').length} / {db.rides.length}
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section className="order-3 mx-auto max-w-7xl px-4 sm:px-6 space-y-6">
-        <div className="max-w-2xl">
-          <div className="text-xs font-bold uppercase tracking-[0.18em]" style={{ color: db.brand.primaryColor }}>
-            Everyone has a place on the pitch
-          </div>
-          <h2 className="mt-2 font-display text-3xl sm:text-4xl font-bold text-white">
-            Bring your squad. Or find your people.
-          </h2>
-          <p className="mt-2 text-sm text-slate-400">
-            Join the way that works for you. Follow your league, team, fixtures, and standings all season long.
-          </p>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {[
-            {
-              title: 'Free Agent',
-              description: 'New to the area or just looking for a team? Register solo and get in the game.',
-              icon: <UserRound className="h-5 w-5" />,
-              mode: 'solo' as const,
-              action: 'Join as a Free Agent',
-            },
-            {
-              title: 'Play with a Friend',
-              description: 'Sign up as a player and invite a friend to join you in the same league.',
-              icon: <UsersRound className="h-5 w-5" />,
-              mode: 'solo' as const,
-              action: 'Find a League Together',
-            },
-            {
-              title: 'Full Team',
-              description: 'Already have a squad? Register your team and start your season together.',
-              icon: <Users className="h-5 w-5" />,
-              mode: 'team' as const,
-              action: 'Register Your Team',
-            },
-          ].map((option) => (
-            <article key={option.title} className="rounded-2xl border border-white/10 bg-[#111821] p-6 sm:p-7">
-              <div
-                className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/10"
-                style={{ color: db.brand.primaryColor, backgroundColor: `${db.brand.primaryColor}12` }}
-              >
-                {option.icon}
-              </div>
-              <h3 className="mt-4 font-display text-2xl font-bold text-white">{option.title}</h3>
-              <p className="mt-2 min-h-12 text-sm leading-relaxed text-slate-400">{option.description}</p>
-              <button
-                type="button"
-                onClick={() => onRegisterLeague(db.leagues[0]?.id || '', option.mode)}
-                className="mt-5 inline-flex min-h-[42px] items-center gap-2 text-sm font-semibold hover:opacity-80 cursor-pointer"
-                style={{ color: db.brand.primaryColor }}
-              >
-                {option.action}
-                <ArrowRight className="h-4 w-4" />
-              </button>
-            </article>
-          ))}
-        </div>
-      </section>
-
       {/* Road to the Co-Ed Champion of Champions Cup */}
       {cup?.enabled && cupSeeds.length >= 2 && (
-        <section className="order-5 mx-auto max-w-7xl px-4 sm:px-6 space-y-6">
+        <section className="mx-auto max-w-7xl px-4 sm:px-6 space-y-6">
           <div className="rounded-2xl border border-amber-400/25 bg-[#111821] p-6 sm:p-8 space-y-6">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-white/10 pb-5">
               <div className="space-y-1.5">
@@ -551,6 +408,10 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
             <p className="mt-1 text-sm text-slate-400">
               Find your next league or tournament.
             </p>
+            <div className="mt-2 inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#111821] px-3 py-1.5">
+              <span className="text-[11px] text-slate-400">Leagues &amp; Tournaments</span>
+              <span className="font-mono-num text-sm font-bold text-white">{db.leagues.length}</span>
+            </div>
           </div>
 
           <div className="flex items-center justify-between gap-3 sm:justify-end">
