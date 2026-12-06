@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Trophy,
@@ -9,7 +9,7 @@ import {
   Shield,
   X,
 } from 'lucide-react';
-import type { LeagueDatabase } from '../types.ts';
+import type { LeagueDatabase, StandingRow } from '../types.ts';
 import { SignInButton, useAppAuth } from '../auth/AuthProvider.tsx';
 import {
   calculateSeasonDurationLabel,
@@ -56,6 +56,7 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
 }) => {
   const auth = useAppAuth();
   const [section, setSection] = useState<HubSection>('standings');
+  const autoSelectedMembershipRef = useRef('');
   const [scheduleFilter, setScheduleFilter] = useState<'all' | 'Scheduled' | 'Final'>('all');
   const [scheduleView, setScheduleView] = useState<'league' | 'team'>('league');
   const [scheduleTeamId, setScheduleTeamId] = useState('');
@@ -81,6 +82,74 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
     () => (league ? computeStandings(league.id, db.teams, db.matches) : []),
     [league, db.teams, db.matches]
   );
+  const accountEmail = auth.email?.trim().toLowerCase();
+  const paidPlayer = useMemo(
+    () =>
+      auth.isSignedIn && auth.emailVerified && accountEmail
+        ? db.players
+            .filter(
+              (player) =>
+                player.email.trim().toLowerCase() === accountEmail &&
+                player.registrationStatus === 'Complete' &&
+                Boolean(player.teamId)
+            )
+            .sort((a, b) =>
+              (b.registrationCompletedAt || b.joinedTeamAt).localeCompare(
+                a.registrationCompletedAt || a.joinedTeamAt
+              )
+            )[0]
+        : undefined,
+    [auth.isSignedIn, auth.emailVerified, accountEmail, db.players]
+  );
+  const standingsRows = useMemo<{ row: StandingRow; isOpenSlot: boolean }[]>(() => {
+    if (!league) return [];
+    const rows = standings.map((row) => ({ row, isOpenSlot: false }));
+    const teamCapacity = Number.isFinite(league.maxTeams)
+      ? Math.max(0, Math.floor(league.maxTeams))
+      : 0;
+    const rowCount = Math.max(rows.length, teamCapacity);
+    for (let rank = rows.length + 1; rank <= rowCount; rank += 1) {
+      rows.push({
+        row: {
+          teamId: `open-slot:${league.id}:${rank}`,
+          teamName: `Open Team Slot ${rank}`,
+          kitColor: '#475569',
+          rank,
+          gp: 0,
+          w: 0,
+          d: 0,
+          l: 0,
+          gf: 0,
+          ga: 0,
+          gd: 0,
+          pts: 0,
+          isStrugglingLifeline: false,
+          isPlayoffSpot: false,
+        },
+        isOpenSlot: true,
+      });
+    }
+    return rows;
+  }, [league, standings]);
+  const paidPlayerTeam =
+    paidPlayer?.leagueId === league?.id
+      ? db.teams.find((team) => team.id === paidPlayer.teamId)
+      : undefined;
+  const paidPlayerStanding = paidPlayerTeam
+    ? standings.find((row) => row.teamId === paidPlayerTeam.id)
+    : undefined;
+  useEffect(() => {
+    if (!auth.isLoaded) return;
+    if (!paidPlayer) {
+      autoSelectedMembershipRef.current = '';
+      return;
+    }
+    const membershipKey = `${paidPlayer.id}:${paidPlayer.registrationCompletedAt || paidPlayer.registrationStatus}`;
+    if (autoSelectedMembershipRef.current !== membershipKey) {
+      autoSelectedMembershipRef.current = membershipKey;
+      onSelectLeague(paidPlayer.leagueId);
+    }
+  }, [auth.isLoaded, onSelectLeague, paidPlayer]);
   useEffect(() => {
     if (isOneDayEvent && section !== 'schedule') setSection('schedule');
   }, [isOneDayEvent, section]);
@@ -280,7 +349,7 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
       {isTestingPreview && (
         <div className="rounded-xl border border-amber-400/30 bg-amber-400/10 px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
           <span className="text-amber-200 font-medium">
-            PRE-SEASON TESTING PREVIEW: Play has not kicked off yet — standings show registered squads at 0 GP · 0 W · 0 D · 0 L · 0 PTS ({league.startDate}).
+            PRE-SEASON TESTING PREVIEW: No matches have been finalized yet. Confirmed teams show 0 GP · 0 W · 0 D · 0 L · 0 PTS; open rows reflect the team capacity set in Admin ({league.startDate}).
           </span>
           <span className="font-mono-num text-amber-300 font-bold shrink-0">
             Status: {league.status}
@@ -295,7 +364,12 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
             <div>
               <h2 className="font-display text-xl font-bold text-white">League Standings</h2>
               <p className="text-xs text-slate-400">
-                Top 4 qualify for Cash-Prize Playoffs. Ranks 8th–10th unlock the Struggling Team Lifeline. Squad Chemistry rewards shared matches, returning teammates, strong form, and league position.
+                Showing {standings.length} confirmed teams and {Math.max(0, standingsRows.length - standings.length)} open slots (Admin capacity: {league.maxTeams}). Standings reflect finalized results.
+                {paidPlayer?.leagueId === league.id
+                  ? paidPlayerStanding
+                    ? ` Your team, ${paidPlayerTeam?.name}, is ranked #${paidPlayerStanding.rank}.`
+                    : ` Your registration is linked to ${league.name}; its official rank appears when your team is confirmed.`
+                  : ''}
               </p>
             </div>
             <button
@@ -307,7 +381,7 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
             </button>
           </div>
 
-          {standings.length === 0 ? (
+          {standingsRows.length === 0 ? (
             <div className="p-8 sm:p-10 text-center space-y-4">
               <Users className="h-9 w-9 text-emerald-400 mx-auto" />
               <div className="space-y-1">
@@ -338,10 +412,20 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/5 text-sm">
-                  {standings.map((row) => {
+                  {standingsRows.map(({ row, isOpenSlot }) => {
                     const chemistry = chemistryByTeam.get(row.teamId);
+                    const isUserTeam = row.teamId === paidPlayerTeam?.id;
                     return (
-                    <tr key={row.teamId} className="hover:bg-white/[0.03] transition-colors">
+                    <tr
+                      key={row.teamId}
+                      className={`transition-colors ${
+                        isUserTeam
+                          ? 'bg-emerald-500/10'
+                          : isOpenSlot
+                            ? 'text-slate-500'
+                            : 'hover:bg-white/[0.03]'
+                      }`}
+                    >
                       <td className="py-3 px-4 font-mono-num text-xs font-bold text-slate-400">
                         <span className="inline-flex items-center gap-1">
                           {row.rank}
@@ -357,44 +441,59 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
                       </td>
                       <td className="py-3 px-4 font-medium text-white whitespace-nowrap">
                         <div className="space-y-1.5">
-                          <button
-                            type="button"
-                            onClick={() => onOpenClubhouse(row.teamId)}
-                            className="inline-flex items-center gap-2.5 hover:text-emerald-400 cursor-pointer"
-                          >
+                          <div className="inline-flex items-center gap-2.5">
                             <span
                               className="h-2.5 w-2.5 rounded-sm shrink-0"
                               style={{ backgroundColor: row.kitColor }}
                             />
-                            <span>{row.teamName}</span>
-                          </button>
-                          <div
-                            className="flex items-center gap-2"
-                            title="Chemistry blends current-roster match continuity, returning teammates from prior seasons, unbeaten and defensive form, and league position."
-                          >
-                            <span className="text-[10px] font-medium text-slate-400">
-                              Chemistry {chemistry?.percentage ?? 20}%
-                            </span>
-                            <span
-                              role="progressbar"
-                              aria-label={`${row.teamName} squad chemistry`}
-                              aria-valuemin={0}
-                              aria-valuemax={100}
-                              aria-valuenow={chemistry?.percentage ?? 20}
-                              className="h-1.5 w-16 overflow-hidden rounded-full bg-white/10"
-                            >
-                              <span
-                                className="block h-full rounded-full bg-emerald-400"
-                                style={{ width: `${chemistry?.percentage ?? 20}%` }}
-                              />
-                            </span>
-                            {chemistry?.coreDynasty && (
-                              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/25 bg-emerald-400/10 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300">
-                                <Shield className="h-3 w-3" />
-                                Core Dynasty
+                            {isOpenSlot ? (
+                              <span>{row.teamName}</span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => onOpenClubhouse(row.teamId)}
+                                className="inline-flex items-center gap-2 hover:text-emerald-400 cursor-pointer"
+                              >
+                                <span>{row.teamName}</span>
+                              </button>
+                            )}
+                            {isUserTeam && (
+                              <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                                Your team
                               </span>
                             )}
                           </div>
+                          {!isOpenSlot ? (
+                            <div
+                              className="flex items-center gap-2"
+                              title="Chemistry blends current-roster match continuity, returning teammates from prior seasons, unbeaten and defensive form, and league position."
+                            >
+                              <span className="text-[10px] font-medium text-slate-400">
+                                Chemistry {chemistry?.percentage ?? 20}%
+                              </span>
+                              <span
+                                role="progressbar"
+                                aria-label={`${row.teamName} squad chemistry`}
+                                aria-valuemin={0}
+                                aria-valuemax={100}
+                                aria-valuenow={chemistry?.percentage ?? 20}
+                                className="h-1.5 w-16 overflow-hidden rounded-full bg-white/10"
+                              >
+                                <span
+                                  className="block h-full rounded-full bg-emerald-400"
+                                  style={{ width: `${chemistry?.percentage ?? 20}%` }}
+                                />
+                              </span>
+                              {chemistry?.coreDynasty && (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/25 bg-emerald-400/10 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300">
+                                  <Shield className="h-3 w-3" />
+                                  Core Dynasty
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-[10px] text-slate-500">Awaiting team</span>
+                          )}
                         </div>
                       </td>
                       <td className="py-3 px-3 text-right font-mono-num text-slate-300">{row.gp}</td>
@@ -419,7 +518,9 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
                       </td>
                       <td className="py-3 px-4 text-xs whitespace-nowrap">
                         <div className="flex items-center gap-2.5">
-                          {isTestingPreview ? (
+                          {isOpenSlot ? (
+                            <span className="text-slate-500">Open team slot</span>
+                          ) : isTestingPreview ? (
                             <span className="text-amber-300">Pre-Season Preview</span>
                           ) : row.isPlayoffSpot ? (
                             <span className="font-medium text-emerald-400">Playoff Seed</span>
@@ -428,13 +529,15 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
                           ) : (
                             <span className="text-slate-500">Mid-Table</span>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => onOpenClubhouse(row.teamId)}
-                            className="rounded border border-white/15 px-2 py-0.5 text-[11px] font-semibold text-slate-200 hover:border-emerald-500/40 hover:text-emerald-300 cursor-pointer"
-                          >
-                            Manage
-                          </button>
+                          {!isOpenSlot && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenClubhouse(row.teamId)}
+                              className="rounded border border-white/15 px-2 py-0.5 text-[11px] font-semibold text-slate-200 hover:border-emerald-500/40 hover:text-emerald-300 cursor-pointer"
+                            >
+                              Manage
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
