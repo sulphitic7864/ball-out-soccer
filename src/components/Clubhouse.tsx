@@ -659,6 +659,33 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
         </div>
       </div>
 
+      <section
+        aria-labelledby="clubhouse-teammates-heading"
+        className="rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6"
+      >
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <div>
+            <h2 id="clubhouse-teammates-heading" className="font-display text-xl font-bold text-white">
+              Teammates
+            </h2>
+            <p className="mt-1 text-xs text-slate-400">{team.name} roster · {roster.length} players</p>
+          </div>
+        </div>
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {roster.map((teammate) => (
+            <article
+              key={teammate.id}
+              className="flex min-h-14 items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#090D12] px-4 py-3"
+            >
+              <span className="truncate text-sm font-semibold text-white">{teammate.name}</span>
+              <span className="shrink-0 text-[11px] text-slate-400">
+                {teammate.isCaptain ? 'Captain' : teammate.position}
+              </span>
+            </article>
+          ))}
+        </div>
+      </section>
+
       {statusFeedback && (
         <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-300">
           {statusFeedback}
