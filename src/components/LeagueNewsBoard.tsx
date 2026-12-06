@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { MessageSquare, Newspaper, Plus, Send, Vote, X } from 'lucide-react';
 import type { LeagueDatabase, LeagueNewsPost } from '../types.ts';
 import { useAppAuth } from '../auth/AuthProvider.tsx';
@@ -30,6 +30,9 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
   const [feedback, setFeedback] = useState('');
   const league = db.leagues.find((entry) => entry.id === leagueId);
   const globalBoard = isGlobalBoard || !league;
+  const pollsEnabled = globalBoard
+    ? db.leagues.some((entry) => entry.status === 'LIVE')
+    : league?.status === 'LIVE';
   const player = db.players.find((entry) => entry.id === activePlayerId && entry.leagueId === leagueId);
   const canParticipate = auth.isSignedIn && auth.emailVerified;
   const participantName = player?.name || displayName.trim();
@@ -39,13 +42,14 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
     () =>
       (db.newsPosts || [])
         .filter((post) =>
-          globalBoard
+          (post.kind !== 'poll' || pollsEnabled) &&
+          (globalBoard
             ? isGlobalPost(post)
             : isGlobalPost(post) ||
-              (post.leagueId === leagueId && post.week === (league?.currentWeek ?? 1))
+              (post.leagueId === leagueId && post.week === (league?.currentWeek ?? 1)))
         )
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-    [db.newsPosts, db.leagues, globalBoard, leagueId, league?.currentWeek]
+    [db.newsPosts, db.leagues, globalBoard, leagueId, league?.currentWeek, pollsEnabled]
   );
   const archivedCount = (db.newsPosts || []).filter(
     (post) =>
@@ -53,6 +57,10 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
       post.leagueId === leagueId &&
       post.week !== (league?.currentWeek ?? 1)
   ).length;
+
+  useEffect(() => {
+    if (!pollsEnabled && kind === 'poll') setKind('message');
+  }, [pollsEnabled, kind]);
 
   const update = async (url: string, body: object): Promise<boolean> => {
     try {
@@ -88,6 +96,10 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
     }
     if (!participantName) {
       setFeedback('Enter the name you want to use in the community.');
+      return;
+    }
+    if (kind === 'poll' && !pollsEnabled) {
+      setFeedback('Polls are available only while an event is live.');
       return;
     }
     const options = pollOptions.map((option) => option.trim()).filter(Boolean);
@@ -126,7 +138,7 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
                 {globalBoard ? 'Ball Out Soccer Community' : `${league?.name} News & Community`}
               </h2>
               <p className="text-xs text-slate-400">
-                Share posts and polls with the community. No team or paid league registration is required to participate.
+                Share posts with the community. Polls are available while an event is live; no team or paid league registration is required to participate.
               </p>
             </div>
           </div>
@@ -157,7 +169,9 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
             />
           )}
           <div className="flex gap-2">
-            {(['message', 'poll'] as const).map((nextKind) => (
+            {(['message', 'poll'] as const)
+              .filter((nextKind) => nextKind === 'message' || pollsEnabled)
+              .map((nextKind) => (
               <button
                 key={nextKind}
                 type="button"
@@ -168,7 +182,7 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
               >
                 {nextKind === 'poll' ? 'Post a poll' : 'Write a post'}
               </button>
-            ))}
+              ))}
           </div>
           <textarea
             required
@@ -239,107 +253,123 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
         </div>
       ) : (
         <div className="space-y-4">
-          {posts.map((post: LeagueNewsPost) => (
-            <article key={post.id} className="rounded-2xl border border-white/10 bg-[#111821] p-5 space-y-4">
-              <header className="flex items-start justify-between gap-3">
-                <div>
-                  <div className="text-sm font-semibold text-white">{post.authorName} <span className="text-xs font-normal text-emerald-300">· {isGlobalPost(post) ? 'Community' : post.teamName}</span></div>
-                  <div className="text-[11px] text-slate-500">
-                    {isGlobalPost(post) ? 'Community' : `Week ${post.week}`} · {new Date(post.createdAt).toLocaleString()}
+          {posts.map((post: LeagueNewsPost) => {
+            const isCommunityPoll = post.kind === 'poll' && isGlobalPost(post);
+            return (
+              <article key={post.id} className="rounded-2xl border border-white/10 bg-[#111821] p-5 space-y-4">
+                <header className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="text-sm font-semibold text-white">
+                      {isCommunityPoll ? (
+                        'Ball Out Community'
+                      ) : (
+                        <>
+                          {post.authorName}{' '}
+                          <span className="text-xs font-normal text-emerald-300">
+                            · {isGlobalPost(post) ? 'Community' : post.teamName}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      {isCommunityPoll ? '' : `${isGlobalPost(post) ? 'Community' : `Week ${post.week}`} · `}
+                      {new Date(post.createdAt).toLocaleString()}
+                    </div>
                   </div>
-                </div>
-                {post.kind === 'poll' && (
-                  <span className="rounded bg-amber-400/10 px-2 py-1 text-[10px] font-semibold text-amber-300">
-                    {isGlobalPost(post) ? 'BALL OUT COMMUNITY POLL' : 'WEEKLY POLL'}
-                  </span>
-                )}
-              </header>
-              <p className="whitespace-pre-wrap text-sm text-slate-200">{post.text}</p>
-
-              {post.kind === 'poll' && (
-                <div className="space-y-2">
-                  {(post.options || []).map((option) => (
-                    <button
-                      key={option.id}
-                      type="button"
-                      disabled={!canParticipate}
-                      onClick={() => void update(`/api/news/${post.id}/vote`, { optionId: option.id })}
-                      className="flex w-full items-center justify-between rounded-lg border border-white/10 bg-[#090D12] px-3 py-2 text-xs text-slate-200 hover:border-emerald-400/40 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      <span>{option.label}</span>
-                      <span className="font-mono-num text-emerald-300">{option.voterIds.length}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              <div className="flex flex-wrap gap-2">
-                {COMMUNITY_REACTIONS.map((emoji) => {
-                  const reaction = post.reactions.find((entry) => entry.emoji === emoji);
-                  return (
-                    <button
-                      key={emoji}
-                      type="button"
-                      disabled={!canParticipate}
-                      onClick={() => void update(`/api/news/${post.id}/reaction`, { emoji })}
-                      className="rounded-lg border border-white/10 bg-[#090D12] px-2.5 py-1.5 text-xs text-slate-200 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      {emoji} {reaction?.playerIds.length || 0}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="space-y-2 border-t border-white/10 pt-3">
-                {post.comments.map((comment) => (
-                  <div key={comment.id} className="rounded-lg bg-[#090D12] px-3 py-2 text-xs">
-                    <span className="font-semibold text-emerald-300">{comment.playerName}: </span>
-                    <span className="text-slate-200">{comment.text}</span>
-                  </div>
-                ))}
-                {canParticipate && <form
-                  onSubmit={async (event) => {
-                    event.preventDefault();
-                    const comment = comments[post.id]?.trim();
-                    if (!comment) return;
-                    if (!participantName) {
-                      setFeedback('Enter the name you want to use in the community.');
-                      return;
-                    }
-                    const saved = await update(`/api/news/${post.id}/comment`, { authorName: participantName, text: comment });
-                    if (saved) setComments((current) => ({ ...current, [post.id]: '' }));
-                  }}
-                  className="flex gap-2"
-                >
-                  <MessageSquare className="mt-2 h-4 w-4 shrink-0 text-slate-500" />
-                  {!player && (
-                    <input
-                      required
-                      maxLength={60}
-                      value={displayName}
-                      onChange={(event) => setDisplayName(event.target.value)}
-                      placeholder="Name"
-                      aria-label="Name to show in the community"
-                      className="w-28 shrink-0 rounded-lg border border-white/10 bg-[#090D12] px-2 py-2 text-xs text-white"
-                    />
+                  {post.kind === 'poll' && (
+                    <span className="rounded bg-amber-400/10 px-2 py-1 text-[10px] font-semibold text-amber-300">
+                      {isCommunityPoll ? 'COMMUNITY POLL' : 'WEEKLY POLL'}
+                    </span>
                   )}
-                  <input
-                    value={comments[post.id] || ''}
-                    onChange={(event) => setComments((current) => ({ ...current, [post.id]: event.target.value }))}
-                    maxLength={500}
-                    placeholder={isGlobalPost(post) ? 'Reply to the community…' : 'Reply to the division…'}
-                    className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#090D12] px-3 py-2 text-xs text-white"
-                  />
-                  <button type="submit" className="rounded-lg border border-white/10 px-3 py-2 text-xs font-semibold text-slate-200">Reply</button>
-                </form>}
-              </div>
-            </article>
-          ))}
+                </header>
+                <p className="whitespace-pre-wrap text-sm text-slate-200">{post.text}</p>
+
+                {post.kind === 'poll' && (
+                  <div className="space-y-2">
+                    {(post.options || []).map((option) => (
+                      <button
+                        key={option.id}
+                        type="button"
+                        disabled={!canParticipate}
+                        onClick={() => void update(`/api/news/${post.id}/vote`, { optionId: option.id })}
+                        className="flex w-full items-center justify-between rounded-lg border border-white/10 bg-[#090D12] px-3 py-2 text-xs text-slate-200 hover:border-emerald-400/40 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        <span>{option.label}</span>
+                        <span className="font-mono-num text-emerald-300">{option.voterIds.length}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap gap-2">
+                  {COMMUNITY_REACTIONS.map((emoji) => {
+                    const reaction = post.reactions.find((entry) => entry.emoji === emoji);
+                    return (
+                      <button
+                        key={emoji}
+                        type="button"
+                        disabled={!canParticipate}
+                        onClick={() => void update(`/api/news/${post.id}/reaction`, { emoji })}
+                        className="rounded-lg border border-white/10 bg-[#090D12] px-2.5 py-1.5 text-xs text-slate-200 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {emoji} {reaction?.playerIds.length || 0}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="space-y-2 border-t border-white/10 pt-3">
+                  {post.comments.map((comment) => (
+                    <div key={comment.id} className="rounded-lg bg-[#090D12] px-3 py-2 text-xs">
+                      <span className="font-semibold text-emerald-300">{comment.playerName}: </span>
+                      <span className="text-slate-200">{comment.text}</span>
+                    </div>
+                  ))}
+                  {canParticipate && <form
+                    onSubmit={async (event) => {
+                      event.preventDefault();
+                      const comment = comments[post.id]?.trim();
+                      if (!comment) return;
+                      if (!participantName) {
+                        setFeedback('Enter the name you want to use in the community.');
+                        return;
+                      }
+                      const saved = await update(`/api/news/${post.id}/comment`, { authorName: participantName, text: comment });
+                      if (saved) setComments((current) => ({ ...current, [post.id]: '' }));
+                    }}
+                    className="flex gap-2"
+                  >
+                    <MessageSquare className="mt-2 h-4 w-4 shrink-0 text-slate-500" />
+                    {!player && (
+                      <input
+                        required
+                        maxLength={60}
+                        value={displayName}
+                        onChange={(event) => setDisplayName(event.target.value)}
+                        placeholder="Name"
+                        aria-label="Name to show in the community"
+                        className="w-28 shrink-0 rounded-lg border border-white/10 bg-[#090D12] px-2 py-2 text-xs text-white"
+                      />
+                    )}
+                    <input
+                      value={comments[post.id] || ''}
+                      onChange={(event) => setComments((current) => ({ ...current, [post.id]: event.target.value }))}
+                      maxLength={500}
+                      placeholder={isGlobalPost(post) ? 'Reply to the community…' : 'Reply to the division…'}
+                      className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#090D12] px-3 py-2 text-xs text-white"
+                    />
+                    <button type="submit" className="rounded-lg border border-white/10 px-3 py-2 text-xs font-semibold text-slate-200">Reply</button>
+                  </form>}
+                </div>
+              </article>
+            );
+          })}
         </div>
       )}
       {archivedCount > 0 && (
         <p className="text-center text-[11px] text-slate-500">
-          {archivedCount} previous-week post(s) retained in history; weekly polls close when the next game week begins.
+          {archivedCount} previous-week post(s) retained in history
+          {pollsEnabled ? '; weekly polls close when the next game week begins.' : '.'}
         </p>
       )}
     </div>

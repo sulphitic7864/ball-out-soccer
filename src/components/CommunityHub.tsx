@@ -46,6 +46,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   const [busy, setBusy] = useState(false);
 
   const league = db.leagues.find((entry) => entry.id === leagueId);
+  const hasLiveEvent = db.leagues.some((entry) => entry.status === 'LIVE');
   const sectionInfo = sections.find((entry) => entry.id === section);
   const leaguePlayers = useMemo(
     () => db.players.filter((player) => player.leagueId === league?.id),
@@ -255,7 +256,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
               {db.leagues.length ? 'Your league community' : 'Ball Out Soccer Community'}
             </h1>
             <p className="mt-2 max-w-2xl text-sm text-slate-400">
-              League conversations, custom polls, private messages, rides, sub requests, and open roster spots live here.
+              League conversations, {hasLiveEvent ? 'custom polls,' : 'polls while events are live,'} private messages, rides, sub requests, and open roster spots live here.
             </p>
           </div>
           {db.leagues.length > 0 && (
@@ -275,22 +276,30 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
           )}
         </div>
         <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {sections.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              aria-label={`${item.label}. ${item.description}`}
-              aria-pressed={section === item.id}
-              onClick={() => setSection(item.id)}
-              className={`flex min-h-16 items-center rounded-xl border p-3 text-left transition-colors cursor-pointer ${
-                section === item.id
-                  ? 'border-emerald-400/50 bg-emerald-500/10'
-                  : 'border-white/10 bg-[#090D12] hover:border-white/25'
-              }`}
-            >
-              <span className="text-xs font-bold text-white">{item.label}</span>
-            </button>
-          ))}
+          {sections.map((item) => {
+            const label =
+              item.id === 'chat' && !hasLiveEvent ? 'Community Chat' : item.label;
+            const description =
+              item.id === 'chat' && !hasLiveEvent
+                ? 'Share posts and replies. Polls are available while an event is live.'
+                : item.description;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-label={`${label}. ${description}`}
+                aria-pressed={section === item.id}
+                onClick={() => setSection(item.id)}
+                className={`flex min-h-16 items-center rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                  section === item.id
+                    ? 'border-emerald-400/50 bg-emerald-500/10'
+                    : 'border-white/10 bg-[#090D12] hover:border-white/25'
+                }`}
+              >
+                <span className="text-xs font-bold text-white">{label}</span>
+              </button>
+            );
+          })}
         </div>
       </header>
 
@@ -319,7 +328,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
             <p className="mx-auto mt-2 max-w-lg text-sm text-slate-400">
               {db.leagues.length > 0
                 ? 'Select a league above to browse its community features.'
-                : 'Team-specific features will return when leagues and teams are available. Community posts and polls remain here.'}
+                : 'Team-specific features will return when leagues and teams are available. Community posts remain here; polls are available while an event is live.'}
             </p>
             <button
               type="button"

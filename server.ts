@@ -6994,6 +6994,9 @@ export async function createApp() {
     if (!team || !league || !db.players.some((player) => player.id === createdByPlayerId && player.teamId === team.id)) {
       return res.status(403).json({ error: 'A player on this team must create the poll.' });
     }
+    if (league.status !== 'LIVE') {
+      return res.status(400).json({ error: 'Polls are available only while this event is live.' });
+    }
     db.polls.unshift({
       id: uid('poll'),
       teamId,
@@ -7018,7 +7021,13 @@ export async function createApp() {
     const { optionId, playerId } = req.body as { optionId: string; playerId: string };
     const player = db.players.find((entry) => entry.id === playerId);
     const league = db.leagues.find((entry) => entry.id === poll.leagueId);
-    if (!player || player.teamId !== poll.teamId || (league && poll.week !== league.currentWeek)) {
+    if (
+      !player ||
+      player.teamId !== poll.teamId ||
+      !league ||
+      league.status !== 'LIVE' ||
+      poll.week !== league.currentWeek
+    ) {
       return res.status(403).json({ error: 'This poll is closed or you are not on this team.' });
     }
     if (!poll.options.some((option) => option.id === optionId)) {
@@ -7049,6 +7058,9 @@ export async function createApp() {
           .filter(Boolean)
       : [];
     if (!league) return res.status(404).json({ error: 'League not found.' });
+    if (kind === 'poll' && league.status !== 'LIVE') {
+      return res.status(400).json({ error: 'Polls are available only while this event is live.' });
+    }
     const player = db.players.find(
       (entry) =>
         entry.leagueId === league.id &&
@@ -7106,6 +7118,9 @@ export async function createApp() {
           .map((option) => option.trim().slice(0, 100))
           .filter(Boolean)
       : [];
+    if (kind === 'poll' && !db.leagues.some((entry) => entry.status === 'LIVE')) {
+      return res.status(400).json({ error: 'Community polls are available only while an event is live.' });
+    }
     const displayName = typeof authorName === 'string' ? authorName.trim().slice(0, 60) : '';
     if (!displayName) return res.status(400).json({ error: 'Enter a community display name.' });
     if (typeof text !== 'string' || !text.trim() || text.trim().length > 1000) {
@@ -7179,9 +7194,14 @@ export async function createApp() {
     const isGlobalPost =
       Boolean(post?.isGlobal) ||
       Boolean(post && !db.leagues.some((entry) => entry.id === post.leagueId));
+    const associatedLeague = post && db.leagues.find((entry) => entry.id === post.leagueId);
+    const pollEventIsLive = isGlobalPost
+      ? db.leagues.some((entry) => entry.status === 'LIVE')
+      : associatedLeague?.status === 'LIVE';
     if (
       !post ||
       post.kind !== 'poll' ||
+      !pollEventIsLive ||
       (!isGlobalPost && post.week !== db.leagues.find((entry) => entry.id === post.leagueId)?.currentWeek)
     ) {
       return res.status(404).json({ error: 'This poll is closed.' });
