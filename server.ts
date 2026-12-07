@@ -3334,11 +3334,150 @@ export async function createApp() {
       team.customFemaleCap = 7;
       team.autoFlippedCoEd = true;
     }
+    if (!team.captainId) {
+      team.captainId = player.id;
+      team.captainName = player.name;
+      player.isCaptain = true;
+    }
     db.players.push(player);
     markTeamRosterChanged(team, nowIso);
     setTeamConfirmation(team, league);
     saveDatabase(db);
     return res.json(db);
+  });
+
+  app.delete('/api/admin/leagues/:leagueId/participants/:playerId', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Only a database administrator can remove league participants.' });
+    }
+
+    const league = db.leagues.find((entry) => entry.id === req.params.leagueId);
+    if (!league) return res.status(404).json({ error: 'League, tournament, pickup session, or event not found.' });
+    const player = db.players.find(
+      (entry) => entry.id === req.params.playerId && entry.leagueId === league.id
+    );
+    if (!player) return res.status(404).json({ error: 'Participant not found in this competition.' });
+    const team = db.teams.find((entry) => entry.id === player.teamId && entry.leagueId === league.id);
+    const removingCaptain = Boolean(team && (player.isCaptain || team.captainId === player.id));
+    const pendingCheckoutIds = new Set<string>();
+    if (player.registrationCheckoutSessionId) pendingCheckoutIds.add(player.registrationCheckoutSessionId);
+    if (removingCaptain && team?.captainRegistrationSessionId) {
+      pendingCheckoutIds.add(team.captainRegistrationSessionId);
+    }
+    if (removingCaptain && team?.balanceCheckoutSessionId) {
+      pendingCheckoutIds.add(team.balanceCheckoutSessionId);
+    }
+
+    try {
+      for (const sessionId of pendingCheckoutIds) {
+        if (!stripe) {
+          return res.status(503).json({
+            error: 'Stripe is unavailable, so this participant’s pending payment cannot be safely cancelled.',
+          });
+        }
+        const session = await stripe.checkout.sessions.retrieve(sessionId);
+        if (session.status === 'open') {
+          await stripe.checkout.sessions.expire(session.id);
+          continue;
+        }
+        if (session.status === 'complete') {
+          const paymentIntentId =
+            typeof session.payment_intent === 'string'
+              ? session.payment_intent
+              : session.payment_intent?.id;
+          const paymentAlreadyRecorded =
+            session.payment_status === 'paid' &&
+            ((session.id === player.registrationCheckoutSessionId &&
+              player.registrationStatus === 'Complete') ||
+              (session.id === team?.captainRegistrationSessionId &&
+                team.registrationStatus === 'Complete' &&
+                team.captainPaymentIntentId === paymentIntentId) ||
+              (session.id === team?.balanceCheckoutSessionId &&
+                team.balanceCheckoutPaymentIntentId === paymentIntentId));
+          if (!paymentAlreadyRecorded) {
+            return res.status(409).json({
+              error: 'A payment is finishing for this participant. Wait for its status to update, then retry removal.',
+            });
+          }
+        }
+      }
+    } catch (error) {
+      console.error(`Unable to verify pending checkout before removing participant ${player.id}.`, error);
+      return res.status(502).json({ error: 'Could not safely check pending payments. Please try again.' });
+    }
+
+    if (team) {
+      if (removingCaptain) {
+        const replacementCaptain = db.players.find(
+          (entry) => entry.teamId === team.id && entry.id !== player.id
+        );
+        for (const rosterPlayer of db.players) {
+          if (rosterPlayer.teamId === team.id && rosterPlayer.id !== player.id) {
+            rosterPlayer.isCaptain = rosterPlayer.id === replacementCaptain?.id;
+          }
+        }
+        team.captainId = replacementCaptain?.id || '';
+        team.captainName = replacementCaptain?.name || '';
+        team.captainAccountId = undefined;
+        team.captainSetupSessionId = undefined;
+        team.captainRegistrationSessionId = undefined;
+        team.stripeCustomerId = undefined;
+        team.stripePaymentMethodId = undefined;
+        team.balanceCheckoutSessionId = undefined;
+        team.balanceCheckoutAmountCents = undefined;
+        team.balanceCheckoutPaymentIntentId = undefined;
+      }
+      if (team.lineupPositions) {
+        delete team.lineupPositions[player.id];
+      }
+      markTeamRosterChanged(team);
+    }
+
+    db.players = db.players.filter((entry) => entry.id !== player.id);
+    db.directMessages = db.directMessages.filter(
+      (entry) => entry.fromPlayerId !== player.id && entry.toPlayerId !== player.id
+    );
+    db.rsvps = db.rsvps.filter((entry) => entry.playerId !== player.id);
+    db.motmVotes = db.motmVotes.filter(
+      (entry) => entry.voterPlayerId !== player.id && entry.nomineePlayerId !== player.id
+    );
+    db.matchReactions = (db.matchReactions || []).filter((entry) => entry.playerId !== player.id);
+    db.rides = db.rides.filter(
+      (entry) => entry.riderPlayerId !== player.id && entry.driverPlayerId !== player.id
+    );
+    db.teamMessages = db.teamMessages
+      .filter((entry) => entry.senderId !== player.id)
+      .map((entry) => ({
+        ...entry,
+        replies: entry.replies?.filter((reply) => reply.senderId !== player.id),
+      }));
+    db.polls = db.polls.map((poll) => ({
+      ...poll,
+      options: poll.options.map((option) => ({
+        ...option,
+        voterIds: option.voterIds.filter((voterId) => voterId !== player.id),
+      })),
+    }));
+    db.subRequests = db.subRequests
+      .filter((entry) => entry.claimedByPlayerId !== player.id)
+      .map((entry) => ({
+        ...entry,
+        applications: entry.applications?.filter((application) => application.playerId !== player.id),
+      }));
+    db.teamInvites = db.teamInvites.filter(
+      (entry) =>
+        entry.invitedPlayerId !== player.id &&
+        entry.invitedByPlayerId !== player.id &&
+        entry.applicantPlayerId !== player.id
+    );
+    db.freeAgentInvites = db.freeAgentInvites.filter(
+      (entry) => entry.inviterPlayerId !== player.id
+    );
+    db.mutedPlayerIds = db.mutedPlayerIds.filter((playerId) => playerId !== player.id);
+    saveDatabase(db);
+    return res.json({ db });
   });
 
   app.get('/api/state', (_req, res) => {

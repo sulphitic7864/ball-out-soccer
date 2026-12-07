@@ -288,6 +288,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   );
   const [rosterPlayerPosition, setRosterPlayerPosition] = useState<Player['position']>('MID');
   const [rosterNotice, setRosterNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [removingParticipantId, setRemovingParticipantId] = useState('');
 
   const handleChangeAdminPassword = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -425,6 +426,44 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
       });
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleAdminRemoveParticipant = async (player: Player) => {
+    const confirmed = window.confirm(
+      `Remove ${player.name} from ${rosterManagerLeague?.name || 'this competition'}? This does not automatically refund payments. Historical match records will be retained.`
+    );
+    if (!confirmed) return;
+
+    setRemovingParticipantId(player.id);
+    setRosterNotice(null);
+    try {
+      const token = await account.getToken();
+      if (!token) {
+        account.openSignIn();
+        throw new Error('Sign in with a verified administrator account to remove participants.');
+      }
+      const response = await fetch(
+        `/api/admin/leagues/${encodeURIComponent(player.leagueId)}/participants/${encodeURIComponent(player.id)}`,
+        {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Could not remove this participant.');
+      onDatabaseUpdate(result.db);
+      setRosterNotice({
+        type: 'success',
+        message: `${player.name} was removed from ${rosterManagerLeague?.name || 'the competition'}.`,
+      });
+    } catch (error) {
+      setRosterNotice({
+        type: 'error',
+        message: error instanceof Error ? error.message : 'Could not remove this participant.',
+      });
+    } finally {
+      setRemovingParticipantId('');
     }
   };
 
@@ -570,6 +609,9 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const rosterManagerPlayers = db.players.filter(
     (player) => player.teamId === rosterTeamId && player.leagueId === rosterLeagueId
   );
+  const rosterLeagueParticipants = db.players
+    .filter((player) => player.leagueId === rosterLeagueId)
+    .sort((a, b) => a.name.localeCompare(b.name));
   const rosterGenderOptions: Array<'Male' | 'Female'> =
     rosterManagerLeague?.division === 'Male'
       ? ['Male']
@@ -4413,6 +4455,103 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
 
       {section === 'rosters' && authRole === 'admin' && (
         <div className="space-y-5">
+          {rosterNotice && (
+            <div
+              role="status"
+              className={`rounded-lg border px-3 py-2.5 text-xs ${
+                rosterNotice.type === 'success'
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                  : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+              }`}
+            >
+              {rosterNotice.message}
+            </div>
+          )}
+          <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#111821]">
+            <div className="flex flex-col gap-3 border-b border-white/10 p-5 sm:flex-row sm:items-end sm:justify-between">
+              <div>
+                <h2 className="font-display text-xl font-bold text-white">Registered Participants</h2>
+                <p className="mt-1 text-xs text-slate-400">
+                  View everyone registered in a league, tournament, pickup session, or event. Removing a person does not automatically refund payments.
+                </p>
+              </div>
+              <label className="w-full text-xs text-slate-400 sm:max-w-xs">
+                Competition
+                <select
+                  value={rosterLeagueId}
+                  onChange={(event) => {
+                    const nextLeagueId = event.target.value;
+                    setRosterLeagueId(nextLeagueId);
+                    setRosterTeamId(db.teams.find((team) => team.leagueId === nextLeagueId)?.id || '');
+                  }}
+                  className="mt-1 min-h-10 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-white"
+                >
+                  {db.leagues.map((league) => {
+                    const category =
+                      league.leagueType === 'League'
+                        ? 'League'
+                        : league.tournamentEventFormat === 'pickup-soccer'
+                          ? 'Pickup Soccer'
+                          : league.tournamentEventFormat === 'two-team-event'
+                            ? 'Event'
+                            : 'Tournament';
+                    return (
+                      <option key={league.id} value={league.id}>
+                        {league.name} · {category}
+                      </option>
+                    );
+                  })}
+                </select>
+              </label>
+            </div>
+            {!rosterManagerLeague ? (
+              <p className="p-5 text-xs text-slate-400">No competitions are available.</p>
+            ) : rosterLeagueParticipants.length === 0 ? (
+              <p className="p-5 text-xs text-slate-400">
+                No participants are currently registered in {rosterManagerLeague.name}.
+              </p>
+            ) : (
+              <ul className="divide-y divide-white/5">
+                {rosterLeagueParticipants.map((player) => {
+                  const playerTeam = db.teams.find((team) => team.id === player.teamId);
+                  return (
+                    <li
+                      key={player.id}
+                      className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-semibold text-white">{player.name}</span>
+                          {player.isCaptain && (
+                            <span className="rounded border border-emerald-500/20 bg-emerald-500/5 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                              Captain
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 break-all text-xs text-slate-400">
+                          {player.email} · {playerTeam?.name || 'Unassigned'} · {player.position} · {player.gender || 'Male'}
+                        </p>
+                        <p className="mt-1 text-[10px] text-slate-500">
+                          {player.registrationStatus || 'Pending Payment'} · ${player.registrationPaidAmount || 0} paid ·{' '}
+                          {player.waiverSigned ? 'Waiver signed' : 'Waiver pending'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleAdminRemoveParticipant(player)}
+                        disabled={removingParticipantId !== ''}
+                        aria-label={`Remove ${player.name} from ${rosterManagerLeague.name}`}
+                        className="min-h-9 shrink-0 rounded-lg border border-rose-400/25 px-3 py-2 text-xs font-semibold text-rose-200 hover:bg-rose-500/10 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {removingParticipantId === player.id ? 'Removing…' : 'Remove participant'}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+
           <div className="rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
             <div className="mb-5">
               <h2 className="font-display text-xl font-bold text-white">Add a Player to a Team</h2>
@@ -4435,19 +4574,6 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                 </button>
               </div>
             ) : null}
-
-            {rosterNotice && (
-              <div
-                role="status"
-                className={`mb-4 rounded-lg border px-3 py-2.5 text-xs ${
-                  rosterNotice.type === 'success'
-                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                    : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
-                }`}
-              >
-                {rosterNotice.message}
-              </div>
-            )}
 
             <form onSubmit={handleAdminAddRosterPlayer} className="grid gap-4 sm:grid-cols-2">
               <label className="space-y-1.5 text-xs font-medium text-slate-300">
