@@ -843,6 +843,7 @@ export async function createApp() {
     if (feeDue <= 0) throw new Error('There is no unpaid registration balance.');
     const session = await paymentClient.checkout.sessions.create({
       mode: 'payment',
+      payment_intent_data: { capture_method: 'automatic' },
       customer_email: player.email,
       allowed_payment_method_types: ['card'],
       line_items: [
@@ -2820,6 +2821,7 @@ export async function createApp() {
             },
           ],
           payment_intent_data: {
+            capture_method: 'automatic',
             setup_future_usage: 'off_session',
             metadata: {
               purpose: 'team_captain_registration_payment',
@@ -2960,6 +2962,7 @@ export async function createApp() {
           },
         ],
         payment_intent_data: {
+          capture_method: 'automatic',
           setup_future_usage: 'off_session',
           metadata: {
             purpose: 'team_balance_checkout',
@@ -3063,6 +3066,7 @@ export async function createApp() {
       }
       const session = await paymentClient.checkout.sessions.create({
         mode: 'payment',
+        payment_intent_data: { capture_method: 'automatic' },
         customer_email: identity.email,
         allowed_payment_method_types: ['card'],
         line_items: [
@@ -5003,6 +5007,7 @@ export async function createApp() {
             },
           ],
           payment_intent_data: {
+            capture_method: 'automatic',
             setup_future_usage: 'off_session',
             metadata: {
               purpose: 'team_captain_registration_payment',
@@ -5217,6 +5222,7 @@ export async function createApp() {
       try {
         const session = await paymentClient.checkout.sessions.create({
           mode: 'payment',
+          payment_intent_data: { capture_method: 'automatic' },
           customer_email: identity.email,
           allowed_payment_method_types: ['card'],
           line_items: [
@@ -5657,6 +5663,7 @@ export async function createApp() {
       }
       const session = await paymentClient.checkout.sessions.create({
         mode: 'payment',
+        payment_intent_data: { capture_method: 'automatic' },
         customer_email: identity.email,
         allowed_payment_method_types: ['card'],
         line_items: [
@@ -5870,6 +5877,7 @@ export async function createApp() {
         }
         const session = await paymentClient.checkout.sessions.create({
           mode: 'payment',
+          payment_intent_data: { capture_method: 'automatic' },
           customer_email: normalizedEmail,
           allowed_payment_method_types: ['card'],
           line_items: [
