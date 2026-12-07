@@ -56,6 +56,7 @@ export interface League {
   knockoutTeamCount?: number;
   tournamentEventDates?: string[];
   status: LeagueStatus;
+  teamBalanceDueDate?: string;
   venueId: string;
   locationName: string;
   dayOfWeek: 'Monday' | 'Tuesday' | 'Wednesday' | 'Thursday' | 'Friday' | 'Saturday' | 'Sunday';
@@ -146,6 +147,10 @@ export interface Team {
   captainSetupSessionId?: string;
   captainRegistrationSessionId?: string;
   registrationPaymentsRequireStripe?: boolean;
+  balanceCheckoutSessionId?: string;
+  balanceCheckoutAmountCents?: number;
+  balanceCheckoutPaymentIntentId?: string;
+  lastBalanceCollectionAttemptDate?: string;
   stripeCustomerId?: string;
   stripePaymentMethodId?: string;
   captainPaymentIntentId?: string;

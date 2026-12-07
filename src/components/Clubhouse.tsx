@@ -103,7 +103,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
   const [rideDriverPhoneMap, setRideDriverPhoneMap] = useState<Record<string, string>>({});
   const [rideChatInputs, setRideChatInputs] = useState<Record<string, string>>({});
   const [replyToMessageId, setReplyToMessageId] = useState('');
-  const [captainContributionAmount, setCaptainContributionAmount] = useState('');
+  const [balancePaymentBusy, setBalancePaymentBusy] = useState(false);
   const [openingPlayersNeeded, setOpeningPlayersNeeded] = useState(1);
   const [openingSlotFee, setOpeningSlotFee] = useState('');
 
@@ -635,6 +635,42 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
 
   const rank = standings.find((s) => s.teamId === team.id)?.rank ?? 1;
   const balanceDue = Math.max(0, Math.round((team.totalFee - team.amountPaid) * 100) / 100);
+  const startTeamBalanceCheckout = async () => {
+    if (!auth.isSignedIn) {
+      auth.openSignIn();
+      setStatusFeedback('Sign in with the verified team captain account to pay the team balance.');
+      return;
+    }
+    if (!auth.emailVerified) {
+      setStatusFeedback('Verify the team captain account email before paying the team balance.');
+      return;
+    }
+    setBalancePaymentBusy(true);
+    setStatusFeedback('');
+    try {
+      const token = await auth.getToken();
+      if (!token) throw new Error('Your sign-in session has expired. Sign in again.');
+      const response = await fetch(`/api/teams/${encodeURIComponent(team.id)}/balance-checkout`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Could not start secure balance payment.');
+      if (typeof result.checkoutUrl === 'string') {
+        window.location.assign(result.checkoutUrl);
+        return;
+      }
+      if (result.complete) {
+        setStatusFeedback('The team balance is already paid.');
+        return;
+      }
+      throw new Error('The payment provider did not return a checkout link.');
+    } catch (error) {
+      setStatusFeedback(error instanceof Error ? error.message : 'Could not start secure balance payment.');
+    } finally {
+      setBalancePaymentBusy(false);
+    }
+  };
   const splitLink = `${window.location.origin}/?join=${team.splitPayCode}`;
   const perPlayerSplit = Math.round((team.totalFee / Math.max(1, team.splitTargetPlayers)) * 100) / 100;
   const perCurrentRosterSplit = Math.round((team.totalFee / Math.max(1, roster.length)) * 100) / 100;
@@ -1877,6 +1913,11 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                       ${team.amountPaid}
                     </div>
                   </div>
+                  {league.teamBalanceDueDate && balanceDue > 0 && (
+                    <p className="text-[11px] text-slate-400">
+                      The saved payment method will be charged on {league.teamBalanceDueDate}. The captain can pay early below.
+                    </p>
+                  )}
                   <div>
                     <div className="text-[11px] text-slate-400">Balance</div>
                     <div className="font-mono-num text-lg font-bold text-amber-400">${balanceDue}</div>
@@ -1963,51 +2004,23 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                 )}
 
                 {actingPlayer.isCaptain && balanceDue > 0 && (
-                  <form
-                    onSubmit={async (event) => {
-                      event.preventDefault();
-                      try {
-                        const response = await fetch(`/api/teams/${team.id}/captain-contribution`, {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({
-                            playerId: actingPlayer.id,
-                            amount: Number(captainContributionAmount || balanceDue),
-                          }),
-                        });
-                        const data = await response.json();
-                        if (!response.ok) throw new Error(data.error || 'Could not record captain contribution.');
-                        onDatabaseUpdate(data);
-                        setCaptainContributionAmount('');
-                        setStatusFeedback('Captain contribution recorded; the team fee is now covered.');
-                      } catch (error) {
-                        setStatusFeedback(error instanceof Error ? error.message : 'Could not record contribution.');
-                      }
-                    }}
-                    className="space-y-2 rounded-xl border border-amber-400/20 bg-amber-400/5 p-3"
-                  >
-                    <div className="text-xs font-semibold text-amber-200">Captain covers the remaining team fee</div>
+                  <div className="space-y-2 rounded-xl border border-amber-400/20 bg-amber-400/5 p-3">
+                    <div className="text-xs font-semibold text-amber-200">Pay outstanding team balance</div>
                     <p className="text-[11px] text-slate-400">
-                      Current balance: ${balanceDue}. Cover it to mark the league fee paid; any amount above the balance is added to team league credit.
+                      Securely pay the current balance of ${balanceDue} now, even if the league has not started yet.
                     </p>
-                    <div className="flex gap-2">
-                      <input
-                        type="number"
-                        min="0.01"
-                        max={team.totalFee}
-                        step="0.01"
-                        required
-                        value={captainContributionAmount || balanceDue}
-                        onChange={(event) => setCaptainContributionAmount(event.target.value)}
-                        className="min-w-0 flex-1 rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs text-white"
-                        aria-label="Captain contribution amount"
-                      />
-                      <button type="submit" className="rounded-lg bg-amber-400 px-3 py-2 text-xs font-bold text-slate-950">
-                        Record Payment
-                      </button>
-                    </div>
-                    <p className="text-[10px] text-slate-500">Demo ledger only; connect a payment provider before charging real money.</p>
-                  </form>
+                    <button
+                      type="button"
+                      onClick={startTeamBalanceCheckout}
+                      disabled={balancePaymentBusy || !auth.configured}
+                      className="w-full rounded-lg bg-amber-400 px-3 py-2 text-xs font-bold text-slate-950 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {balancePaymentBusy ? 'Opening secure checkout...' : `Pay $${balanceDue} Balance`}
+                    </button>
+                    {!auth.configured && (
+                      <p className="text-[10px] text-amber-200">Secure sign-in is not configured for this team.</p>
+                    )}
+                  </div>
                 )}
 
                 {actingPlayer.isCaptain && openSlots > 0 && balanceDue > 0 && (

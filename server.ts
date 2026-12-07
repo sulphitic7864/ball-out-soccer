@@ -768,6 +768,10 @@ export async function createApp() {
       'captainRegistrationSessionId',
       'registrationCheckoutSessionId',
       'registrationPaymentIntentId',
+      'balanceCheckoutSessionId',
+      'balanceCheckoutAmountCents',
+      'balanceCheckoutPaymentIntentId',
+      'lastBalanceCollectionAttemptDate',
       'checkoutSessionId',
       'paymentIntentId',
       'stripeProcessedEventIds',
@@ -1107,6 +1111,101 @@ export async function createApp() {
         }
       });
     return roster;
+  };
+  const teamBalanceChargeLocks = new Set<string>();
+  const collectLeagueTeamBalances = async (
+    league: League,
+    paymentClient: Stripe,
+    attemptDate: string
+  ): Promise<Array<{ teamId: string; teamName: string; status: string; amount?: number; error?: string }>> => {
+    const results: Array<{ teamId: string; teamName: string; status: string; amount?: number; error?: string }> = [];
+    for (const team of db.teams.filter((entry) => entry.leagueId === league.id)) {
+      setTeamConfirmation(team, league);
+      if (!teamMeetsMinimumRoster(team, league)) {
+        results.push({ teamId: team.id, teamName: team.name, status: 'below-minimum-roster' });
+        continue;
+      }
+      if (team.seasonFeeSettled || team.amountPaid >= team.totalFee) {
+        team.seasonFeeSettled = true;
+        results.push({ teamId: team.id, teamName: team.name, status: 'already-settled' });
+        continue;
+      }
+      if (team.lastBalanceCollectionAttemptDate === attemptDate) {
+        results.push({ teamId: team.id, teamName: team.name, status: 'already-attempted' });
+        continue;
+      }
+      if (teamBalanceChargeLocks.has(team.id)) {
+        results.push({ teamId: team.id, teamName: team.name, status: 'payment-in-progress' });
+        continue;
+      }
+      const amountDue = Math.round((team.totalFee - team.amountPaid) * 100) / 100;
+      teamBalanceChargeLocks.add(team.id);
+      try {
+        if (team.balanceCheckoutSessionId && team.balanceCheckoutAmountCents === Math.round(amountDue * 100)) {
+          const checkout = await paymentClient.checkout.sessions.retrieve(team.balanceCheckoutSessionId);
+          if (checkout.status === 'open' || checkout.status === 'complete') {
+            results.push({ teamId: team.id, teamName: team.name, status: 'checkout-pending', amount: amountDue });
+            continue;
+          }
+        }
+        if (!team.stripeCustomerId || !team.stripePaymentMethodId) {
+          team.lastBalanceCollectionAttemptDate = attemptDate;
+          results.push({
+            teamId: team.id,
+            teamName: team.name,
+            status: 'payment-method-missing',
+            amount: amountDue,
+          });
+          continue;
+        }
+        const intent = await paymentClient.paymentIntents.create(
+          {
+            amount: Math.round(amountDue * 100),
+            currency: (process.env.STRIPE_CURRENCY || 'cad').toLowerCase(),
+            customer: team.stripeCustomerId,
+            payment_method: team.stripePaymentMethodId,
+            off_session: true,
+            confirm: true,
+            description: `${league.name} team fee — ${team.name}`,
+            metadata: { leagueId: league.id, teamId: team.id },
+          },
+          {
+            idempotencyKey: `team-balance-${league.id}-${team.id}-${attemptDate}-${team.stripePaymentMethodId}`,
+          }
+        );
+        if (intent.status !== 'succeeded') {
+          throw new Error(`Stripe payment status: ${intent.status}`);
+        }
+        team.amountPaid = Math.min(team.totalFee, team.amountPaid + amountDue);
+        team.captainPaymentIntentId = intent.id;
+        team.seasonFeeSettled = team.amountPaid >= team.totalFee;
+        team.registrationStatus = team.seasonFeeSettled ? 'Complete' : 'Pending Payment';
+        team.registrationCompletedAt = team.seasonFeeSettled
+          ? team.registrationCompletedAt || new Date().toISOString()
+          : undefined;
+        team.lastBalanceCollectionAttemptDate = attemptDate;
+        setTeamConfirmation(team, league);
+        results.push({ teamId: team.id, teamName: team.name, status: 'charged', amount: amountDue });
+      } catch (error) {
+        team.lastBalanceCollectionAttemptDate = attemptDate;
+        const message = error instanceof Error ? error.message : 'Stripe payment failed.';
+        console.error(`Team balance payment failed for team ${team.id}.`, error);
+        results.push({ teamId: team.id, teamName: team.name, status: 'payment-failed', amount: amountDue, error: message });
+      } finally {
+        teamBalanceChargeLocks.delete(team.id);
+      }
+    }
+    saveDatabase(db);
+    return results;
+  };
+  const collectDueLeagueBalances = async () => {
+    if (!stripe || !process.env.STRIPE_WEBHOOK_SECRET) return;
+    const today = new Date().toISOString().slice(0, 10);
+    for (const league of db.leagues) {
+      if (!league.teamBalanceDueDate || league.teamBalanceDueDate > today) continue;
+      const paymentClient = stripe;
+      await collectLeagueTeamBalances(league, paymentClient, today);
+    }
   };
   const notifyWaitlistForLeague = async (
     league: League,
@@ -2187,6 +2286,56 @@ export async function createApp() {
         }
 
         if (
+          metadata.purpose === 'team_balance_checkout' &&
+          session.mode === 'payment' &&
+          session.payment_status === 'paid'
+        ) {
+          const team = db.teams.find((entry) => entry.id === metadata.teamId);
+          const league = db.leagues.find((entry) => entry.id === metadata.leagueId);
+          const captain = db.players.find((entry) => entry.id === metadata.captainId);
+          const paymentIntentId =
+            typeof session.payment_intent === 'string'
+              ? session.payment_intent
+              : session.payment_intent?.id;
+          const sessionCustomerId =
+            typeof session.customer === 'string' ? session.customer : session.customer?.id;
+          const paidAmount = (session.amount_total || 0) / 100;
+          if (!team || !league || !captain || !paymentIntentId || paidAmount <= 0) {
+            throw new Error('Team balance payment is missing its team, league, captain, or payment details.');
+          }
+          const alreadyProcessed =
+            team.balanceCheckoutSessionId === session.id &&
+            team.balanceCheckoutPaymentIntentId === paymentIntentId;
+          const paidEmail = session.customer_details?.email?.trim().toLowerCase();
+          const outstandingBalance = Math.round((team.totalFee - team.amountPaid) * 100);
+          const validPayment =
+            alreadyProcessed ||
+            (team.balanceCheckoutSessionId === session.id &&
+              team.balanceCheckoutAmountCents === Math.round(paidAmount * 100) &&
+              team.captainAccountId === metadata.captainAccountId &&
+              team.captainId === metadata.captainId &&
+              captain.teamId === team.id &&
+              captain.email.trim().toLowerCase() === paidEmail &&
+              team.stripeCustomerId === sessionCustomerId &&
+              outstandingBalance === Math.round(paidAmount * 100));
+          if (!validPayment) {
+            await stripe.refunds.create(
+              { payment_intent: paymentIntentId },
+              { idempotencyKey: `refund-invalid-team-balance-${session.id}` }
+            );
+          } else if (!alreadyProcessed) {
+            team.amountPaid = Math.min(team.totalFee, team.amountPaid + paidAmount);
+            team.balanceCheckoutPaymentIntentId = paymentIntentId;
+            team.seasonFeeSettled = team.amountPaid >= team.totalFee;
+            team.registrationStatus = team.seasonFeeSettled ? 'Complete' : 'Pending Payment';
+            if (team.seasonFeeSettled) {
+              team.registrationCompletedAt = team.registrationCompletedAt || new Date().toISOString();
+            }
+            setTeamConfirmation(team, league);
+          }
+        }
+
+        if (
           metadata.purpose === 'solo_registration_payment' &&
           session.mode === 'payment' &&
           session.payment_status === 'paid'
@@ -2742,6 +2891,108 @@ export async function createApp() {
     }
   });
 
+  app.post('/api/teams/:id/balance-checkout', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const paymentClient = requireStripe(res);
+    if (!paymentClient) return;
+    const team = db.teams.find((entry) => entry.id === req.params.id);
+    if (!team) return res.status(404).json({ error: 'Team not found.' });
+    const captain = db.players.find((entry) => entry.id === team.captainId && entry.teamId === team.id);
+    if (!captain) return res.status(404).json({ error: 'Team captain registration not found.' });
+    if (
+      captain.email.trim().toLowerCase() !== identity.email ||
+      (team.captainAccountId && team.captainAccountId !== identity.userId)
+    ) {
+      return res.status(403).json({ error: 'Only this team’s verified captain can pay its balance.' });
+    }
+
+    const amountDue = Math.max(0, Math.round((team.totalFee - team.amountPaid) * 100) / 100);
+    if (amountDue <= 0) return res.json({ complete: true });
+    if (teamBalanceChargeLocks.has(team.id)) {
+      return res.status(409).json({ error: 'A balance payment is already processing. Try again shortly.' });
+    }
+
+    teamBalanceChargeLocks.add(team.id);
+    try {
+      if (team.balanceCheckoutSessionId) {
+        const previousSession = await paymentClient.checkout.sessions.retrieve(team.balanceCheckoutSessionId);
+        if (
+          previousSession.status === 'open' &&
+          team.balanceCheckoutAmountCents === Math.round(amountDue * 100) &&
+          previousSession.url
+        ) {
+          return res.json({ checkoutUrl: previousSession.url });
+        }
+        if (previousSession.status === 'complete') {
+          return res.status(409).json({ error: 'Payment is processing. Refresh your team balance shortly.' });
+        }
+        if (previousSession.status === 'open') {
+          await paymentClient.checkout.sessions.expire(previousSession.id);
+        }
+      }
+
+      if (!team.stripeCustomerId) {
+        const customer = await paymentClient.customers.create({
+          email: identity.email,
+          name: captain.name,
+          metadata: { teamId: team.id, leagueId: team.leagueId, captainAccountId: identity.userId },
+        });
+        team.stripeCustomerId = customer.id;
+      }
+      team.captainAccountId = identity.userId;
+      team.registrationPaymentsRequireStripe = true;
+      saveDatabase(db);
+      const league = db.leagues.find((entry) => entry.id === team.leagueId);
+      if (!league) return res.status(404).json({ error: 'League not found.' });
+      const session = await paymentClient.checkout.sessions.create({
+        mode: 'payment',
+        customer: team.stripeCustomerId,
+        allowed_payment_method_types: ['card'],
+        line_items: [
+          {
+            quantity: 1,
+            price_data: {
+              currency: (process.env.STRIPE_CURRENCY || 'cad').toLowerCase(),
+              unit_amount: Math.round(amountDue * 100),
+              product_data: { name: `${league.name} team balance — ${team.name}` },
+            },
+          },
+        ],
+        payment_intent_data: {
+          setup_future_usage: 'off_session',
+          metadata: {
+            purpose: 'team_balance_checkout',
+            teamId: team.id,
+            leagueId: league.id,
+            captainId: captain.id,
+            captainAccountId: identity.userId,
+          },
+        },
+        metadata: {
+          purpose: 'team_balance_checkout',
+          teamId: team.id,
+          leagueId: league.id,
+          captainId: captain.id,
+          captainAccountId: identity.userId,
+        },
+        success_url: `${appBaseUrl()}/dashboard?balancePayment=success`,
+        cancel_url: `${appBaseUrl()}/dashboard?balancePayment=cancelled`,
+      });
+      if (!session.url) throw new Error('Stripe did not return a team balance payment URL.');
+      team.balanceCheckoutSessionId = session.id;
+      team.balanceCheckoutAmountCents = Math.round(amountDue * 100);
+      team.balanceCheckoutPaymentIntentId = undefined;
+      saveDatabase(db);
+      return res.json({ checkoutUrl: session.url });
+    } catch (error) {
+      console.error(`Unable to create team balance Checkout session for team ${team.id}.`, error);
+      return res.status(502).json({ error: 'Could not start secure balance payment. Please try again.' });
+    } finally {
+      teamBalanceChargeLocks.delete(team.id);
+    }
+  });
+
   app.post('/api/registration-invites/:id/checkout', async (req, res) => {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
@@ -2924,6 +3175,31 @@ export async function createApp() {
     res.json({ ok: true, db });
   });
 
+  app.post('/api/admin/leagues/:id/team-balance-due-date', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Only an administrator can change the team balance due date.' });
+    }
+    const league = db.leagues.find((entry) => entry.id === req.params.id);
+    if (!league) return res.status(404).json({ error: 'League not found.' });
+    const { dueDate } = req.body as { dueDate?: unknown };
+    if (
+      typeof dueDate !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(dueDate) ||
+      !Number.isFinite(new Date(`${dueDate}T00:00:00.000Z`).getTime()) ||
+      new Date(`${dueDate}T00:00:00.000Z`).toISOString().slice(0, 10) !== dueDate
+    ) {
+      return res.status(400).json({ error: 'Choose a valid team balance due date.' });
+    }
+    league.teamBalanceDueDate = dueDate;
+    saveDatabase(db);
+    if (dueDate <= new Date().toISOString().slice(0, 10)) {
+      await collectDueLeagueBalances();
+    }
+    return res.json({ db });
+  });
+
   app.post('/api/admin/leagues/:id/charge-team-balances', async (req, res) => {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
@@ -2936,67 +3212,11 @@ export async function createApp() {
     if (!league) return res.status(404).json({ error: 'League not found.' });
     const previousStatus = league.status;
 
-    const chargeResults: Array<{ teamId: string; teamName: string; status: string; amount?: number; error?: string }> = [];
-    for (const team of db.teams.filter((entry) => entry.leagueId === league.id)) {
-      setTeamConfirmation(team, league);
-      if (!teamMeetsMinimumRoster(team, league)) {
-        chargeResults.push({ teamId: team.id, teamName: team.name, status: 'below-minimum-roster' });
-        continue;
-      }
-      if (team.seasonFeeSettled || team.amountPaid >= team.totalFee) {
-        team.seasonFeeSettled = true;
-        chargeResults.push({ teamId: team.id, teamName: team.name, status: 'already-settled' });
-        continue;
-      }
-      const amountDue = Math.round((team.totalFee - team.amountPaid) * 100) / 100;
-      if (!team.stripeCustomerId || !team.stripePaymentMethodId) {
-        chargeResults.push({
-          teamId: team.id,
-          teamName: team.name,
-          status: 'payment-method-missing',
-          amount: amountDue,
-        });
-        continue;
-      }
-      try {
-        const intent = await paymentClient.paymentIntents.create(
-          {
-            amount: Math.round(amountDue * 100),
-            currency: (process.env.STRIPE_CURRENCY || 'cad').toLowerCase(),
-            customer: team.stripeCustomerId,
-            payment_method: team.stripePaymentMethodId,
-            off_session: true,
-            confirm: true,
-            description: `${league.name} team fee — ${team.name}`,
-            metadata: { leagueId: league.id, teamId: team.id },
-          },
-          {
-            idempotencyKey: `season-fee-${league.id}-${team.id}-${league.startDate}-${team.stripePaymentMethodId}`,
-          }
-        );
-        if (intent.status !== 'succeeded') {
-          throw new Error(`Stripe payment status: ${intent.status}`);
-        }
-        team.amountPaid = team.totalFee;
-        team.captainPaymentIntentId = intent.id;
-        team.seasonFeeSettled = true;
-        team.registrationStatus = 'Complete';
-        team.registrationCompletedAt = new Date().toISOString();
-        setTeamConfirmation(team, league);
-        const captain = db.players.find((player) => player.id === team.captainId);
-        if (captain) {
-          captain.registrationPaidAmount = amountDue;
-          captain.registrationStatus = 'Complete';
-          captain.registrationCompletedAt = team.registrationCompletedAt;
-        }
-        chargeResults.push({ teamId: team.id, teamName: team.name, status: 'charged', amount: amountDue });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'Stripe payment failed.';
-        console.error(`Season fee payment failed for team ${team.id}.`, error);
-        chargeResults.push({ teamId: team.id, teamName: team.name, status: 'payment-failed', amount: amountDue, error: message });
-      }
-    }
-    saveDatabase(db);
+    const chargeResults = await collectLeagueTeamBalances(
+      league,
+      paymentClient,
+      new Date().toISOString().slice(0, 10)
+    );
     const failed = chargeResults.some((result) =>
       ['payment-method-missing', 'payment-failed'].includes(result.status)
     );
@@ -3747,9 +3967,11 @@ export async function createApp() {
       indoorOutdoor,
       venueFields,
       entryFeeDeposit: _ignoredDeposit,
+      teamBalanceDueDate: _ignoredBalanceDueDate,
       ...leagueFields
     } = body;
     void _ignoredDeposit;
+    void _ignoredBalanceDueDate;
     Object.assign(league, leagueFields, {
       division: updatedDivision,
       competitionStructure: updatedCompetitionStructure,
@@ -8459,6 +8681,15 @@ export async function createApp() {
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API route not found.' });
   });
+
+  const runDueBalanceCollection = () => {
+    void collectDueLeagueBalances().catch((error) => {
+      console.error('Automatic team balance collection failed.', error);
+    });
+  };
+  runDueBalanceCollection();
+  const dueBalanceCollectionTimer = setInterval(runDueBalanceCollection, 5 * 60 * 1000);
+  dueBalanceCollectionTimer.unref();
 
   app.use('/uploads', express.static(leagueImageDirectory));
 

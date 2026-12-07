@@ -70,6 +70,8 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   const [savingPlayerId, setSavingPlayerId] = useState('');
   const [payingPlayerId, setPayingPlayerId] = useState('');
   const [paymentFeedback, setPaymentFeedback] = useState<{ playerId: string; message: string } | null>(null);
+  const [payingBalanceTeamId, setPayingBalanceTeamId] = useState('');
+  const [balancePaymentFeedback, setBalancePaymentFeedback] = useState<{ teamId: string; message: string } | null>(null);
   const { players, teams, leagues, upcomingMatches, recentResults, waitlistEntries } = useMemo(() => {
     const email = auth.email?.trim().toLowerCase();
     const matchingPlayers = db.players.filter((player) => player.email.trim().toLowerCase() === email);
@@ -171,6 +173,37 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       });
     } finally {
       setPayingPlayerId('');
+    }
+  };
+
+  const handleTeamBalancePayment = async (teamId: string) => {
+    setPayingBalanceTeamId(teamId);
+    setBalancePaymentFeedback(null);
+    try {
+      const token = await auth.getToken();
+      if (!token) throw new Error('Your sign-in session has expired. Sign in again.');
+      const response = await fetch(`/api/teams/${encodeURIComponent(teamId)}/balance-checkout`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not start secure balance payment.');
+      if (typeof data.checkoutUrl === 'string') {
+        window.location.assign(data.checkoutUrl);
+        return;
+      }
+      if (data.complete) {
+        setBalancePaymentFeedback({ teamId, message: 'The team balance is already paid.' });
+        return;
+      }
+      throw new Error('The payment provider did not return a checkout link.');
+    } catch (error) {
+      setBalancePaymentFeedback({
+        teamId,
+        message: error instanceof Error ? error.message : 'Could not start secure balance payment.',
+      });
+    } finally {
+      setPayingBalanceTeamId('');
     }
   };
 
@@ -382,27 +415,66 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                 </p>
               </div>
             ) : (
-              teams.map((team) => (
-                <article key={team.id} className="rounded-xl border border-white/10 bg-[#111821] p-4">
-                  <h3 className="truncate text-sm font-semibold text-white">{team.name}</h3>
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onOpenTeam(team.id, 'locker')}
-                      className="rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/5"
-                    >
-                      Team space & RSVP
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onOpenTeam(team.id, 'roster')}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/5"
-                    >
-                      <CircleDollarSign className="h-3.5 w-3.5" aria-hidden="true" /> Team fees & roster
-                    </button>
-                  </div>
-                </article>
-              ))
+              teams.map((team) => {
+                const due = Math.max(0, Math.round((team.totalFee - team.amountPaid) * 100) / 100);
+                const league = leagues.find((entry) => entry.id === team.leagueId);
+                const isCaptain =
+                  team.captainAccountId === auth.userId ||
+                  ownedPlayerIds.has(team.captainId) ||
+                  db.players.some(
+                    (player) => player.teamId === team.id && player.isCaptain && ownedPlayerIds.has(player.id)
+                  );
+                return (
+                  <article key={team.id} className="rounded-xl border border-white/10 bg-[#111821] p-4">
+                    <h3 className="truncate text-sm font-semibold text-white">{team.name}</h3>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onOpenTeam(team.id, 'locker')}
+                        className="rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/5"
+                      >
+                        Team space & RSVP
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onOpenTeam(team.id, 'roster')}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/5"
+                      >
+                        <CircleDollarSign className="h-3.5 w-3.5" aria-hidden="true" /> Team fees & roster
+                      </button>
+                    </div>
+                    {isCaptain && due > 0 && (
+                      <div className="mt-3 rounded-lg border border-amber-400/20 bg-amber-400/5 p-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <p className="text-xs font-semibold text-amber-100">
+                              Team balance: {money.format(due)}
+                            </p>
+                            <p className="mt-1 text-[11px] text-slate-400">
+                              {league?.teamBalanceDueDate
+                                ? `Automatically collected on ${league.teamBalanceDueDate}; pay early any time.`
+                                : 'Pay securely now; your league administrator has not set an automatic collection date.'}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleTeamBalancePayment(team.id)}
+                            disabled={payingBalanceTeamId === team.id || !auth.isSignedIn || !auth.emailVerified}
+                            className="rounded-lg bg-amber-400 px-3 py-2 text-xs font-bold text-slate-950 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            {payingBalanceTeamId === team.id ? 'Opening checkout...' : 'Pay balance'}
+                          </button>
+                        </div>
+                        {balancePaymentFeedback?.teamId === team.id && (
+                          <p role="status" className="mt-2 text-[11px] text-amber-100">
+                            {balancePaymentFeedback.message}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </article>
+                );
+              })
             )}
           </div>
         </div>

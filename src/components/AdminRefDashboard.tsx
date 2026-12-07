@@ -114,6 +114,8 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [chargingLeagueId, setChargingLeagueId] = useState('');
+  const [balanceDueDateDrafts, setBalanceDueDateDrafts] = useState<Record<string, string>>({});
+  const [savingBalanceDueDateLeagueId, setSavingBalanceDueDateLeagueId] = useState('');
   const navigationGroups = [
     {
       label: 'League Operations',
@@ -4597,6 +4599,79 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
       {/* 7. PAYMENTS LEDGER (PLAYER-FORMED TEAMS) */}
       {section === 'payments' && authRole === 'admin' && (
         <div className="rounded-2xl border border-white/10 bg-[#111821] overflow-hidden">
+          <div className="border-b border-white/10 bg-emerald-500/5 p-5">
+            <h2 className="font-display text-lg font-bold text-white">Automatic Team Balance Due Dates</h2>
+            <p className="mt-1 text-xs text-slate-400">
+              Saved cards are charged on the due date. Captains can pay the outstanding balance at any time, and you can extend the date even after a league starts.
+            </p>
+            <div className="mt-4 grid gap-3 md:grid-cols-2">
+              {db.leagues.map((league) => {
+                const dueDate = Object.prototype.hasOwnProperty.call(balanceDueDateDrafts, league.id)
+                  ? balanceDueDateDrafts[league.id]
+                  : league.teamBalanceDueDate || '';
+                return (
+                  <form
+                    key={league.id}
+                    className="flex flex-wrap items-end gap-2 rounded-xl border border-white/10 bg-[#090D12] p-3"
+                    onSubmit={async (event) => {
+                      event.preventDefault();
+                      if (!dueDate) {
+                        setStatusMsg('Choose a due date for automatic team balance collection.');
+                        return;
+                      }
+                      setSavingBalanceDueDateLeagueId(league.id);
+                      try {
+                        const token = await account.getToken();
+                        if (!token) throw new Error('Sign in with an authorized admin account first.');
+                        const response = await fetch(`/api/admin/leagues/${league.id}/team-balance-due-date`, {
+                          method: 'POST',
+                          headers: {
+                            'Content-Type': 'application/json',
+                            Authorization: `Bearer ${token}`,
+                          },
+                          body: JSON.stringify({ dueDate }),
+                        });
+                        const result = await response.json();
+                        if (!response.ok) throw new Error(result.error || 'Could not save the team balance due date.');
+                        onDatabaseUpdate(result.db);
+                        setBalanceDueDateDrafts((current) => ({ ...current, [league.id]: dueDate }));
+                        setStatusMsg(
+                          `Team balance collection is scheduled for ${league.name} on ${dueDate}.`
+                        );
+                      } catch (error) {
+                        setStatusMsg(error instanceof Error ? error.message : 'Could not save the due date.');
+                      } finally {
+                        setSavingBalanceDueDateLeagueId('');
+                      }
+                    }}
+                  >
+                    <label className="min-w-[180px] flex-1 text-[10px] text-slate-400">
+                      {league.name} · team balance due
+                      <input
+                        type="date"
+                        required
+                        value={dueDate}
+                        onChange={(event) =>
+                          setBalanceDueDateDrafts((current) => ({
+                            ...current,
+                            [league.id]: event.target.value,
+                          }))
+                        }
+                        className="mt-1 w-full rounded-lg border border-white/15 bg-[#111821] px-3 py-2 text-sm text-white"
+                      />
+                    </label>
+                    <button
+                      type="submit"
+                      disabled={savingBalanceDueDateLeagueId === league.id || !account.isSignedIn || !account.emailVerified}
+                      className="min-h-10 rounded-lg bg-emerald-500 px-3 py-2 text-xs font-semibold text-slate-950 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {savingBalanceDueDateLeagueId === league.id ? 'Saving...' : 'Save Due Date'}
+                    </button>
+                  </form>
+                );
+              })}
+            </div>
+          </div>
           <div className="px-5 py-4 border-b border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
               <h2 className="font-display text-xl font-bold text-white">
