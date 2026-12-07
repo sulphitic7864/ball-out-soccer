@@ -68,6 +68,8 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   const [profileDrafts, setProfileDrafts] = useState<Record<string, ProfileDraft>>({});
   const [profileFeedback, setProfileFeedback] = useState<ProfileFeedback | null>(null);
   const [savingPlayerId, setSavingPlayerId] = useState('');
+  const [payingPlayerId, setPayingPlayerId] = useState('');
+  const [paymentFeedback, setPaymentFeedback] = useState<{ playerId: string; message: string } | null>(null);
   const { players, teams, leagues, upcomingMatches, recentResults, waitlistEntries } = useMemo(() => {
     const email = auth.email?.trim().toLowerCase();
     const matchingPlayers = db.players.filter((player) => player.email.trim().toLowerCase() === email);
@@ -128,6 +130,49 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       .filter((player) => player.email.trim().toLowerCase() === auth.email?.trim().toLowerCase())
       .map((player) => player.id)
   );
+
+  const handleRegistrationPayment = async (player: Player) => {
+    const team = teams.find((entry) => entry.id === player.teamId);
+    if (!team) {
+      setPaymentFeedback({ playerId: player.id, message: 'Team details are unavailable.' });
+      return;
+    }
+    setPayingPlayerId(player.id);
+    setPaymentFeedback(null);
+    try {
+      const token = await auth.getToken();
+      if (!token) throw new Error('Your sign-in session has expired. Sign in again.');
+      const endpoint = player.isFreeAgent
+        ? `/api/players/${encodeURIComponent(player.id)}/complete-payment`
+        : player.isCaptain
+          ? `/api/teams/${encodeURIComponent(team.id)}/captain-payment-setup`
+          : '';
+      if (!endpoint) throw new Error('This registration must be paid through its team invitation.');
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not start secure registration payment.');
+      if (typeof data.checkoutUrl === 'string') {
+        window.location.assign(data.checkoutUrl);
+        return;
+      }
+      if (data.complete) {
+        setPaymentFeedback({
+          playerId: player.id,
+          message: 'Payment is already complete. Refresh your account to see the updated status.',
+        });
+      }
+    } catch (error) {
+      setPaymentFeedback({
+        playerId: player.id,
+        message: error instanceof Error ? error.message : 'Could not start secure registration payment.',
+      });
+    } finally {
+      setPayingPlayerId('');
+    }
+  };
 
   const handleProfileSave = async (
     event: React.FormEvent<HTMLFormElement>,
@@ -437,6 +482,29 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                       </span>
                     </div>
                   </div>
+                  {ownedPlayerIds.has(player.id) &&
+                    player.registrationStatus !== 'Complete' &&
+                    player.waiverSigned &&
+                    (player.isFreeAgent || player.isCaptain) && (
+                      <div className="mt-4 rounded-lg border border-amber-400/25 bg-amber-400/5 p-3">
+                        <p className="text-xs text-amber-100">
+                          Registration payment is pending. You are accepted only after Stripe confirms payment.
+                        </p>
+                        <button
+                          type="button"
+                          disabled={payingPlayerId === player.id}
+                          onClick={() => void handleRegistrationPayment(player)}
+                          className="mt-2 rounded-lg bg-emerald-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {payingPlayerId === player.id ? 'Opening Stripe...' : 'Continue to Secure Payment'}
+                        </button>
+                        {paymentFeedback?.playerId === player.id && (
+                          <p role="alert" className="mt-2 text-xs text-rose-300">
+                            {paymentFeedback.message}
+                          </p>
+                        )}
+                      </div>
+                    )}
                   {team && (
                     <button
                       type="button"
