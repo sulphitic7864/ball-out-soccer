@@ -1025,7 +1025,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                     {team.name} Private Locker Room Chat
                   </h2>
                   <p className="text-[11px] text-slate-400">
-                    Coordinate kits, loans, and carpools with your league.
+                    Reply to any team message. There is no message or reply count limit.
                   </p>
                 </div>
               </div>

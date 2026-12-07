@@ -86,7 +86,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
     teamConfirmed?: boolean;
     pendingAmount?: number;
     friendInvite?: FreeAgentFriendInvite;
-    requiresCardSetup?: boolean;
+    requiresPaymentCheckout?: boolean;
     checkoutUrl?: string;
   } | null>(null);
   const [copied, setCopied] = useState(false);
@@ -238,15 +238,21 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
           position,
           waiverSigned: waiverChecked,
           waiverSignatureName: waiverSignature,
-          paymentProcessed: true,
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Standby signup failed');
-      onDatabaseUpdate(data);
+      if (data.checkoutUrl) {
+        window.location.assign(data.checkoutUrl);
+        return;
+      }
+      onDatabaseUpdate(data.db || data);
       setSuccessResult({
         title: `Added to ${matchedSplitTeam.name} Standby Waitlist`,
-        subtitle: `$${formatMoney(standbyFee)} standby registration paid. You will be automatically promoted when a matching spot opens.`,
+        subtitle:
+          standbyFee > 0
+            ? `Your standby fee is paid. You will be automatically promoted when a matching spot opens.`
+            : 'No payment was due. You will be automatically promoted when a matching spot opens.',
         teamId: matchedSplitTeam.id,
       });
     } catch (err) {
@@ -292,7 +298,12 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
     : 0;
   const checkoutAmountDue =
     mode === 'team'
-      ? 0
+      ? paymentMode === 'full'
+        ? effectiveTeamFee
+        : Math.min(
+            effectiveTeamFee,
+            Math.round((effectiveTeamFee / Math.max(1, splitTargetPlayers)) * 100) / 100
+          )
       : mode === 'split'
       ? matchedSplitTeam
         ? matchedSplitTeam.amountPaid >= matchedSplitTeam.totalFee
@@ -407,7 +418,13 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
               registrationStatus: data.captain.registrationStatus,
               teamRegistrationStatus: data.team.registrationStatus,
               teamConfirmed: data.team.isConfirmed,
-              requiresCardSetup: Boolean(data.checkoutUrl),
+              pendingAmount:
+                data.team.totalFee > 0
+                  ? paymentMode === 'full'
+                    ? data.team.totalFee
+                    : Math.min(data.team.totalFee, data.team.totalFee / Math.max(1, data.team.splitTargetPlayers))
+                  : 0,
+              requiresPaymentCheckout: data.team.totalFee > 0,
               checkoutUrl: data.checkoutUrl || undefined,
             });
             return;
@@ -415,13 +432,21 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
           throw new Error(data.error || 'Team registration failed');
         }
         onDatabaseUpdate(data.db);
+        if (data.checkoutUrl) {
+          window.location.assign(data.checkoutUrl);
+          return;
+        }
         const capStatus: 'Pending Payment' | 'Complete' = data.captain.registrationStatus || 'Pending Payment';
         const teamStatus: 'Pending Payment' | 'Complete' = data.team.registrationStatus || 'Pending Payment';
         setSuccessResult({
           title: `${data.team.name} — Team created`,
           subtitle:
-            data.team.totalFee > 0
-              ? `Your team is created. Share the invite code now so players can join and pay their shares. The team stays unconfirmed until the full fee is received and the roster minimum is met. Set up the captain card to cover any remaining balance at season start.`
+          data.team.totalFee > 0
+            ? `Your team is saved, but registration is not complete until the captain pays $${formatMoney(
+                paymentMode === 'full'
+                  ? data.team.totalFee
+                  : Math.min(data.team.totalFee, data.team.totalFee / Math.max(1, data.team.splitTargetPlayers))
+              )}. Invited players can pay their shares now; the team is confirmed when the full fee and roster minimum are met.`
               : `Your team is registered with no team balance due.`,
           teamId: data.team.id,
           playerId: data.captain.id,
@@ -429,8 +454,13 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
           registrationStatus: capStatus,
           teamRegistrationStatus: teamStatus,
           teamConfirmed: data.team.isConfirmed,
-          pendingAmount: 0,
-          requiresCardSetup: Boolean(data.checkoutUrl),
+          pendingAmount:
+            data.team.totalFee > 0
+              ? paymentMode === 'full'
+                ? data.team.totalFee
+                : Math.min(data.team.totalFee, data.team.totalFee / Math.max(1, data.team.splitTargetPlayers))
+              : 0,
+          requiresPaymentCheckout: data.team.totalFee > 0,
           checkoutUrl: data.checkoutUrl || undefined,
         });
       } else if (mode === 'split') {
@@ -515,6 +545,10 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Free agent registration failed');
+        if (data.checkoutUrl) {
+          window.location.assign(data.checkoutUrl);
+          return;
+        }
         onDatabaseUpdate(data.db);
         const soloFee = selectedLeague?.entryFeeSolo ?? 250;
         const pStatus: 'Pending Payment' | 'Complete' = data.player.registrationStatus || 'Pending Payment';
@@ -663,39 +697,37 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                 (successResult.pendingAmount ?? 0) > 0 && (
                   <div className="mt-4 pt-4 border-t border-amber-400/25 flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs text-amber-200">
-                      Complete ${formatMoney(successResult.pendingAmount || 0)} payment now to finalize and mark registration Complete.
+                      Pay ${formatMoney(successResult.pendingAmount || 0)} securely now to finalize registration.
                     </span>
                     <button
                       type="button"
                       onClick={async () => {
-                        const r = await fetch(
-                          `/api/players/${successResult.playerId}/complete-payment`,
-                          {
+                        try {
+                          const token = await auth.getToken();
+                          if (!token) throw new Error('Sign in again before paying.');
+                          const endpoint = successResult.requiresPaymentCheckout && successResult.teamId
+                            ? `/api/teams/${successResult.teamId}/captain-payment-setup`
+                            : `/api/players/${successResult.playerId}/complete-payment`;
+                          const response = await fetch(endpoint, {
                             method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ amount: successResult.pendingAmount }),
+                            headers: { Authorization: `Bearer ${token}` },
+                          });
+                          const data = await response.json();
+                          if (!response.ok) throw new Error(data.error || 'Could not start secure payment.');
+                          if (typeof data.checkoutUrl === 'string') {
+                            window.location.assign(data.checkoutUrl);
+                            return;
                           }
-                        );
-                        const d = await r.json();
-                        if (r.ok) {
-                          onDatabaseUpdate(d.db);
-                          setSuccessResult((prev) =>
-                            prev
-                              ? {
-                                  ...prev,
-                                  title: prev.title.replace('Pending Payment (Not Complete)', 'Registration Complete').replace('Pending Payment', 'Complete'),
-                                  subtitle: `Payment of $${formatMoney(prev.pendingAmount || 0)} processed! Registration is now Complete.`,
-                                  registrationStatus: 'Complete',
-                                  teamRegistrationStatus: d.team.registrationStatus,
-                                  teamConfirmed: d.team.isConfirmed,
-                                }
-                              : null
-                          );
+                          if (data.complete) {
+                            setError('Payment is already complete. Refresh your registration status.');
+                          }
+                        } catch (paymentError) {
+                          setError(paymentError instanceof Error ? paymentError.message : 'Could not start secure payment.');
                         }
                       }}
                       className="rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
                     >
-                      Pay ${formatMoney(successResult.pendingAmount || 0)} &amp; Mark Complete
+                      Pay ${formatMoney(successResult.pendingAmount || 0)} with Stripe
                     </button>
                   </div>
                 )}
@@ -709,8 +741,8 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                         {successResult.friendInvite.friendName}
                       </span>
                       <div className="text-emerald-200/80">
-                        Accepting adds {successResult.friendInvite.friendName} &amp; charges +$
-                        {successResult.friendInvite.friendFee} to you ($
+                        Accepting adds {successResult.friendInvite.friendName} after you pay +$
+                        {successResult.friendInvite.friendFee} ($
                         {successResult.friendInvite.totalIfAccepted} total for both).
                       </div>
                     </div>
@@ -719,33 +751,43 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                         <button
                           type="button"
                           onClick={async () => {
-                            const r = await fetch(
-                              `/api/free-agent-invites/${successResult.friendInvite!.id}/respond`,
-                              {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({ decision: 'Accepted' }),
+                            try {
+                              const token = await auth.getToken();
+                              if (!token) throw new Error('Sign in again before paying.');
+                              const response = await fetch(
+                                `/api/free-agent-invites/${successResult.friendInvite!.id}/respond`,
+                                {
+                                  method: 'POST',
+                                  headers: {
+                                    'Content-Type': 'application/json',
+                                    Authorization: `Bearer ${token}`,
+                                  },
+                                  body: JSON.stringify({ decision: 'Accepted' }),
+                                }
+                              );
+                              const data = await response.json();
+                              if (!response.ok) throw new Error(data.error || 'Could not accept friend invite.');
+                              if (typeof data.checkoutUrl === 'string') {
+                                window.location.assign(data.checkoutUrl);
+                                return;
                               }
-                            );
-                            const d = await r.json();
-                            if (r.ok) {
-                              onDatabaseUpdate(d.db);
+                              onDatabaseUpdate(data.db);
                               setSuccessResult((prev) =>
                                 prev
                                   ? {
                                       ...prev,
-                                      subtitle: `Friend invite accepted! ${d.friendPlayer.name} joined ${prev.title.replace('Free Agent Registered — Placed on ', '')}. Total paid by you for both: $${d.invite.totalIfAccepted}.`,
-                                      friendInvite: d.invite,
+                                      subtitle: `Friend invite accepted! ${data.friendPlayer.name} joined your team. Total paid by you for both: $${data.invite.totalIfAccepted}.`,
+                                      friendInvite: data.invite,
                                     }
                                   : null
                               );
-                            } else {
-                              setError(d.error || 'Could not accept friend invite');
+                            } catch (requestError) {
+                              setError(requestError instanceof Error ? requestError.message : 'Could not accept friend invite.');
                             }
                           }}
                           className="rounded-lg bg-amber-400 px-3 py-1.5 font-bold text-slate-950 hover:bg-amber-300 cursor-pointer"
                         >
-                          Friend Accepts (+${successResult.friendInvite.friendFee} → $
+                          Pay Friend Fee (+${successResult.friendInvite.friendFee} → $
                           {successResult.friendInvite.totalIfAccepted} Total)
                         </button>
                       </div>
@@ -796,11 +838,12 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
               >
                 Close
               </button>
-              {successResult.teamId && (
+              {successResult.teamId &&
+                (successResult.requiresPaymentCheckout || successResult.registrationStatus !== 'Pending Payment') && (
                 <button
                   type="button"
                   onClick={async () => {
-                    if (successResult.requiresCardSetup) {
+                    if (successResult.requiresPaymentCheckout) {
                       if (successResult.checkoutUrl) {
                         window.location.assign(successResult.checkoutUrl);
                         return;
@@ -825,7 +868,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                   }}
                   className="min-h-[42px] rounded-lg bg-emerald-500 px-5 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400 cursor-pointer"
                 >
-                  {successResult.requiresCardSetup ? 'Continue to Secure Card Setup' : 'Open Team Locker Room'}
+                  {successResult.requiresPaymentCheckout ? 'Continue to Secure Payment' : 'Open Team Locker Room'}
                 </button>
               )}
             </div>
@@ -1046,7 +1089,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                                 onChange={(event) => setStandbyPaymentAuthorized(event.target.checked)}
                                 className="mt-0.5 h-4 w-4 accent-amber-400"
                               />
-                              <span>Authorize and process the ${formatMoney(standbyFee)} demo standby payment.</span>
+                              <span>Continue to secure checkout to pay the ${formatMoney(standbyFee)} standby fee.</span>
                             </label>
                           )}
                           <button
@@ -1532,13 +1575,26 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
               <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4 space-y-2.5">
                 {mode === 'team' ? (
                   <>
-                    <div className="text-xs font-semibold text-white">Secure card setup</div>
+                    <div className="text-xs font-semibold text-white">Secure registration payment</div>
                     <p className="text-xs text-slate-300">
-                      Stripe securely saves your card without charging it now. At season start, the league administrator can charge only the unpaid team-fee balance after confirmed players’ contributions are applied.
+                      The captain pays their selected team-fee share during registration. Invited players can pay their shares now; the team is accepted once the full fee and roster minimum are met.
                     </p>
                     <div className="text-[11px] text-emerald-300">
-                      Team fee: ${formatMoney(effectiveTeamFee)} · Due today: $0 · Your card is not stored by Ball Out Soccer.
+                      Team fee: ${formatMoney(effectiveTeamFee)} · Due now: ${formatMoney(checkoutAmountDue)}.
                     </div>
+                    {checkoutAmountDue > 0 && (
+                      <label className="flex items-start gap-3 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={paymentAuthorized}
+                          onChange={(event) => setPaymentAuthorized(event.target.checked)}
+                          className="mt-0.5 h-5 w-5 rounded border-white/20 bg-[#111821] accent-emerald-500"
+                        />
+                        <span className="text-xs text-slate-200">
+                          Continue to Stripe to pay ${formatMoney(checkoutAmountDue)} now. The registration is not complete until payment succeeds.
+                        </span>
+                      </label>
+                    )}
                   </>
                 ) : (
                   <>
@@ -1560,7 +1616,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                         className="mt-0.5 h-5 w-5 rounded border-white/20 bg-[#111821] accent-emerald-500"
                       />
                       <span className="text-xs text-slate-200">
-                        Authorize and process payment of ${formatMoney(checkoutAmountDue)} now to finalize and mark registration Complete.
+                        Continue to Stripe Checkout to pay ${formatMoney(checkoutAmountDue)}. Registration is Complete only after payment succeeds.
                       </span>
                     </label>
                     <p className="text-[11px] text-slate-400">
@@ -1635,7 +1691,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                   <span>No payment required today — reserves priority pre-season spot.</span>
                 )}
                 {mode === 'team' && registrationStep === 2 && (
-                  <span>Due today: $0. Your team balance is collected at season start.</span>
+                  <span>Due now: ${formatMoney(checkoutAmountDue)}. Invited players pay their shares before the season starts.</span>
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-2.5">
@@ -1659,10 +1715,9 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                   Cancel
                 </button>
                 {!standbyRegistration &&
-                  mode !== 'waitlist' &&
-                  mode !== 'team' &&
+                  mode === 'solo' &&
                   checkoutAmountDue > 0 &&
-                  ((mode !== 'solo') || registrationStep === 2) && (
+                  registrationStep === 2 && (
                   <button
                     type="button"
                     disabled={submitting || !genderEligibility.allowed || db.leagues.length === 0}
@@ -1694,7 +1749,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                       ? 'Next'
                       : mode === 'team'
                       ? effectiveTeamFee > 0
-                        ? 'Save team & set up card'
+                        ? `Create Team & Pay $${formatMoney(checkoutAmountDue)}`
                         : 'Create team'
                       : mode === 'waitlist'
                       ? 'Join Early-Bird Waitlist'

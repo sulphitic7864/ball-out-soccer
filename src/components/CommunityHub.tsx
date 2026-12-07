@@ -17,7 +17,7 @@ interface CommunityHubProps {
 
 const sections: { id: CommunitySection; label: string; description: string }[] = [
   { id: 'chat', label: 'Community Chat & Polls', description: 'Post, vote, react, and reply without registering for a league.' },
-  { id: 'messages', label: '1-on-1 Messages', description: 'Message players in your selected league privately.' },
+  { id: 'messages', label: '1-on-1 Messages', description: 'Send unlimited private messages and reply to any message in your selected league.' },
   { id: 'rides', label: 'Ride Hub', description: 'Coordinate matchday rides and pickups.' },
   { id: 'subs', label: 'Sub Requests', description: 'Browse team requests and accept as a player or guest.' },
   { id: 'rosters', label: 'Roster Invites & Open Spots', description: 'Find available roster spots and respond to team invitations.' },
@@ -36,6 +36,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   const [leagueId, setLeagueId] = useState(db.leagues[0]?.id || '');
   const [peerId, setPeerId] = useState('');
   const [messageText, setMessageText] = useState('');
+  const [replyToDirectMessageId, setReplyToDirectMessageId] = useState('');
   const [rideLandmark, setRideLandmark] = useState('');
   const [ridePhone, setRidePhone] = useState('');
   const [rideMatchId, setRideMatchId] = useState('');
@@ -70,6 +71,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
           (entry.fromPlayerId === peer.id && entry.toPlayerId === player.id))
     )
     .sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+  const replyToDirectMessage = thread.find((entry) => entry.id === replyToDirectMessageId);
   const upcomingMatches = db.matches
     .filter(
       (match) =>
@@ -166,8 +168,12 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       toPlayerId: peer.id,
       toName: peer.name,
       text: messageText,
+      replyToMessageId: replyToDirectMessage?.id,
     }, true);
-    if (sent) setMessageText('');
+    if (sent) {
+      setMessageText('');
+      setReplyToDirectMessageId('');
+    }
   };
 
   const postRide = async (event: React.FormEvent) => {
@@ -403,13 +409,18 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
               <div className="flex flex-col gap-3 border-b border-white/10 pb-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <h2 className="font-display text-xl font-bold text-white">1-on-1 Messages</h2>
-                  <p className="mt-1 text-xs text-slate-400">Private messages are limited to players in {league.name}.</p>
+                  <p className="mt-1 text-xs text-slate-400">
+                    Private messages are limited to players in {league.name}; there is no message or reply count limit.
+                  </p>
                 </div>
                 {peerPlayers.length > 0 && (
                   <select
                     aria-label="Choose message recipient"
                     value={peer?.id || ''}
-                    onChange={(event) => setPeerId(event.target.value)}
+                    onChange={(event) => {
+                      setPeerId(event.target.value);
+                      setReplyToDirectMessageId('');
+                    }}
                     className="min-h-10 rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white"
                   >
                     {peerPlayers.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
@@ -425,21 +436,53 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                           <span className="font-semibold text-emerald-300">{entry.fromName}</span>
                           <time>{new Date(entry.timestamp).toLocaleString()}</time>
                         </div>
+                        {entry.replyToMessageId && (() => {
+                          const repliedTo = thread.find((message) => message.id === entry.replyToMessageId);
+                          return repliedTo ? (
+                            <div className="mt-2 border-l-2 border-emerald-400/40 pl-2 text-xs text-slate-400">
+                              <span className="font-semibold text-emerald-300">{repliedTo.fromName}: </span>
+                              {repliedTo.text.slice(0, 140)}
+                            </div>
+                          ) : null;
+                        })()}
                         <p className="mt-1 whitespace-pre-wrap text-sm text-slate-200">{entry.text}</p>
+                        <button
+                          type="button"
+                          onClick={() => setReplyToDirectMessageId(entry.id)}
+                          className="mt-2 inline-flex items-center gap-1 rounded-lg border border-white/10 px-2.5 py-1 text-[11px] font-semibold text-slate-300 hover:border-emerald-400/40 hover:text-white"
+                        >
+                          <MessageCircle className="h-3 w-3" />
+                          Reply
+                        </button>
                       </article>
                     )) : <p className="py-10 text-center text-sm text-slate-500">Start a conversation with {peer.name}.</p>}
                   </div>
+                  {replyToDirectMessage && (
+                    <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border-l-2 border-emerald-400/50 bg-[#090D12] px-3 py-2 text-xs text-slate-400">
+                      <span>
+                        Replying to <strong className="text-emerald-300">{replyToDirectMessage.fromName}</strong>:{' '}
+                        {replyToDirectMessage.text.slice(0, 140)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setReplyToDirectMessageId('')}
+                        className="shrink-0 rounded px-2 py-1 text-slate-300 hover:text-white"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  )}
                   <form onSubmit={sendDirectMessage} className="flex gap-2 border-t border-white/10 pt-4">
                     <input
                       required
                       maxLength={1000}
                       value={messageText}
                       onChange={(event) => setMessageText(event.target.value)}
-                      placeholder={`Message ${peer.name}…`}
+                      placeholder={replyToDirectMessage ? 'Write your reply…' : `Message ${peer.name}…`}
                       className="min-w-0 flex-1 rounded-lg border border-white/15 bg-[#090D12] px-3 py-2.5 text-sm text-white"
                     />
                     <button disabled={busy} className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50 cursor-pointer">
-                      Send
+                      {replyToDirectMessage ? 'Reply' : 'Send'}
                     </button>
                   </form>
                 </>

@@ -99,6 +99,9 @@ export interface TeamStandbyEntry {
   position: PlayerPosition;
   createdAt: string;
   registrationPaidAmount?: number;
+  registrationCheckoutSessionId?: string;
+  registrationPaymentIntentId?: string;
+  paymentVerified?: boolean;
   paidAt?: string;
   waiverSignedAt?: string;
   waiverSignatureName?: string;
@@ -141,6 +144,8 @@ export interface Team {
   seasonFeeSettled?: boolean;
   captainAccountId?: string;
   captainSetupSessionId?: string;
+  captainRegistrationSessionId?: string;
+  registrationPaymentsRequireStripe?: boolean;
   stripeCustomerId?: string;
   stripePaymentMethodId?: string;
   captainPaymentIntentId?: string;
@@ -198,6 +203,8 @@ export interface Player {
   waiverSignatureName?: string;
   registrationPaidAmount?: number;
   paidByPlayerId?: string;
+  registrationCheckoutSessionId?: string;
+  registrationPaymentIntentId?: string;
   registrationStatus?: RegistrationStatus;
   registrationCompletedAt?: string;
 }
@@ -458,6 +465,7 @@ export interface DirectMessage {
   toName: string;
   text: string;
   timestamp: string;
+  replyToMessageId?: string;
 }
 
 export interface MatchRsvp {
@@ -638,6 +646,8 @@ export interface FreeAgentFriendInvite {
   status: 'Pending' | 'Accepted' | 'Declined';
   createdAt: string;
   acceptedAt?: string;
+  checkoutSessionId?: string;
+  paymentIntentId?: string;
 }
 
 export interface LeagueDatabase {
