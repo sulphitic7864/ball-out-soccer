@@ -207,8 +207,13 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   const matchedPromo = db.promoCodes.find(
     (p) => p.active && p.code.toLowerCase() === promoCode.trim().toLowerCase()
   );
+  const promoDiscountAmount = selectedLeague && matchedPromo
+    ? matchedPromo.discountPercent !== undefined
+      ? Math.round(selectedLeague.entryFeeTeam * matchedPromo.discountPercent) / 100
+      : matchedPromo.discountAmount || 0
+    : 0;
   const effectiveTeamFee = selectedLeague
-    ? Math.max(0, selectedLeague.entryFeeTeam - (matchedPromo?.discountAmount || 0))
+    ? Math.max(0, selectedLeague.entryFeeTeam - promoDiscountAmount)
     : 2500;
   const maxTeamInviteCount = selectedLeague
     ? Math.max(
@@ -1281,7 +1286,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                     />
                     {matchedPromo && (
                       <span className="text-[11px] text-emerald-400">
-                        -${matchedPromo.discountAmount} applied!
+                        -${formatMoney(promoDiscountAmount)}{matchedPromo.discountPercent !== undefined ? ` (${matchedPromo.discountPercent}% off)` : ''} applied!
                       </span>
                     )}
                   </div>

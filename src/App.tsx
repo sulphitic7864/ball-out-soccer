@@ -86,6 +86,12 @@ export default function App() {
   const [regLeagueId, setRegLeagueId] = useState<string>('');
   const [regMode, setRegMode] = useState<'team' | 'split' | 'solo' | 'waitlist'>('team');
   const [regSplitCode, setRegSplitCode] = useState<string>('');
+  const [registrationPaymentNotice, setRegistrationPaymentNotice] = useState<{
+    status: 'pending' | 'complete' | 'unavailable';
+    competitionName: string;
+    category: string;
+    alternatives: Array<{ id: string; name: string; href: string }>;
+  } | null>(null);
 
   const navigateToTab = (tab: AppTab) => {
     const routes: Record<AppTab, string> = {
@@ -239,6 +245,47 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const teamId = new URLSearchParams(window.location.search).get('registrationTeamId');
+    if (!teamId || !auth.isSignedIn) return;
+    let active = true;
+    let timer: number | undefined;
+    let attempts = 0;
+
+    const checkRegistration = async () => {
+      try {
+        const token = await auth.getToken();
+        if (!token || !active) return;
+        const response = await fetch(`/api/register/team-status/${encodeURIComponent(teamId)}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Could not verify registration status.');
+        if (!active) return;
+        setRegistrationPaymentNotice(data);
+        if (data.status === 'pending' && attempts < 30) {
+          attempts += 1;
+          timer = window.setTimeout(checkRegistration, 2000);
+        }
+      } catch {
+        if (active) {
+          setRegistrationPaymentNotice({
+            status: 'pending',
+            competitionName: 'Your registration',
+            category: 'competition',
+            alternatives: [],
+          });
+        }
+      }
+    };
+
+    void checkRegistration();
+    return () => {
+      active = false;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [auth.getToken, auth.isSignedIn]);
+
+  useEffect(() => {
     if (!loading && window.location.pathname === '/partnerships') {
       document.getElementById('partnerships')?.scrollIntoView({ behavior: 'smooth' });
     }
@@ -305,6 +352,51 @@ export default function App() {
           onNavigateToDashboard={() => navigateToTab('account')}
           onOpenLogin={auth.openSignIn}
         />
+      )}
+
+      {registrationPaymentNotice && (
+        <section
+          role="status"
+          aria-live="polite"
+          className={`mx-auto mt-4 w-full max-w-7xl rounded-xl border p-4 ${
+            registrationPaymentNotice.status === 'unavailable'
+              ? 'border-rose-400/30 bg-rose-500/10'
+              : registrationPaymentNotice.status === 'complete'
+                ? 'border-emerald-400/30 bg-emerald-500/10'
+                : 'border-amber-400/30 bg-amber-500/10'
+          }`}
+        >
+          <p className="font-semibold text-white">
+            {registrationPaymentNotice.status === 'unavailable'
+              ? `${registrationPaymentNotice.competitionName} is no longer available`
+              : registrationPaymentNotice.status === 'complete'
+                ? `Registration complete for ${registrationPaymentNotice.competitionName}`
+                : 'Your payment is still being verified'}
+          </p>
+          <p className="mt-1 text-sm text-slate-300">
+            {registrationPaymentNotice.status === 'unavailable'
+              ? 'Another registration filled the last spot first. Your payment is being refunded. Choose another option below.'
+              : registrationPaymentNotice.status === 'complete'
+                ? 'Your payment was received and your registration is confirmed.'
+                : 'Please wait a moment and refresh if this message remains.'}
+          </p>
+          {registrationPaymentNotice.status === 'unavailable' && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {registrationPaymentNotice.alternatives.map((alternative) => (
+                <a
+                  key={alternative.id}
+                  href={alternative.href}
+                  className="rounded-lg border border-white/15 px-3 py-2 text-sm font-semibold text-white hover:bg-white/5"
+                >
+                  Register for {alternative.name}
+                </a>
+              ))}
+              {registrationPaymentNotice.alternatives.length === 0 && (
+                <p className="text-sm text-slate-300">No other open {registrationPaymentNotice.category}s are available right now.</p>
+              )}
+            </div>
+          )}
+        </section>
       )}
 
       <main className="flex-1">

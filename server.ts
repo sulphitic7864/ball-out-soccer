@@ -1001,6 +1001,32 @@ export async function createApp() {
       teamMeetsMinimumRoster(team, league) &&
       Math.max(0, Number(team.amountPaid) || 0) >= Math.max(0, Number(team.totalFee) || 0);
   };
+  const pendingPaidCapacityClaims = new Map<string, string>();
+  const teamsTakingCapacity = (leagueId: string, exceptTeamId?: string): Team[] =>
+    db.teams.filter(
+      (team) =>
+        team.leagueId === leagueId &&
+        team.id !== exceptTeamId &&
+        !team.registrationUnavailable &&
+        !(
+          team.registrationStatus === 'Pending Payment' &&
+          team.captainRegistrationSessionId &&
+          (team.amountPaid || 0) <= 0
+        )
+    );
+  const teamCapacityCount = (leagueId: string, exceptTeamId?: string): number =>
+    teamsTakingCapacity(leagueId, exceptTeamId).length +
+    Array.from(pendingPaidCapacityClaims.entries()).filter(
+      ([teamId, claimedLeagueId]) => claimedLeagueId === leagueId && teamId !== exceptTeamId
+    ).length;
+  const competitionCategory = (league: League): 'pickup' | 'event' | 'tournament' | 'league' =>
+    league.tournamentEventFormat === 'pickup-soccer'
+      ? 'pickup'
+      : league.tournamentEventFormat === 'two-team-event'
+        ? 'event'
+        : league.leagueType === 'Tournament'
+          ? 'tournament'
+          : 'league';
   const acceptFreeAgentFriendInvite = (
     invite: FreeAgentFriendInvite,
     paymentIntentId?: string
@@ -2864,36 +2890,48 @@ export async function createApp() {
                   Math.round((team.totalFee / Math.max(1, team.splitTargetPlayers)) * 100) / 100
                 );
           const paidEmail = session.customer_details?.email?.trim().toLowerCase();
+          if (pendingPaidCapacityClaims.has(team.id)) {
+            return res.status(409).json({ error: 'Registration payment is already being processed.' });
+          }
+          const capacityAvailable =
+            teamCapacityCount(league.id, team.id) < Math.max(0, league.maxTeams);
           const validPayment =
             team.captainRegistrationSessionId === session.id &&
             team.captainAccountId === metadata.captainAccountId &&
             captain.email.trim().toLowerCase() === paidEmail &&
             captain.registrationStatus !== 'Complete' &&
+            capacityAvailable &&
             Math.round(paidAmount * 100) === Math.round(expectedAmount * 100);
           if (!validPayment) {
             await stripe.refunds.create(
               { payment_intent: paymentIntentId },
               { idempotencyKey: `refund-invalid-captain-registration-${session.id}` }
             );
+            if (!capacityAvailable) team.registrationUnavailable = true;
           } else {
-            const intent = await stripe.paymentIntents.retrieve(paymentIntentId);
-            const paymentMethodId =
-              typeof intent.payment_method === 'string'
-                ? intent.payment_method
-                : intent.payment_method?.id;
-            const nowIso = new Date().toISOString();
-            captain.registrationPaidAmount = paidAmount;
-            captain.registrationStatus = 'Complete';
-            captain.registrationCompletedAt = nowIso;
-            captain.registrationPaymentIntentId = paymentIntentId;
-            team.amountPaid = Math.min(team.totalFee, team.amountPaid + paidAmount);
-            team.captainPaymentIntentId = paymentIntentId;
-            team.stripePaymentMethodId = paymentMethodId || team.stripePaymentMethodId;
-            if (team.amountPaid >= team.totalFee) {
-              team.registrationStatus = 'Complete';
-              team.registrationCompletedAt = team.registrationCompletedAt || nowIso;
+            pendingPaidCapacityClaims.set(team.id, league.id);
+            try {
+              const intent = await stripe.paymentIntents.retrieve(paymentIntentId);
+              const paymentMethodId =
+                typeof intent.payment_method === 'string'
+                  ? intent.payment_method
+                  : intent.payment_method?.id;
+              const nowIso = new Date().toISOString();
+              captain.registrationPaidAmount = paidAmount;
+              captain.registrationStatus = 'Complete';
+              captain.registrationCompletedAt = nowIso;
+              captain.registrationPaymentIntentId = paymentIntentId;
+              team.amountPaid = Math.min(team.totalFee, team.amountPaid + paidAmount);
+              team.captainPaymentIntentId = paymentIntentId;
+              team.stripePaymentMethodId = paymentMethodId || team.stripePaymentMethodId;
+              if (team.amountPaid >= team.totalFee) {
+                team.registrationStatus = 'Complete';
+                team.registrationCompletedAt = team.registrationCompletedAt || nowIso;
+              }
+              setTeamConfirmation(team, league);
+            } finally {
+              pendingPaidCapacityClaims.delete(team.id);
             }
-            setTeamConfirmation(team, league);
           }
         }
 
@@ -5624,12 +5662,16 @@ export async function createApp() {
     if (normalizedInvites.length > 0 && !isSmtpConfigured()) {
       return res.status(503).json({ error: 'Invitation email delivery is not configured. Set the SMTP environment variables.' });
     }
-    const existingCount = db.teams.filter((team) => team.leagueId === leagueId).length;
+    const existingCount = teamCapacityCount(leagueId);
     if (existingCount >= league.maxTeams) {
+      const categoryLabel = {
+        pickup: 'pickup',
+        event: 'event',
+        tournament: 'tournament',
+        league: 'league',
+      }[competitionCategory(league)];
       return res.status(409).json({
-        error: league.maxTeams === 0
-          ? 'This competition has a capacity of 0 teams. An administrator must increase capacity before team registration can open.'
-          : 'League has reached maximum team capacity.',
+        error: `This ${categoryLabel} is no longer available. Please choose another ${categoryLabel}.`,
       });
     }
 
@@ -5638,7 +5680,12 @@ export async function createApp() {
       const promo = db.promoCodes.find(
         (entry) => entry.active && entry.code.toLowerCase() === promoCode.trim().toLowerCase()
       );
-      if (promo) discount = promo.discountAmount;
+      if (promo) {
+        discount =
+          promo.discountPercent !== undefined
+            ? Math.round(league.entryFeeTeam * promo.discountPercent) / 100
+            : Math.min(league.entryFeeTeam, promo.discountAmount || 0);
+      }
     }
     const totalFee = Math.max(0, league.entryFeeTeam - discount);
     const paymentClient = totalFee > 0 ? requireStripe(res) : undefined;
@@ -5780,7 +5827,7 @@ export async function createApp() {
             captainId,
             captainAccountId: identity.userId,
           },
-          success_url: `${appBaseUrl()}/programs?registrationPayment=success`,
+          success_url: `${appBaseUrl()}/programs?registrationPayment=success&registrationTeamId=${encodeURIComponent(teamId)}`,
           cancel_url: `${appBaseUrl()}/programs?registrationPayment=cancelled`,
         });
         if (!registrationSession.url) throw new Error('Stripe did not return a registration payment URL.');
@@ -5870,6 +5917,52 @@ export async function createApp() {
       }
     }
     res.json({ db, team: newTeam, captain: newCaptain, checkoutUrl, discountApplied: discount });
+  });
+
+  app.get('/api/register/team-status/:teamId', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const team = db.teams.find((entry) => entry.id === req.params.teamId);
+    if (!team || team.captainAccountId !== identity.userId) {
+      return res.status(404).json({ error: 'Registration not found.' });
+    }
+    const league = db.leagues.find((entry) => entry.id === team.leagueId);
+    const captain = db.players.find((entry) => entry.id === team.captainId && entry.teamId === team.id);
+    if (!league || !captain) return res.status(404).json({ error: 'Registration not found.' });
+
+    const category = competitionCategory(league);
+    const routes = {
+      pickup: 'pickup-soccer',
+      event: 'events',
+      tournament: 'tournaments',
+      league: 'leagues',
+    } as const;
+    const alternatives = team.registrationUnavailable
+      ? db.leagues
+          .filter(
+            (entry) =>
+              entry.id !== league.id &&
+              entry.status === 'OPEN' &&
+              competitionCategory(entry) === category &&
+              teamCapacityCount(entry.id) < Math.max(0, entry.maxTeams)
+          )
+          .slice(0, 5)
+          .map((entry) => ({
+            id: entry.id,
+            name: entry.name,
+            href: `/${routes[category]}?register=${encodeURIComponent(entry.id)}`,
+          }))
+      : [];
+    return res.json({
+      status: team.registrationUnavailable
+        ? 'unavailable'
+        : captain.registrationStatus === 'Complete'
+          ? 'complete'
+          : 'pending',
+      competitionName: league.name,
+      category,
+      alternatives,
+    });
   });
 
   app.post('/api/register/split-join', async (req, res) => {
@@ -7555,14 +7648,21 @@ export async function createApp() {
 
     const rawCode = req.body?.code;
     const code = typeof rawCode === 'string' ? rawCode.trim().toUpperCase() : '';
-    const discountAmount = Number(req.body?.discountAmount);
+    const discountPercent =
+      req.body?.discountPercent === undefined ? undefined : Number(req.body.discountPercent);
+    const discountAmount =
+      discountPercent === undefined ? Number(req.body?.discountAmount) : undefined;
     const description =
       typeof req.body?.description === 'string' ? req.body.description.trim() : '';
     if (!code || code.length > 64) {
       return res.status(400).json({ error: 'Enter a promo code up to 64 characters long.' });
     }
-    if (!Number.isFinite(discountAmount) || discountAmount <= 0) {
-      return res.status(400).json({ error: 'Enter a discount amount greater than zero.' });
+    if (
+      discountPercent !== undefined
+        ? !Number.isFinite(discountPercent) || discountPercent <= 0 || discountPercent > 100
+        : !Number.isFinite(discountAmount) || discountAmount! <= 0
+    ) {
+      return res.status(400).json({ error: 'Enter a discount percentage from 1 to 100.' });
     }
     if (db.promoCodes.some((promo) => promo.code.toUpperCase() === code)) {
       return res.status(409).json({ error: 'That promo code already exists.' });
@@ -7571,8 +7671,10 @@ export async function createApp() {
     const promo: PromoCode = {
       id: uid('pr'),
       code,
-      discountAmount,
-      description: description || `$${discountAmount} off entry`,
+      ...(discountPercent !== undefined ? { discountPercent } : { discountAmount }),
+      description:
+        description ||
+        (discountPercent !== undefined ? `${discountPercent}% off entry` : `$${discountAmount} off entry`),
       active: true,
       uses: 0,
     };
@@ -7610,6 +7712,92 @@ export async function createApp() {
     db.promoCodes.splice(promoIndex, 1);
     saveDatabase(db);
     res.json(db);
+  });
+
+  app.post('/api/admin/payment-links', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Administrator access is required.' });
+    }
+
+    const amount = Number(req.body?.amount);
+    const amountCents = Math.round(amount * 100);
+    const recipientEmail =
+      typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const description =
+      typeof req.body?.description === 'string' ? req.body.description.trim() : '';
+    if (!Number.isFinite(amount) || amountCents < 1 || amountCents > 99999999) {
+      return res.status(400).json({ error: 'Enter an amount between $0.01 and $999,999.99.' });
+    }
+    if (recipientEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail)) {
+      return res.status(400).json({ error: 'Enter a valid recipient email address.' });
+    }
+    if (description.length > 120) {
+      return res.status(400).json({ error: 'Payment description must be 120 characters or fewer.' });
+    }
+    if (recipientEmail && !isSmtpConfigured()) {
+      return res.status(503).json({
+        error: 'Email delivery is not configured. Leave the email blank to create a shareable link.',
+      });
+    }
+    const paymentClient = requireStripe(res);
+    if (!paymentClient) return;
+    const currency = (process.env.STRIPE_CURRENCY || 'cad').toLowerCase();
+    try {
+      const session = await paymentClient.checkout.sessions.create({
+        mode: 'payment',
+        customer_email: recipientEmail || undefined,
+        allowed_payment_method_types: ['card'],
+        line_items: [
+          {
+            quantity: 1,
+            price_data: {
+              currency,
+              unit_amount: amountCents,
+              product_data: { name: description || 'Ball Out Soccer payment' },
+            },
+          },
+        ],
+        payment_intent_data: {
+          metadata: {
+            purpose: 'admin_custom_payment',
+            adminUserId: identity.userId,
+            description: description || 'Ball Out Soccer payment',
+          },
+        },
+        metadata: {
+          purpose: 'admin_custom_payment',
+          adminUserId: identity.userId,
+          description: description || 'Ball Out Soccer payment',
+        },
+        success_url: `${appBaseUrl()}/?customPayment=success`,
+        cancel_url: `${appBaseUrl()}/?customPayment=cancelled`,
+      });
+      if (!session.url) throw new Error('Stripe did not return a payment URL.');
+
+      if (recipientEmail) {
+        try {
+          await sendAppEmail({
+            to: recipientEmail,
+            subject: 'Ball Out Soccer payment link',
+            html: `<p>You have a payment request from Ball Out Soccer.</p><p><strong>${escapeHtml(description || 'Payment')}</strong> — $${(amountCents / 100).toFixed(2)} ${escapeHtml(currency.toUpperCase())}</p><p><a href="${session.url}">Pay securely with Stripe</a></p>`,
+          });
+        } catch (error) {
+          console.error('Payment link was created but email delivery failed.', error);
+          return res.status(502).json({
+            error: 'The payment link was created, but email delivery failed. Copy and share the link instead.',
+            checkoutUrl: session.url,
+            emailSent: false,
+          });
+        }
+      }
+
+      return res.json({ checkoutUrl: session.url, emailSent: Boolean(recipientEmail) });
+    } catch (error) {
+      console.error('Unable to create admin payment link.', error);
+      return res.status(502).json({ error: 'Could not create the Stripe payment link. Please try again.' });
+    }
   });
 
   // Suspension Manager

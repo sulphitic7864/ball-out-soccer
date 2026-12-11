@@ -157,6 +157,7 @@ export interface Team {
   captainPaymentIntentId?: string;
   captainRefundedAmount?: number;
   registrationStatus?: RegistrationStatus;
+  registrationUnavailable?: boolean;
   registrationCompletedAt?: string;
   lastReminderAt?: string;
   lastLifelineRequestAt?: string;
@@ -404,7 +405,8 @@ export interface Partner {
 export interface PromoCode {
   id: string;
   code: string;
-  discountAmount: number;
+  discountAmount?: number;
+  discountPercent?: number;
   description: string;
   active: boolean;
   uses: number;
