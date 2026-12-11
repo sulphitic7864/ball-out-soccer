@@ -243,6 +243,9 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const [newLeagueImageUrl, setNewLeagueImageUrl] = useState('');
   const [newLeagueDescription, setNewLeagueDescription] = useState('');
   const [newLeagueRules, setNewLeagueRules] = useState('');
+  const [newLeagueManagedByBallOut, setNewLeagueManagedByBallOut] = useState(true);
+  const [newLeagueHostEmail, setNewLeagueHostEmail] = useState('');
+  const [newLeagueHostSocialUrl, setNewLeagueHostSocialUrl] = useState('');
   const [newLeagueType, setNewLeagueType] = useState<LeagueType>('League');
   const [newTournamentEventFormat, setNewTournamentEventFormat] =
     useState<TournamentEventFormat>('standard');
@@ -983,6 +986,9 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
         venueFields: (ven?.fields || ['Turf 1']).join(', '),
         description: lg.description || '',
         rulesSummary: lg.rulesSummary || '',
+        managedByBallOut: lg.managedByBallOut !== false,
+        hostEmail: lg.hostEmail || String(account.email || ''),
+        hostSocialUrl: lg.hostSocialUrl || '',
         leagueType: lg.leagueType,
         registrationAudience: lg.registrationAudience || 'teams-and-free-agents',
         competitionStructure: lg.competitionStructure || (lg.leagueType === 'Tournament' ? 'knockout-only' : 'league-only'),
@@ -1712,6 +1718,9 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                       description: newLeagueDescription,
                       imageUrl: newLeagueImageUrl.trim(),
                       rulesSummary: newLeagueRules,
+                      managedByBallOut: newLeagueManagedByBallOut,
+                      hostEmail: newLeagueManagedByBallOut ? account.email : newLeagueHostEmail,
+                      hostSocialUrl: newLeagueManagedByBallOut ? '' : newLeagueHostSocialUrl,
                       leagueType: newLeagueType,
                       tournamentEventFormat:
                         newLeagueType === 'Tournament' ? newTournamentEventFormat : undefined,
@@ -1756,6 +1765,9 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                     setNewLeagueDescription('');
                     setNewLeagueImageUrl('');
                     setNewTournamentEventDatesText('');
+                    setNewLeagueManagedByBallOut(true);
+                    setNewLeagueHostEmail('');
+                    setNewLeagueHostSocialUrl('');
                     setStatusMsg(
                       `Published "${newLeagueName}" at ${newLeagueVenueName} (${newLeagueCity}).${waitlistNotificationMessage(data.waitlistNotification)}`
                     );
@@ -2270,6 +2282,42 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                   />
                 </div>
 
+                <div className="rounded-xl border border-white/10 bg-[#090D12] p-3.5 space-y-3">
+                  <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newLeagueManagedByBallOut}
+                      onChange={(e) => setNewLeagueManagedByBallOut(e.target.checked)}
+                    />
+                    <span>Managed by Ball Out Soccer</span>
+                  </label>
+                  {newLeagueManagedByBallOut ? (
+                    <p className="text-[11px] text-slate-400">
+                      Public contact: <span className="text-emerald-300">{account.email}</span>
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <input
+                        type="email"
+                        required
+                        maxLength={254}
+                        value={newLeagueHostEmail}
+                        onChange={(e) => setNewLeagueHostEmail(e.target.value)}
+                        placeholder="Host contact email"
+                        className="rounded-lg border border-white/15 bg-[#111821] px-3 py-2 text-xs text-white"
+                      />
+                      <input
+                        type="url"
+                        maxLength={2048}
+                        value={newLeagueHostSocialUrl}
+                        onChange={(e) => setNewLeagueHostSocialUrl(e.target.value)}
+                        placeholder="Host social media URL (optional)"
+                        className="rounded-lg border border-white/15 bg-[#111821] px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                  )}
+                </div>
+
                 <div className="flex items-center justify-between gap-2">
                   <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
                     <input
@@ -2662,6 +2710,15 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                           } = draft;
                           await handlePatchLeague(lg.id, {
                             ...draftFields,
+                            managedByBallOut: draftFields.managedByBallOut !== false,
+                            hostEmail:
+                              draftFields.managedByBallOut !== false
+                                ? account.email
+                                : String(draftFields.hostEmail ?? ''),
+                            hostSocialUrl:
+                              draftFields.managedByBallOut !== false
+                                ? ''
+                                : String(draftFields.hostSocialUrl ?? ''),
                             entryFeeTeam: Number(draft.entryFeeTeam),
                             entryFeeSolo: Number(draft.entryFeeSolo),
                             maxTeams: Number(draft.maxTeams),
@@ -3184,6 +3241,48 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                               className="w-full rounded-lg border border-white/15 bg-[#111821] px-3 py-1.5 text-white"
                             />
                           </div>
+                        </div>
+
+                        <div className="rounded-xl border border-white/10 bg-[#111821] p-3.5 space-y-3">
+                          <label className="flex items-center gap-2 text-[11px] text-slate-200 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={draft.managedByBallOut !== false}
+                              onChange={(e) =>
+                                updateLeagueDraftField(lg.id, 'managedByBallOut', e.target.checked)
+                              }
+                            />
+                            <span>Managed by Ball Out Soccer</span>
+                          </label>
+                          {draft.managedByBallOut !== false ? (
+                            <p className="text-[10px] text-slate-400">
+                              Public contact: <span className="text-emerald-300">{account.email}</span>
+                            </p>
+                          ) : (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              <input
+                                type="email"
+                                required
+                                maxLength={254}
+                                value={String(draft.hostEmail ?? '')}
+                                onChange={(e) =>
+                                  updateLeagueDraftField(lg.id, 'hostEmail', e.target.value)
+                                }
+                                placeholder="Host contact email"
+                                className="rounded-lg border border-white/15 bg-[#111821] px-3 py-2 text-xs text-white"
+                              />
+                              <input
+                                type="url"
+                                maxLength={2048}
+                                value={String(draft.hostSocialUrl ?? '')}
+                                onChange={(e) =>
+                                  updateLeagueDraftField(lg.id, 'hostSocialUrl', e.target.value)
+                                }
+                                placeholder="Host social media URL (optional)"
+                                className="rounded-lg border border-white/15 bg-[#111821] px-3 py-2 text-xs text-white"
+                              />
+                            </div>
+                          )}
                         </div>
 
                         <div className="flex flex-wrap items-center gap-4 pt-1">

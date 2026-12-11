@@ -107,6 +107,19 @@ function isValidLeagueImageUrl(value: string): boolean {
   }
 }
 
+function isValidPublicContactEmail(value: string): boolean {
+  return value.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+}
+
+function isValidPublicHttpUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 const IMAGE_FILE_EXTENSIONS: Record<string, string> = {
   'image/jpeg': 'jpg',
   'image/png': 'png',
@@ -4475,6 +4488,21 @@ export async function createApp() {
     if (!body.name?.trim()) {
       return res.status(400).json({ error: 'League title is required' });
     }
+    if (body.managedByBallOut !== undefined && typeof body.managedByBallOut !== 'boolean') {
+      return res.status(400).json({ error: 'Choose whether Ball Out Soccer manages this league.' });
+    }
+    const managedByBallOut = body.managedByBallOut !== false;
+    const hostEmail = typeof body.hostEmail === 'string' ? body.hostEmail.trim().toLowerCase() : '';
+    const hostSocialUrl = typeof body.hostSocialUrl === 'string' ? body.hostSocialUrl.trim() : '';
+    if (!isValidPublicContactEmail(hostEmail)) {
+      return res.status(400).json({ error: 'Enter a valid host contact email address.' });
+    }
+    if (
+      hostSocialUrl.length > 2048 ||
+      (!managedByBallOut && hostSocialUrl !== '' && !isValidPublicHttpUrl(hostSocialUrl))
+    ) {
+      return res.status(400).json({ error: 'Enter a valid HTTP(S) host social media URL.' });
+    }
     const imageUrl = typeof body.imageUrl === 'string' ? body.imageUrl.trim() : '';
     if (
       body.imageUrl !== undefined &&
@@ -4634,6 +4662,9 @@ export async function createApp() {
       country: String(body.country || '').trim() || undefined,
       description: body.description || '',
       rulesSummary: body.rulesSummary || '',
+      managedByBallOut,
+      hostEmail,
+      hostSocialUrl: managedByBallOut ? undefined : hostSocialUrl || undefined,
       leagueType: body.leagueType || 'League',
       tournamentEventFormat:
         body.leagueType === 'Tournament' ? body.tournamentEventFormat || 'standard' : undefined,
@@ -4706,6 +4737,31 @@ export async function createApp() {
         !isValidLeagueImageUrl(body.imageUrl))
     ) {
       return res.status(400).json({ error: 'Enter a valid HTTP(S) image URL or upload an image.' });
+    }
+    if (body.managedByBallOut !== undefined && typeof body.managedByBallOut !== 'boolean') {
+      return res.status(400).json({ error: 'Choose whether Ball Out Soccer manages this league.' });
+    }
+    const nextManagedByBallOut = body.managedByBallOut ?? (league.managedByBallOut !== false);
+    const hostEmail =
+      typeof body.hostEmail === 'string'
+        ? body.hostEmail.trim().toLowerCase()
+        : String(league.hostEmail || '').trim().toLowerCase();
+    const hostSocialUrl =
+      typeof body.hostSocialUrl === 'string'
+        ? body.hostSocialUrl.trim()
+        : String(league.hostSocialUrl || '').trim();
+    if (
+      (body.managedByBallOut !== undefined || body.hostEmail !== undefined) &&
+      !isValidPublicContactEmail(hostEmail)
+    ) {
+      return res.status(400).json({ error: 'Enter a valid host contact email address.' });
+    }
+    if (
+      body.hostSocialUrl !== undefined &&
+      (hostSocialUrl.length > 2048 ||
+        (!nextManagedByBallOut && hostSocialUrl !== '' && !isValidPublicHttpUrl(hostSocialUrl)))
+    ) {
+      return res.status(400).json({ error: 'Enter a valid HTTP(S) host social media URL.' });
     }
     if (
       body.registrationAudience !== undefined &&
@@ -4868,6 +4924,12 @@ export async function createApp() {
       knockoutTeamCount: updatedKnockoutTeamCount,
       rosterMaxCap: updatedRosterMax,
       minPlayersToConfirm: Math.min(updatedRosterMax, Math.max(1, requestedMinimum)),
+      ...(body.managedByBallOut !== undefined || body.hostEmail !== undefined
+        ? { managedByBallOut: nextManagedByBallOut, hostEmail }
+        : {}),
+      ...(body.hostSocialUrl !== undefined || body.managedByBallOut !== undefined
+        ? { hostSocialUrl: nextManagedByBallOut ? undefined : hostSocialUrl || undefined }
+        : {}),
     });
     if (body.tournamentEventDates !== undefined && league.leagueType === 'Tournament') {
       if (body.tournamentEventDates[0]) league.startDate = body.tournamentEventDates[0];

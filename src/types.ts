@@ -51,6 +51,9 @@ export interface League {
   country?: string;
   description?: string;
   rulesSummary?: string;
+  managedByBallOut?: boolean;
+  hostEmail?: string;
+  hostSocialUrl?: string;
   leagueType: LeagueType;
   tournamentEventFormat?: TournamentEventFormat;
   registrationAudience?: RegistrationAudience;

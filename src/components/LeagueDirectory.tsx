@@ -708,6 +708,32 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
                       <span>{league.format} · {league.division}</span>
                       <span className="text-emerald-300">{league.skillLevel}</span>
                     </div>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                      <span className={league.managedByBallOut === false ? 'text-amber-300' : 'text-emerald-300'}>
+                        {league.managedByBallOut === false
+                          ? 'Not managed by Ball Out Soccer'
+                          : 'Managed by Ball Out Soccer'}
+                      </span>
+                      {league.hostEmail && (
+                        <a
+                          href={`mailto:${league.hostEmail}`}
+                          className="text-slate-300 hover:text-white"
+                        >
+                          {league.hostEmail}
+                        </a>
+                      )}
+                      {league.managedByBallOut === false && league.hostSocialUrl && (
+                        <a
+                          href={league.hostSocialUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-slate-300 hover:text-white"
+                        >
+                          Host social media
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      )}
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 border-t border-white/10 pt-3">
