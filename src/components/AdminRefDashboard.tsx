@@ -219,9 +219,13 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const [brandTagline, setBrandTagline] = useState(db.brand.tagline);
   const [brandAbout, setBrandAbout] = useState(db.brand.aboutText);
   const [brandRules, setBrandRules] = useState(db.brand.rulesSummary);
+  const [brandWaiverDocumentUrl, setBrandWaiverDocumentUrl] = useState(db.brand.waiverDocumentUrl || '');
+  const [brandWaiverDocumentName, setBrandWaiverDocumentName] = useState(db.brand.waiverDocumentName || '');
   const [brandBannerEnabled, setBrandBannerEnabled] = useState(db.brand.bannerEnabled);
   const [brandBannerText, setBrandBannerText] = useState(db.brand.bannerText);
   const [imageUploading, setImageUploading] = useState(false);
+  const [waiverUploading, setWaiverUploading] = useState(false);
+  const [waiverUploadStatus, setWaiverUploadStatus] = useState('');
 
   // League Builder & Profit Estimator State (Blank Launch: Manual venue/city entry; $250 Solo / $2,500 Team defaults)
   const [editLeagueId, setEditLeagueId] = useState<string>(db.leagues[0]?.id || '');
@@ -712,34 +716,55 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const handleSaveBrand = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
-    const res = await fetch('/api/brand', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        siteName: brandName,
-        tagline: brandTagline,
-        aboutText: brandAbout,
-        rulesSummary: brandRules,
-        bannerEnabled: brandBannerEnabled,
-        bannerText: brandBannerText,
-      }),
-    });
-    if (res.ok) {
-      onDatabaseUpdate(await res.json());
-      setStatusMsg('Site branding and descriptions updated live.');
+    try {
+      const token = await account.getToken();
+      if (!token) {
+        account.openSignIn();
+        throw new Error('Sign in with the administrator account to save site settings.');
+      }
+      const res = await fetch('/api/brand', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          siteName: brandName,
+          tagline: brandTagline,
+          aboutText: brandAbout,
+          rulesSummary: brandRules,
+          waiverDocumentUrl: brandWaiverDocumentUrl,
+          waiverDocumentName: brandWaiverDocumentName,
+          bannerEnabled: brandBannerEnabled,
+          bannerText: brandBannerText,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not save site settings.');
+      onDatabaseUpdate(data);
+      setStatusMsg('Site branding, waiver document, and descriptions updated live.');
+    } catch (error) {
+      setStatusMsg(error instanceof Error ? error.message : 'Could not save site settings.');
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
   };
 
   const handleApplyColorSwatch = async (primaryColor: string, accentColor: string) => {
-    const res = await fetch('/api/brand', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ primaryColor, accentColor }),
-    });
-    if (res.ok) {
-      onDatabaseUpdate(await res.json());
+    try {
+      const token = await account.getToken();
+      if (!token) {
+        account.openSignIn();
+        throw new Error('Sign in with the administrator account to update brand colors.');
+      }
+      const res = await fetch('/api/brand', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ primaryColor, accentColor }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not update brand colors.');
+      onDatabaseUpdate(data);
       setStatusMsg('Brand color palette updated live.');
+    } catch (error) {
+      setStatusMsg(error instanceof Error ? error.message : 'Could not update brand colors.');
     }
   };
 
@@ -885,6 +910,43 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
       throw new Error(data.error || 'Could not upload the image.');
     }
     return data.imageUrl;
+  };
+
+  const handleWaiverDocumentUpload = async (file: File) => {
+    setWaiverUploading(true);
+    setWaiverUploadStatus('');
+    try {
+      if (!file.name.toLowerCase().endsWith('.pdf') || (file.type && file.type !== 'application/pdf')) {
+        throw new Error('Choose a PDF waiver document.');
+      }
+      if (file.size === 0 || file.size > 10 * 1024 * 1024) {
+        throw new Error('Choose a PDF smaller than 10 MB.');
+      }
+      const token = await account.getToken();
+      if (!token) {
+        account.openSignIn();
+        throw new Error('Sign in with the administrator account to upload a waiver.');
+      }
+      const response = await fetch('/api/admin/waiver-documents', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/pdf',
+        },
+        body: file,
+      });
+      const data = (await response.json()) as { documentUrl?: string; error?: string };
+      if (!response.ok || !data.documentUrl) {
+        throw new Error(data.error || 'Could not upload the waiver document.');
+      }
+      setBrandWaiverDocumentUrl(data.documentUrl);
+      setBrandWaiverDocumentName(file.name.replace(/[\u0000-\u001f]/g, '').slice(0, 120));
+      setWaiverUploadStatus('PDF uploaded. Save Brand & Site Text Live to publish it.');
+    } catch (error) {
+      setWaiverUploadStatus(error instanceof Error ? error.message : 'Could not upload the waiver document.');
+    } finally {
+      setWaiverUploading(false);
+    }
   };
 
   const handleProgramImageUpload = async (
@@ -1457,6 +1519,47 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                 onChange={(e) => setBrandRules(e.target.value)}
                 className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs text-white"
               />
+            </div>
+
+            <div className="rounded-xl border border-white/10 bg-[#090D12] p-4 space-y-2">
+              <label className="block text-xs font-semibold text-slate-200">Waiver Document (PDF, max 10 MB)</label>
+              <input
+                type="file"
+                accept="application/pdf,.pdf"
+                disabled={waiverUploading}
+                onChange={(event) => {
+                  const input = event.currentTarget;
+                  const file = input.files?.[0];
+                  input.value = '';
+                  if (file) void handleWaiverDocumentUpload(file);
+                }}
+                className="w-full text-xs text-slate-300 file:mr-2 file:rounded-md file:border-0 file:bg-emerald-500 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-slate-950"
+              />
+              {waiverUploading && <p className="text-xs text-amber-300">Uploading waiver PDF…</p>}
+              {waiverUploadStatus && <p role="status" className="text-xs text-slate-300">{waiverUploadStatus}</p>}
+              {brandWaiverDocumentUrl && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <a
+                    href={brandWaiverDocumentUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-xs font-semibold text-emerald-300 underline"
+                  >
+                    Read {brandWaiverDocumentName || 'current waiver document'}
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBrandWaiverDocumentUrl('');
+                      setBrandWaiverDocumentName('');
+                      setWaiverUploadStatus('Document removed from the site. Save Brand & Site Text Live to apply.');
+                    }}
+                    className="text-xs text-rose-300 underline"
+                  >
+                    Remove document
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="rounded-xl border border-white/10 bg-[#090D12] p-4 space-y-2.5">

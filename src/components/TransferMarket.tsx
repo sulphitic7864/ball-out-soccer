@@ -61,6 +61,7 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
   const [replacementGender, setReplacementGender] = useState<'Male' | 'Female'>('Male');
   const [replacementDateOfBirth, setReplacementDateOfBirth] = useState('');
   const [replacementWaiverName, setReplacementWaiverName] = useState('');
+  const [replacementWaiverRead, setReplacementWaiverRead] = useState(false);
 
   // Proposal Modal state
   const [proposalKind, setProposalKind] = useState<'swap' | 'loan' | null>(null);
@@ -538,6 +539,9 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
     try {
       const opening = rosterOpenings.find((entry) => entry.id === replacementOpeningId);
       if (!opening) throw new Error('This replacement spot is no longer available.');
+      if (!replacementWaiverRead || !replacementWaiverName.trim()) {
+        throw new Error('Read and agree to the waiver, then enter your legal name as signature.');
+      }
       const response = await fetch(`/api/roster-openings/${opening.id}/join`, {
         method: 'POST',
         headers: await authenticatedHeaders(),
@@ -547,7 +551,7 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
           dateOfBirth: replacementDateOfBirth,
           position: replacementPosition,
           gender: replacementGender,
-          waiverSigned: true,
+          waiverSigned: replacementWaiverRead,
           waiverSignatureName: replacementWaiverName,
         }),
       });
@@ -559,6 +563,7 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
       setReplacementEmail('');
       setReplacementDateOfBirth('');
       setReplacementWaiverName('');
+      setReplacementWaiverRead(false);
       setFeedback({ type: 'ok', msg: `Your request to join ${opening.teamName} was sent to the captain.` });
     } catch (error) {
       setFeedback({ type: 'err', msg: error instanceof Error ? error.message : 'Could not join this roster.' });
@@ -1096,6 +1101,25 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
                 </div>
               ) : replacementOpeningId === opening.id ? (
                 <form onSubmit={handleReplacementJoin} className="space-y-2 border-t border-white/10 pt-3">
+                  {db.brand.waiverDocumentUrl && (
+                    <a
+                      href={db.brand.waiverDocumentUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex text-[11px] font-semibold text-emerald-300 underline"
+                    >
+                      Read {db.brand.waiverDocumentName || 'the waiver document'} (PDF)
+                    </a>
+                  )}
+                  <label className="flex items-start gap-2 text-[11px] text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={replacementWaiverRead}
+                      onChange={(event) => setReplacementWaiverRead(event.target.checked)}
+                      className="mt-0.5 h-4 w-4 accent-emerald-500"
+                    />
+                    I have read and agree to the liability waiver.
+                  </label>
                   <input
                     required
                     value={replacementName}
@@ -1148,7 +1172,7 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
                     Your account email must be verified. You join only after the team captain approves.
                   </p>
                   <div className="flex gap-2">
-                    <button type="submit" disabled={busy || !auth.isSignedIn || !auth.emailVerified} className="flex-1 rounded-lg bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950">
+                    <button type="submit" disabled={busy || !auth.isSignedIn || !auth.emailVerified || !replacementWaiverRead || !replacementWaiverName.trim()} className="flex-1 rounded-lg bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950">
                       Request Captain Approval
                     </button>
                     <button type="button" onClick={() => setReplacementOpeningId('')} className="rounded-lg border border-white/15 px-3 py-2 text-xs text-slate-300">
@@ -1163,6 +1187,7 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
                     setReplacementOpeningId(opening.id);
                     setReplacementPosition(opening.position);
                     setReplacementGender(opening.gender);
+                    setReplacementWaiverRead(false);
                   }}
                   className="w-full rounded-lg bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950"
                 >

@@ -146,8 +146,28 @@ async function saveImageUpload(directory: string, file: Buffer, extension: strin
   return `/uploads/${filename}`;
 }
 
+function isValidPdfDocument(file: Buffer): boolean {
+  return (
+    file.length >= 12 &&
+    file.subarray(0, 5).toString('ascii') === '%PDF-' &&
+    file.subarray(Math.max(0, file.length - 1024)).includes(Buffer.from('%%EOF'))
+  );
+}
+
+async function saveWaiverUpload(directory: string, file: Buffer): Promise<string> {
+  const filename = `${randomBytes(16).toString('hex')}.pdf`;
+  const waiverDirectory = path.join(directory, 'waivers');
+  await mkdir(waiverDirectory, { recursive: true });
+  await writeFile(path.join(waiverDirectory, filename), file, { flag: 'wx' });
+  return `/uploads/waivers/${filename}`;
+}
+
 function isValidCommunityImageUrl(value: string): boolean {
   return /^\/uploads\/[a-f0-9]{32}\.(jpg|png|webp|gif|avif|bmp)$/.test(value);
+}
+
+function isValidWaiverDocumentUrl(value: string): boolean {
+  return /^\/uploads\/waivers\/[a-f0-9]{32}\.pdf$/.test(value);
 }
 
 function markTeamRosterChanged(team: Team, changedAt = new Date().toISOString()): void {
@@ -4200,6 +4220,35 @@ export async function createApp() {
   );
 
   app.post(
+    '/api/admin/waiver-documents',
+    async (req, res, next) => {
+      const identity = await verifiedIdentity(req, res);
+      if (!identity) return;
+      if (identity.role !== 'admin') {
+        return res.status(403).json({ error: 'Administrator access is required.' });
+      }
+      next();
+    },
+    express.raw({ type: 'application/pdf', limit: '10mb' }),
+    async (req, res) => {
+      const file = req.body;
+      if (!Buffer.isBuffer(file) || file.length === 0) {
+        return res.status(400).json({ error: 'Choose a PDF waiver document to upload.' });
+      }
+      if (!isValidPdfDocument(file)) {
+        return res.status(400).json({ error: 'The uploaded file is not a valid PDF document.' });
+      }
+      try {
+        const documentUrl = await saveWaiverUpload(leagueImageDirectory, file);
+        return res.status(201).json({ documentUrl });
+      } catch (error) {
+        console.error('Unable to save the uploaded waiver document.', error);
+        return res.status(500).json({ error: 'Could not save the waiver document. Please try again.' });
+      }
+    }
+  );
+
+  app.post(
     '/api/community/images',
     async (req, res, next) => {
       const identity = await verifiedIdentity(req, res);
@@ -4277,7 +4326,31 @@ export async function createApp() {
   });
 
   // Update Visual Site & Brand Customizer
-  app.patch('/api/brand', (req, res) => {
+  app.patch('/api/brand', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Administrator access is required.' });
+    }
+
+    const { waiverDocumentUrl, waiverDocumentName } = req.body as {
+      waiverDocumentUrl?: unknown;
+      waiverDocumentName?: unknown;
+    };
+    if (
+      waiverDocumentUrl !== undefined &&
+      waiverDocumentUrl !== '' &&
+      (typeof waiverDocumentUrl !== 'string' || !isValidWaiverDocumentUrl(waiverDocumentUrl))
+    ) {
+      return res.status(400).json({ error: 'Choose a waiver document uploaded by an administrator.' });
+    }
+    if (
+      waiverDocumentName !== undefined &&
+      (typeof waiverDocumentName !== 'string' || waiverDocumentName.length > 120)
+    ) {
+      return res.status(400).json({ error: 'Waiver document name must be 120 characters or fewer.' });
+    }
+
     Object.assign(db.brand, req.body);
     saveDatabase(db);
     res.json(db);

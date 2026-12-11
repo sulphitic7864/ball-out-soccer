@@ -6,6 +6,8 @@ import type { LeagueDatabase, TeamInvite } from '../types.ts';
 interface TeamRegistrationInvitesProps {
   onDatabaseUpdate: (db: LeagueDatabase) => void;
   rulesSummary: string;
+  waiverDocumentUrl?: string;
+  waiverDocumentName?: string;
 }
 
 const latestAdultBirthDate = () => {
@@ -17,6 +19,8 @@ const latestAdultBirthDate = () => {
 export const TeamRegistrationInvites: React.FC<TeamRegistrationInvitesProps> = ({
   onDatabaseUpdate,
   rulesSummary,
+  waiverDocumentUrl,
+  waiverDocumentName,
 }) => {
   const auth = useAppAuth();
   const [invites, setInvites] = useState<TeamInvite[]>([]);
@@ -186,7 +190,19 @@ export const TeamRegistrationInvites: React.FC<TeamRegistrationInvitesProps> = (
                   </div>
                 </div>
                 <div className="mt-3 grid gap-2 rounded-lg border border-white/10 bg-[#111821] p-3 sm:grid-cols-[1fr_1.5fr_2fr]">
-                  <p className="text-[11px] leading-relaxed text-slate-400 sm:col-span-3">{rulesSummary || 'Review and agree to the league liability waiver and rules before accepting.'}</p>
+                  <div className="sm:col-span-3">
+                    <p className="text-[11px] leading-relaxed text-slate-400">{rulesSummary || 'Review and agree to the league liability waiver and rules before accepting.'}</p>
+                    {waiverDocumentUrl && (
+                      <a
+                        href={waiverDocumentUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-1 inline-flex text-[11px] font-semibold text-emerald-300 underline"
+                      >
+                        Read {waiverDocumentName || 'the waiver document'} (PDF)
+                      </a>
+                    )}
+                  </div>
                   <label className="text-[11px] text-slate-400">
                     Date of birth (18+)
                     <input
@@ -231,7 +247,7 @@ export const TeamRegistrationInvites: React.FC<TeamRegistrationInvitesProps> = (
                       }))}
                       className="h-4 w-4 accent-emerald-500"
                     />
-                    I agree to the digital liability waiver and league rules.
+                    I have read and agree to the digital liability waiver and league rules.
                   </label>
                 </div>
               </article>

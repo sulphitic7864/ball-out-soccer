@@ -15,6 +15,8 @@ export interface BrandConfig {
   tagline: string;
   aboutText: string;
   rulesSummary: string;
+  waiverDocumentUrl?: string;
+  waiverDocumentName?: string;
   primaryColor: string;
   accentColor: string;
   bannerEnabled: boolean;

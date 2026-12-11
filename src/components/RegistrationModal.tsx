@@ -1658,12 +1658,21 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
             )}
 
             {mode !== 'waitlist' &&
-              !standbyRegistration &&
               ((mode !== 'team' && mode !== 'solo') || registrationStep === 2) && (
               <div className="rounded-xl border border-white/10 bg-[#090D12] p-4 space-y-3">
                 <div className="text-xs font-semibold text-white">
                   Digital Liability Waiver &amp; Cash-Prize Rules
                 </div>
+                {db.brand.waiverDocumentUrl && (
+                  <a
+                    href={db.brand.waiverDocumentUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex text-xs font-semibold text-emerald-300 underline"
+                  >
+                    Read {db.brand.waiverDocumentName || 'the waiver document'} (PDF)
+                  </a>
+                )}
                 <p className="text-xs text-slate-400 leading-relaxed">
                   {db.brand.rulesSummary}
                 </p>
@@ -1675,7 +1684,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                     className="mt-0.5 h-5 w-5 rounded border-white/20 bg-[#111821]"
                   />
                   <span className="text-xs text-slate-200">
-                    I agree to the Participant Liability Waiver and league conduct rules.
+                    I have read and agree to the Participant Liability Waiver and league conduct rules.
                   </span>
                 </label>
                 <input
