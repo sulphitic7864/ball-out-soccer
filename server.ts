@@ -4057,6 +4057,156 @@ export async function createApp() {
     return res.json(db);
   });
 
+  app.post('/api/admin/teams', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Only a database administrator can create a team.' });
+    }
+
+    const body = req.body as Record<string, unknown> | null;
+    if (!body || typeof body !== 'object') {
+      return res.status(400).json({ error: 'Team and captain details are required.' });
+    }
+    const { leagueId, teamName, captainName, captainEmail, gender, position } = body;
+    const validPositions: Player['position'][] = ['GK', 'DEF', 'MID', 'FWD'];
+    const captainPosition =
+      typeof position === 'string' ? validPositions.find((candidate) => candidate === position) : undefined;
+    if (
+      typeof leagueId !== 'string' ||
+      typeof teamName !== 'string' ||
+      typeof captainName !== 'string' ||
+      typeof captainEmail !== 'string' ||
+      (gender !== 'Male' && gender !== 'Female') ||
+      !captainPosition
+    ) {
+      return res.status(400).json({ error: 'Enter a league, team name, captain name, valid email, gender, and position.' });
+    }
+
+    const normalizedTeamName = teamName.trim();
+    const normalizedCaptainName = captainName.trim();
+    const normalizedEmail = captainEmail.trim().toLowerCase();
+    if (!normalizedTeamName || normalizedTeamName.length > 100) {
+      return res.status(400).json({ error: 'Team name must be between 1 and 100 characters.' });
+    }
+    if (!normalizedCaptainName || normalizedCaptainName.length > 100) {
+      return res.status(400).json({ error: 'Captain name must be between 1 and 100 characters.' });
+    }
+    if (normalizedEmail.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      return res.status(400).json({ error: 'Enter a valid captain email address.' });
+    }
+
+    const league = db.leagues.find((entry) => entry.id === leagueId);
+    if (!league) return res.status(404).json({ error: 'League not found.' });
+    if (db.teams.some(
+      (team) => team.leagueId === league.id && team.name.trim().toLowerCase() === normalizedTeamName.toLowerCase()
+    )) {
+      return res.status(409).json({ error: 'A team with this name already exists in the selected league.' });
+    }
+    if (db.players.some(
+      (player) =>
+        player.leagueId === league.id &&
+        player.email.trim().toLowerCase() === normalizedEmail
+    )) {
+      return res.status(409).json({ error: 'This email is already registered in the selected league.' });
+    }
+    const teamLimit = Math.max(0, Math.floor(Number(league.maxTeams) || 0));
+    if (teamCapacityCount(league.id) >= teamLimit) {
+      return res.status(409).json({ error: 'This league has reached its team capacity.' });
+    }
+
+    const eligibility = checkDivisionGenderEligibility(league.division, gender);
+    if (!eligibility.allowed) return res.status(400).json({ error: eligibility.reason });
+
+    const nowIso = new Date().toISOString();
+    const teamId = uid('tm');
+    const captainId = uid('pl');
+    const rosterLimit = Math.max(1, Math.floor(Number(league.rosterMaxCap) || 11));
+    const minimumRoster = Math.max(1, Math.floor(Number(league.minPlayersToConfirm) || 1));
+    const splitTargetPlayers = Math.min(rosterLimit, Math.max(10, minimumRoster));
+    const totalFee = Math.max(0, Number(league.entryFeeTeam) || 0);
+    const codePrefix = normalizedTeamName.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 4) || 'TEAM';
+    let splitPayCode = '';
+    do {
+      splitPayCode = `${codePrefix}${randomInt(1000, 10000)}`;
+    } while (db.teams.some((team) => team.splitPayCode === splitPayCode));
+
+    const team: Team = {
+      id: teamId,
+      leagueId: league.id,
+      name: normalizedTeamName,
+      tag: normalizedTeamName.replace(/[^a-zA-Z]/g, '').slice(0, 3).toUpperCase() || 'PFC',
+      captainId,
+      captainName: normalizedCaptainName,
+      kitColor: '#10B981',
+      kitColorName: 'Emerald',
+      awayKitColor: '#FFFFFF',
+      awayKitColorName: 'Away White',
+      badgeStyle: 'Shield',
+      bio: `${normalizedTeamName} — Competing in ${league.name}`,
+      rosterLimit,
+      rosterRevision: 0,
+      rosterChemistrySince: nowIso,
+      seasonObjectiveTitle: 'Build Momentum',
+      seasonObjectiveDescription: 'Earn at least one point with a draw or win.',
+      standbyWaitlist: [],
+      splitPayCode,
+      splitTargetPlayers,
+      totalFee,
+      amountPaid: 0,
+      paymentMode: 'split',
+      registrationPaymentsRequireStripe: totalFee > 0,
+      registrationStatus: totalFee > 0 ? 'Pending Payment' : 'Complete',
+      seasonFeeSettled: totalFee === 0,
+      isConfirmed: false,
+    };
+    const rosterEvaluation = evaluateTeamRosterAddition(team, league, [], gender);
+    if (!rosterEvaluation.allowed) {
+      return res.status(400).json({ error: rosterEvaluation.reason });
+    }
+    if (rosterEvaluation.shouldAutoFlipTo4M7F) {
+      team.customMaleCap = 4;
+      team.customFemaleCap = 7;
+      team.autoFlippedCoEd = true;
+    }
+
+    const captain: Player = {
+      id: captainId,
+      name: normalizedCaptainName,
+      email: normalizedEmail,
+      teamId,
+      leagueId: league.id,
+      position: captainPosition,
+      gender,
+      jerseyNumber: 10,
+      skillRating: league.skillLevel,
+      isCaptain: true,
+      isFreeAgent: false,
+      gamesPlayed: 0,
+      goals: 0,
+      assists: 0,
+      cleanSheets: 0,
+      wins: 0,
+      yellowCards: 0,
+      redCards: 0,
+      suspendedNextMatch: false,
+      motmAwards: 0,
+      joinedTeamAt: nowIso,
+      lastMarketActionAt: nowIso,
+      marketListing: null,
+      loansUsedThisSeason: 0,
+      activeLoanId: null,
+      waiverSigned: false,
+      registrationPaidAmount: 0,
+      registrationStatus: totalFee > 0 ? 'Pending Payment' : 'Complete',
+    };
+
+    db.teams.push(team);
+    db.players.push(captain);
+    saveDatabase(db);
+    return res.json({ db, team, captain });
+  });
+
   app.delete('/api/admin/leagues/:leagueId/participants/:playerId', async (req, res) => {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;

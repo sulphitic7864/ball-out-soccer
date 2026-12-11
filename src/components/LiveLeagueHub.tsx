@@ -151,8 +151,10 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
   const currentLeaguePlayerTeam = currentLeaguePlayer
     ? db.teams.find((team) => team.id === currentLeaguePlayer.teamId)
     : undefined;
+  const currentLeagueRegistrationComplete =
+    currentLeaguePlayer?.registrationStatus === 'Complete' && currentLeaguePlayer.waiverSigned;
   const paidPlayerStanding =
-    currentLeaguePlayer?.registrationStatus === 'Complete' && currentLeaguePlayerTeam
+    currentLeagueRegistrationComplete && currentLeaguePlayerTeam
     ? standings.find((row) => row.teamId === currentLeaguePlayerTeam?.id)
     : undefined;
   useEffect(() => {
@@ -368,24 +370,24 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
           role="status"
           aria-live="polite"
           className={`rounded-xl border px-4 py-3 text-sm ${
-            currentLeaguePlayer.registrationStatus === 'Complete'
+            currentLeagueRegistrationComplete
               ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-100'
               : 'border-amber-400/30 bg-amber-500/10 text-amber-100'
           }`}
         >
           <span className="font-semibold">
-            {currentLeaguePlayer.registrationStatus === 'Complete'
+            {currentLeagueRegistrationComplete
               ? `You’re registered for ${league.name}`
-              : `Registration for ${league.name} is pending payment`}
+              : `Your registration for ${league.name} needs completion`}
           </span>
           <span className="ml-2 text-xs opacity-80">
             {currentLeaguePlayerTeam
               ? `Player: ${currentLeaguePlayer.name} · Team: ${currentLeaguePlayerTeam.name}`
               : `Player: ${currentLeaguePlayer.name}`}
           </span>
-          {currentLeaguePlayer.registrationStatus !== 'Complete' && (
+          {!currentLeagueRegistrationComplete && (
             <span className="mt-1 block text-xs opacity-80">
-              Complete your payment to confirm registration.
+              Complete any outstanding payment and sign the waiver to confirm.
             </span>
           )}
         </div>
@@ -417,8 +419,8 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
               <p className="mt-1 text-xs text-slate-400">
                 Official ranks update from finalized results. Open slots reflect the team capacity configured in Admin.
                 {currentLeaguePlayer
-                  ? currentLeaguePlayer.registrationStatus !== 'Complete'
-                    ? ` Your registration for ${league.name} is pending payment.`
+                  ? !currentLeagueRegistrationComplete
+                    ? ` Your registration for ${league.name} is not complete yet.`
                     : paidPlayerStanding
                       ? ` Your team, ${currentLeaguePlayerTeam?.name}, is ranked #${paidPlayerStanding.rank}.`
                       : ` Your registration is linked to ${league.name}; its official rank appears when your team is confirmed.`
@@ -476,7 +478,7 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
                   {standingsRows.map(({ row, isOpenSlot }) => {
                     const chemistry = chemistryByTeam.get(row.teamId);
                     const isUserTeam =
-                      currentLeaguePlayer?.registrationStatus === 'Complete' &&
+                      currentLeagueRegistrationComplete &&
                       row.teamId === currentLeaguePlayerTeam?.id;
                     return (
                     <tr

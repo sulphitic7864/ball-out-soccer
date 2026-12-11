@@ -344,6 +344,15 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const [rosterPlayerPosition, setRosterPlayerPosition] = useState<Player['position']>('MID');
   const [rosterNotice, setRosterNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [removingParticipantId, setRemovingParticipantId] = useState('');
+  const [adminTeamLeagueId, setAdminTeamLeagueId] = useState(db.leagues[0]?.id || '');
+  const [adminTeamName, setAdminTeamName] = useState('');
+  const [adminTeamCaptainName, setAdminTeamCaptainName] = useState('');
+  const [adminTeamCaptainEmail, setAdminTeamCaptainEmail] = useState('');
+  const [adminTeamCaptainGender, setAdminTeamCaptainGender] = useState<'Male' | 'Female'>(
+    db.leagues[0]?.division === 'Female' ? 'Female' : 'Male'
+  );
+  const [adminTeamCaptainPosition, setAdminTeamCaptainPosition] =
+    useState<Player['position']>('MID');
 
   const handleChangeAdminPassword = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -478,6 +487,61 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
       setRosterNotice({
         type: 'error',
         message: error instanceof Error ? error.message : 'Could not add this player to the roster.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAdminCreateTeam = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRosterNotice(null);
+    if (!account.isSignedIn || !account.emailVerified) {
+      setRosterNotice({
+        type: 'error',
+        message: 'Sign in with a verified database administrator account to create a team.',
+      });
+      account.openSignIn();
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const token = await account.getToken();
+      if (!token) throw new Error('Your database sign-in session is unavailable. Sign in again.');
+      const response = await fetch('/api/admin/teams', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          leagueId: adminTeamLeagueId,
+          teamName: adminTeamName,
+          captainName: adminTeamCaptainName,
+          captainEmail: adminTeamCaptainEmail,
+          gender: adminTeamCaptainGender,
+          position: adminTeamCaptainPosition,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not create this team.');
+      onDatabaseUpdate(data.db);
+      setRosterLeagueId(adminTeamLeagueId);
+      setRosterTeamId(data.team.id);
+      setAdminTeamName('');
+      setAdminTeamCaptainName('');
+      setAdminTeamCaptainEmail('');
+      setRosterNotice({
+        type: 'success',
+        message: `Created ${data.team.name} in ${adminTeamLeague?.name || 'the selected league'} and added ${data.captain.name} (${data.captain.email}) as captain. ${
+          data.team.totalFee > 0 ? 'The team fee is unpaid.' : 'No team fee is due.'
+        } The waiver is unsigned.`,
+      });
+    } catch (error) {
+      setRosterNotice({
+        type: 'error',
+        message: error instanceof Error ? error.message : 'Could not create this team.',
       });
     } finally {
       setBusy(false);
@@ -659,6 +723,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
 
   const suspendedPlayers = db.players.filter((p) => p.suspendedNextMatch);
   const rosterManagerLeague = db.leagues.find((league) => league.id === rosterLeagueId);
+  const adminTeamLeague = db.leagues.find((league) => league.id === adminTeamLeagueId);
   const rosterManagerTeams = db.teams.filter((team) => team.leagueId === rosterLeagueId);
   const rosterManagerTeam = rosterManagerTeams.find((team) => team.id === rosterTeamId);
   const rosterManagerPlayers = db.players.filter(
@@ -671,6 +736,12 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
     rosterManagerLeague?.division === 'Male'
       ? ['Male']
       : rosterManagerLeague?.division === 'Female'
+        ? ['Female']
+        : ['Male', 'Female'];
+  const adminTeamGenderOptions: Array<'Male' | 'Female'> =
+    adminTeamLeague?.division === 'Male'
+      ? ['Male']
+      : adminTeamLeague?.division === 'Female'
         ? ['Female']
         : ['Male', 'Female'];
 
@@ -5112,6 +5183,117 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                 })}
               </ul>
             )}
+          </div>
+
+          <div className="rounded-2xl border border-emerald-500/25 bg-[#111821] p-5 sm:p-6">
+            <div className="mb-5">
+              <h2 className="font-display text-xl font-bold text-white">Create a Team and Add Its Captain</h2>
+              <p className="mt-1 text-xs text-slate-400">
+                Choose any league, create the team, and link its captain by email. This does not record payment or sign a waiver.
+              </p>
+            </div>
+            <form onSubmit={handleAdminCreateTeam} className="grid gap-4 sm:grid-cols-2">
+              <label className="space-y-1.5 text-xs font-medium text-slate-300">
+                <span>League</span>
+                <select
+                  required
+                  value={adminTeamLeagueId}
+                  onChange={(event) => {
+                    const nextLeagueId = event.target.value;
+                    const nextLeague = db.leagues.find((league) => league.id === nextLeagueId);
+                    setAdminTeamLeagueId(nextLeagueId);
+                    setAdminTeamCaptainGender(nextLeague?.division === 'Female' ? 'Female' : 'Male');
+                  }}
+                  className="min-h-10 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-white"
+                >
+                  <option value="" disabled>Select league</option>
+                  {db.leagues.map((league) => (
+                    <option key={league.id} value={league.id}>{league.name}</option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="space-y-1.5 text-xs font-medium text-slate-300">
+                <span>Team name</span>
+                <input
+                  required
+                  maxLength={100}
+                  value={adminTeamName}
+                  onChange={(event) => setAdminTeamName(event.target.value)}
+                  placeholder="Team name"
+                  className="min-h-10 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-white placeholder:text-slate-600"
+                />
+              </label>
+
+              <label className="space-y-1.5 text-xs font-medium text-slate-300">
+                <span>Captain / player name</span>
+                <input
+                  required
+                  maxLength={100}
+                  value={adminTeamCaptainName}
+                  onChange={(event) => setAdminTeamCaptainName(event.target.value)}
+                  placeholder="Full name"
+                  className="min-h-10 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-white placeholder:text-slate-600"
+                />
+              </label>
+
+              <label className="space-y-1.5 text-xs font-medium text-slate-300">
+                <span>Captain email</span>
+                <input
+                  required
+                  type="email"
+                  maxLength={254}
+                  value={adminTeamCaptainEmail}
+                  onChange={(event) => setAdminTeamCaptainEmail(event.target.value)}
+                  placeholder="captain@example.com"
+                  className="min-h-10 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-white placeholder:text-slate-600"
+                />
+              </label>
+
+              <label className="space-y-1.5 text-xs font-medium text-slate-300">
+                <span>Captain gender</span>
+                <select
+                  required
+                  value={adminTeamCaptainGender}
+                  onChange={(event) => setAdminTeamCaptainGender(event.target.value as 'Male' | 'Female')}
+                  className="min-h-10 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-white"
+                >
+                  {adminTeamGenderOptions.map((gender) => (
+                    <option key={gender} value={gender}>{gender}</option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="space-y-1.5 text-xs font-medium text-slate-300">
+                <span>Captain position</span>
+                <select
+                  required
+                  value={adminTeamCaptainPosition}
+                  onChange={(event) =>
+                    setAdminTeamCaptainPosition(event.target.value as Player['position'])
+                  }
+                  className="min-h-10 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-white"
+                >
+                  {(['GK', 'DEF', 'MID', 'FWD'] as const).map((position) => (
+                    <option key={position} value={position}>{position}</option>
+                  ))}
+                </select>
+              </label>
+
+              <div className="sm:col-span-2">
+                <p className="mb-3 text-[11px] leading-relaxed text-slate-500">
+                  Any team fee remains unpaid, and the captain&apos;s waiver stays unsigned. Team capacity and the selected league&apos;s roster rules still apply.
+                </p>
+                <button
+                  type="submit"
+                  disabled={busy || !adminTeamLeague}
+                  className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-emerald-500 px-4 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Plus className="h-4 w-4" />
+                  {busy ? 'Creating team…' : 'Create team & add captain'}
+                </button>
+              </div>
+            </form>
           </div>
 
           <div className="rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
