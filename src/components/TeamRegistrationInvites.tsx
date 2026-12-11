@@ -5,15 +5,26 @@ import type { LeagueDatabase, TeamInvite } from '../types.ts';
 
 interface TeamRegistrationInvitesProps {
   onDatabaseUpdate: (db: LeagueDatabase) => void;
+  rulesSummary: string;
 }
+
+const latestAdultBirthDate = () => {
+  const date = new Date();
+  date.setUTCFullYear(date.getUTCFullYear() - 18);
+  return date.toISOString().slice(0, 10);
+};
 
 export const TeamRegistrationInvites: React.FC<TeamRegistrationInvitesProps> = ({
   onDatabaseUpdate,
+  rulesSummary,
 }) => {
   const auth = useAppAuth();
   const [invites, setInvites] = useState<TeamInvite[]>([]);
   const [error, setError] = useState('');
   const [busyInviteId, setBusyInviteId] = useState('');
+  const [acceptanceDetails, setAcceptanceDetails] = useState<
+    Record<string, { dateOfBirth: string; waiverSigned: boolean; waiverSignatureName: string }>
+  >({});
   const inviteIdFromUrl = new URLSearchParams(window.location.search).get('invite');
   const paymentReturned = new URLSearchParams(window.location.search).get('invitePayment') === 'success';
 
@@ -56,9 +67,22 @@ export const TeamRegistrationInvites: React.FC<TeamRegistrationInvitesProps> = (
     try {
       const token = await auth.getToken();
       if (!token) throw new Error('Your sign-in session has expired. Sign in again.');
+      const details = acceptanceDetails[invite.id] || {
+        dateOfBirth: '',
+        waiverSigned: false,
+        waiverSignatureName: '',
+      };
+      if (action !== 'decline' && (
+        !details.waiverSigned ||
+        !details.waiverSignatureName.trim() ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(details.dateOfBirth)
+      )) {
+        throw new Error('Enter your date of birth, agree to the waiver, and type your legal name as signature.');
+      }
       const response = await fetch(`/api/registration-invites/${invite.id}/${action}`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(action === 'decline' ? {} : details),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Could not update this invitation.');
@@ -160,6 +184,55 @@ export const TeamRegistrationInvites: React.FC<TeamRegistrationInvitesProps> = (
                       </button>
                     )}
                   </div>
+                </div>
+                <div className="mt-3 grid gap-2 rounded-lg border border-white/10 bg-[#111821] p-3 sm:grid-cols-[1fr_1.5fr_2fr]">
+                  <p className="text-[11px] leading-relaxed text-slate-400 sm:col-span-3">{rulesSummary || 'Review and agree to the league liability waiver and rules before accepting.'}</p>
+                  <label className="text-[11px] text-slate-400">
+                    Date of birth (18+)
+                    <input
+                      type="date"
+                      max={latestAdultBirthDate()}
+                      value={acceptanceDetails[invite.id]?.dateOfBirth || ''}
+                      onChange={(event) => setAcceptanceDetails((current) => ({
+                        ...current,
+                        [invite.id]: {
+                          ...(current[invite.id] || { dateOfBirth: '', waiverSigned: false, waiverSignatureName: '' }),
+                          dateOfBirth: event.target.value,
+                        },
+                      }))}
+                      className="mt-1 min-h-9 w-full rounded-lg border border-white/15 bg-[#090D12] px-2 text-xs text-white"
+                    />
+                  </label>
+                  <label className="text-[11px] text-slate-400">
+                    Legal name (e-signature)
+                    <input
+                      type="text"
+                      value={acceptanceDetails[invite.id]?.waiverSignatureName || ''}
+                      onChange={(event) => setAcceptanceDetails((current) => ({
+                        ...current,
+                        [invite.id]: {
+                          ...(current[invite.id] || { dateOfBirth: '', waiverSigned: false, waiverSignatureName: '' }),
+                          waiverSignatureName: event.target.value,
+                        },
+                      }))}
+                      className="mt-1 min-h-9 w-full rounded-lg border border-white/15 bg-[#090D12] px-2 text-xs text-white"
+                    />
+                  </label>
+                  <label className="flex items-center gap-2 self-end text-xs text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={acceptanceDetails[invite.id]?.waiverSigned || false}
+                      onChange={(event) => setAcceptanceDetails((current) => ({
+                        ...current,
+                        [invite.id]: {
+                          ...(current[invite.id] || { dateOfBirth: '', waiverSigned: false, waiverSignatureName: '' }),
+                          waiverSigned: event.target.checked,
+                        },
+                      }))}
+                      className="h-4 w-4 accent-emerald-500"
+                    />
+                    I agree to the digital liability waiver and league rules.
+                  </label>
                 </div>
               </article>
             ))}

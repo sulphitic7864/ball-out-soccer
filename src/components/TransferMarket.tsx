@@ -59,6 +59,7 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
   const [replacementEmail, setReplacementEmail] = useState('');
   const [replacementPosition, setReplacementPosition] = useState<PlayerPosition>('MID');
   const [replacementGender, setReplacementGender] = useState<'Male' | 'Female'>('Male');
+  const [replacementDateOfBirth, setReplacementDateOfBirth] = useState('');
   const [replacementWaiverName, setReplacementWaiverName] = useState('');
 
   // Proposal Modal state
@@ -78,6 +79,11 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
 
   const league = db.leagues.find((l) => l.id === selectedLeagueId) || db.leagues[0];
+  const latestAdultBirthDate = () => {
+    const date = new Date();
+    date.setUTCFullYear(date.getUTCFullYear() - 18);
+    return date.toISOString().slice(0, 10);
+  };
   const leagueTeams = useMemo(
     () => (league ? db.teams.filter((t) => t.leagueId === league.id) : []),
     [league, db.teams]
@@ -538,6 +544,7 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
         body: JSON.stringify({
           name: replacementName,
           email: replacementEmail || auth.email || '',
+          dateOfBirth: replacementDateOfBirth,
           position: replacementPosition,
           gender: replacementGender,
           waiverSigned: true,
@@ -550,6 +557,7 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
       setReplacementOpeningId('');
       setReplacementName('');
       setReplacementEmail('');
+      setReplacementDateOfBirth('');
       setReplacementWaiverName('');
       setFeedback({ type: 'ok', msg: `Your request to join ${opening.teamName} was sent to the captain.` });
     } catch (error) {
@@ -1101,6 +1109,15 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
                     value={replacementEmail || auth.email || ''}
                     onChange={(event) => setReplacementEmail(event.target.value)}
                     placeholder="Verified account email"
+                    className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs text-white"
+                  />
+                  <input
+                    required
+                    type="date"
+                    max={latestAdultBirthDate()}
+                    value={replacementDateOfBirth}
+                    onChange={(event) => setReplacementDateOfBirth(event.target.value)}
+                    aria-label="Date of birth (18+)"
                     className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs text-white"
                   />
                   <div className="grid grid-cols-2 gap-2">

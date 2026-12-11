@@ -7,6 +7,7 @@ import {
   computeDynamicPrizeDisplay,
   evaluateTeamRosterAddition,
 } from '../utils/leagueHelpers.ts';
+import { parseCsvRows } from '../utils/csvHelpers.ts';
 
 interface RegistrationModalProps {
   isOpen: boolean;
@@ -27,9 +28,16 @@ function formatMoney(amount: number): string {
 interface RosterInviteDraft {
   name: string;
   email: string;
+  dateOfBirth: string;
   gender: 'Female' | 'Male';
   position: PlayerPosition;
 }
+
+const latestAdultBirthDate = () => {
+  const date = new Date();
+  date.setUTCFullYear(date.getUTCFullYear() - 18);
+  return date.toISOString().slice(0, 10);
+};
 
 export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   isOpen,
@@ -49,15 +57,18 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   const [teamName, setTeamName] = useState('');
   const [captainName, setCaptainName] = useState('');
   const [captainEmail, setCaptainEmail] = useState('');
+  const [captainDateOfBirth, setCaptainDateOfBirth] = useState('');
   const [kitColor, setKitColor] = useState('#10B981');
   const [paymentMode, setPaymentMode] = useState<'full' | 'split'>('split');
   const [splitTargetPlayers, setSplitTargetPlayers] = useState(10);
   const [teamInviteDrafts, setTeamInviteDrafts] = useState<RosterInviteDraft[]>([]);
+  const [teamRosterCsv, setTeamRosterCsv] = useState<File | null>(null);
   const [promoCode, setPromoCode] = useState('');
 
   const [splitCode, setSplitCode] = useState(initialSplitCode);
   const [playerName, setPlayerName] = useState('');
   const [playerEmail, setPlayerEmail] = useState('');
+  const [playerDateOfBirth, setPlayerDateOfBirth] = useState('');
   const [position, setPosition] = useState<PlayerPosition>('MID');
   const [playerGender, setPlayerGender] = useState<'Female' | 'Male'>('Female');
   const [inviteFriend, setInviteFriend] = useState(false);
@@ -103,6 +114,9 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
       setStandbyRecommendedTeamId(null);
       setSuccessResult(null);
       setTeamInviteDrafts([]);
+      setTeamRosterCsv(null);
+      setCaptainDateOfBirth('');
+      setPlayerDateOfBirth('');
     }
   }, [isOpen, initialLeagueId, initialMode, initialSplitCode]);
 
@@ -213,6 +227,10 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
       setError('Enter your name and a valid email before joining standby.');
       return;
     }
+    if (!playerDateOfBirth || playerDateOfBirth > latestAdultBirthDate()) {
+      setError('Participants must be 18 or older. Enter a valid date of birth.');
+      return;
+    }
     if (!waiverChecked || !waiverSignature.trim()) {
       setError('Sign the waiver before joining the Team Standby Waitlist.');
       return;
@@ -234,6 +252,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
         body: JSON.stringify({
           name: playerName || 'Standby Player',
           email: playerEmail || 'standby@pitchpot.io',
+          dateOfBirth: playerDateOfBirth,
           gender: playerGender,
           position,
           waiverSigned: waiverChecked,
@@ -321,6 +340,39 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
     mode === 'split' &&
     (Boolean(splitEvaluation?.standbyRecommended) || standbyRecommendedTeamId === matchedSplitTeam?.id);
 
+  const importCaptainRosterCsv = async (file: File) => {
+    setError('');
+    try {
+      const rows = parseCsvRows(await file.text());
+      if (rows.length < 2) throw new Error('Add a header row and at least one player to the CSV.');
+      const header = rows[0].map((cell, index) =>
+        (index === 0 ? cell.replace(/^\uFEFF/, '') : cell).trim().toLowerCase()
+      );
+      const requiredHeaders = ['name', 'email', 'dateofbirth', 'gender', 'position'];
+      const columns = requiredHeaders.map((name) => header.indexOf(name));
+      if (columns.some((index) => index < 0)) {
+        throw new Error('CSV headers must include name, email, dateOfBirth, gender, and position.');
+      }
+      const imported = rows.slice(1).map((cells) => ({
+        name: cells[columns[0]] || '',
+        email: cells[columns[1]] || '',
+        dateOfBirth: cells[columns[2]] || '',
+        gender: cells[columns[3]] === 'Female' ? 'Female' as const : 'Male' as const,
+        position: (['GK', 'DEF', 'MID', 'FWD'].includes(cells[columns[4]] || '')
+          ? cells[columns[4]]
+          : 'MID') as PlayerPosition,
+      }));
+      if (imported.length > maxTeamInviteCount) {
+        throw new Error(`This roster can include up to ${maxTeamInviteCount} invited players.`);
+      }
+      setTeamInviteDrafts(imported);
+      setTeamRosterCsv(file);
+    } catch (csvError) {
+      setError(csvError instanceof Error ? csvError.message : 'Could not read the roster CSV.');
+      setTeamRosterCsv(null);
+    }
+  };
+
   const submitRegistration = async (processPaymentNow: boolean) => {
     setError('');
     setStandbyRecommendedTeamId(null);
@@ -395,6 +447,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
             teamName,
             captainName,
             captainEmail,
+            captainDateOfBirth,
             position,
             gender: playerGender,
             kitColor,
@@ -473,6 +526,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
             splitPayCode: splitCode,
             playerName,
             playerEmail,
+            dateOfBirth: playerDateOfBirth,
             position,
             gender: playerGender,
             waiverSigned: waiverChecked,
@@ -530,6 +584,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
             leagueId,
             playerName,
             playerEmail,
+            dateOfBirth: playerDateOfBirth,
             position,
             gender: playerGender,
             availableToSub: true,
@@ -1182,7 +1237,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                   <div>
                     <label className="block text-xs font-medium text-slate-300 mb-1.5">
                       Captain Email
@@ -1199,6 +1254,19 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                     {auth.isSignedIn && !auth.emailVerified && (
                       <span className="mt-1 block text-[10px] text-amber-300">Verify this email in your account before continuing.</span>
                     )}
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                      Captain Date of Birth (18+)
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      max={latestAdultBirthDate()}
+                      value={captainDateOfBirth}
+                      onChange={(event) => setCaptainDateOfBirth(event.target.value)}
+                      className="w-full rounded-lg border border-white/10 bg-[#090D12] px-3 py-2.5 text-sm text-white"
+                    />
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-300 mb-1.5">
@@ -1273,25 +1341,41 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                 <div className="space-y-2 border-t border-white/10 pt-3">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-white">Invite players by email</span>
-                    <button
-                      type="button"
-                      disabled={teamInviteDrafts.length >= maxTeamInviteCount}
-                      onClick={() =>
-                        setTeamInviteDrafts((current) => [
-                          ...current,
-                          { name: '', email: '', gender: 'Male', position: 'MID' },
-                        ])
-                      }
-                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300 disabled:opacity-40"
-                    >
-                      <UserPlus className="h-3.5 w-3.5" /> Add invite
-                    </button>
+                    <div className="flex flex-wrap gap-2">
+                      <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/15 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200">
+                        <input
+                          key={teamRosterCsv?.name || 'captain-roster-csv-empty'}
+                          type="file"
+                          accept=".csv,text/csv"
+                          className="sr-only"
+                          onChange={(event) => {
+                            const file = event.target.files?.[0];
+                            if (file) void importCaptainRosterCsv(file);
+                          }}
+                        />
+                        {teamRosterCsv ? 'CSV loaded' : 'Upload roster CSV'}
+                      </label>
+                      <button
+                        type="button"
+                        disabled={teamInviteDrafts.length >= maxTeamInviteCount}
+                        onClick={() =>
+                          setTeamInviteDrafts((current) => [
+                            ...current,
+                            { name: '', email: '', dateOfBirth: '', gender: 'Male', position: 'MID' },
+                          ])
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300 disabled:opacity-40"
+                      >
+                        <UserPlus className="h-3.5 w-3.5" /> Add invite
+                      </button>
+                    </div>
                   </div>
+                  <p className="text-[11px] text-slate-500">CSV columns: name, email, dateOfBirth, gender, position. Each player signs their own waiver after accepting the emailed invitation.</p>
                   {teamInviteDrafts.length === 0 && (
                     <p className="text-[11px] text-slate-500">You can invite teammates now or add them later.</p>
                   )}
                   {teamInviteDrafts.map((invite, index) => (
-                    <div key={index} className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1.2fr_auto_auto_auto]">
+                    <div key={index} className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1.2fr_1fr_auto_auto_auto]">
                       <input
                         type="text"
                         aria-label={`Player ${index + 1} name`}
@@ -1315,6 +1399,21 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                           setTeamInviteDrafts((current) =>
                             current.map((entry, entryIndex) =>
                               entryIndex === index ? { ...entry, email: event.target.value } : entry
+                            )
+                          )
+                        }
+                        className="min-w-0 rounded-lg border border-white/15 bg-[#111821] px-2.5 py-2 text-xs text-white"
+                      />
+                      <input
+                        type="date"
+                        aria-label={`Player ${index + 1} date of birth`}
+                        required
+                        max={latestAdultBirthDate()}
+                        value={invite.dateOfBirth}
+                        onChange={(event) =>
+                          setTeamInviteDrafts((current) =>
+                            current.map((entry, entryIndex) =>
+                              entryIndex === index ? { ...entry, dateOfBirth: event.target.value } : entry
                             )
                           )
                         }
@@ -1411,7 +1510,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                     )}
                   </div>
                 )}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
                 <div>
                   <label className="block text-xs font-medium text-slate-300 mb-1.5">
                     Full Name
@@ -1439,6 +1538,21 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                     className="w-full rounded-lg border border-white/10 bg-[#090D12] px-3 py-2.5 text-sm text-white"
                   />
                 </div>
+                {mode !== 'waitlist' && (
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                      Date of Birth (18+)
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      max={latestAdultBirthDate()}
+                      value={playerDateOfBirth}
+                      onChange={(event) => setPlayerDateOfBirth(event.target.value)}
+                      className="w-full rounded-lg border border-white/10 bg-[#090D12] px-3 py-2.5 text-sm text-white"
+                    />
+                  </div>
+                )}
                 {mode === 'waitlist' ? (
                   <div>
                     <label className="block text-xs font-medium text-slate-300 mb-1.5">

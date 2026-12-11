@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { CalendarDays, Copy, LogOut, Printer, Save, ShieldCheck, Upload, UserPlus } from 'lucide-react';
-import type { League, Match, Player, Team } from '../types.ts';
+import type { League, Match, MatchEvent, Player, Team } from '../types.ts';
 import { computeStandings } from '../utils/leagueHelpers.ts';
+import { parseCsvRows } from '../utils/csvHelpers.ts';
 
 interface LeagueManagerPortalProps {
   onDatabaseUpdate: (db: import('../types.ts').LeagueDatabase) => void;
@@ -13,6 +14,12 @@ interface ManagerPortalData {
   teams: Team[];
   players: Player[];
   matches: Match[];
+}
+
+interface MatchEventInputDraft {
+  playerId: string;
+  type: MatchEvent['type'];
+  minute: string;
 }
 
 function parseKickoff(date: string, time: string): Date | null {
@@ -28,6 +35,12 @@ function parseKickoff(date: string, time: string): Date | null {
   const kickoff = new Date(`${date}T00:00:00`);
   kickoff.setHours(hour, minute, 0, 0);
   return Number.isNaN(kickoff.getTime()) ? null : kickoff;
+}
+
+function latestAdultBirthDate(): string {
+  const date = new Date();
+  date.setUTCFullYear(date.getUTCFullYear() - 18);
+  return date.toISOString().slice(0, 10);
 }
 
 function downloadCalendarEvent(match: Match, durationMinutes: number): void {
@@ -59,43 +72,6 @@ function downloadCalendarEvent(match: Match, durationMinutes: number): void {
   URL.revokeObjectURL(url);
 }
 
-function parseRosterCsv(content: string): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let value = '';
-  let quoted = false;
-  for (let index = 0; index < content.length; index += 1) {
-    const character = content[index];
-    if (quoted) {
-      if (character === '"' && content[index + 1] === '"') {
-        value += '"';
-        index += 1;
-      } else if (character === '"') {
-        quoted = false;
-      } else {
-        value += character;
-      }
-    } else if (character === '"' && value.length === 0) {
-      quoted = true;
-    } else if (character === ',') {
-      row.push(value.trim());
-      value = '';
-    } else if (character === '\n' || character === '\r') {
-      if (character === '\r' && content[index + 1] === '\n') index += 1;
-      row.push(value.trim());
-      if (row.some((cell) => cell !== '')) rows.push(row);
-      row = [];
-      value = '';
-    } else {
-      value += character;
-    }
-  }
-  if (quoted) throw new Error('The CSV file contains an unclosed quoted field.');
-  row.push(value.trim());
-  if (row.some((cell) => cell !== '')) rows.push(row);
-  return rows;
-}
-
 export const LeagueManagerPortal: React.FC<LeagueManagerPortalProps> = ({ onDatabaseUpdate }) => {
   const [email, setEmail] = useState('');
   const [leagueId, setLeagueId] = useState(() => new URLSearchParams(window.location.search).get('leagueId') || '');
@@ -110,11 +86,14 @@ export const LeagueManagerPortal: React.FC<LeagueManagerPortalProps> = ({ onData
     teamId: '',
     name: '',
     email: '',
+    dateOfBirth: '',
     gender: 'Male' as 'Male' | 'Female',
     position: 'MID' as Player['position'],
   });
   const [rosterCsvFile, setRosterCsvFile] = useState<File | null>(null);
   const [scoreDrafts, setScoreDrafts] = useState<Record<string, { home: string; away: string }>>({});
+  const [eventDrafts, setEventDrafts] = useState<Record<string, MatchEvent[]>>({});
+  const [eventInputDrafts, setEventInputDrafts] = useState<Record<string, MatchEventInputDraft>>({});
   const [registrationLinkCopied, setRegistrationLinkCopied] = useState(false);
 
   const loadManagerState = async (sessionToken: string, managedLeagueId: string) => {
@@ -217,7 +196,7 @@ export const LeagueManagerPortal: React.FC<LeagueManagerPortalProps> = ({ onData
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Could not add the player.');
       setPortal((current) => current ? { ...current, players: result.players, teams: result.teams } : current);
-      setPlayerDraft((current) => ({ ...current, name: '', email: '' }));
+      setPlayerDraft((current) => ({ ...current, name: '', email: '', dateOfBirth: '' }));
       setNotice(`${result.player.name} was added. Registration remains pending until payment and waiver are completed.`);
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Could not add the player.');
@@ -233,21 +212,22 @@ export const LeagueManagerPortal: React.FC<LeagueManagerPortalProps> = ({ onData
     setError('');
     setNotice('');
     try {
-      const rows = parseRosterCsv(await rosterCsvFile.text());
+      const rows = parseCsvRows(await rosterCsvFile.text());
       if (rows.length < 2) throw new Error('Add a header row and at least one player row to the CSV.');
       const header = rows[0].map((cell, index) =>
         (index === 0 ? cell.replace(/^\uFEFF/, '') : cell).trim().toLowerCase()
       );
-      const requiredHeaders = ['name', 'email', 'gender', 'position'];
+      const requiredHeaders = ['name', 'email', 'gender', 'position', 'dateofbirth'];
       const columns = requiredHeaders.map((name) => header.indexOf(name));
       if (columns.some((index) => index < 0)) {
-        throw new Error('CSV headers must include name, email, gender, and position.');
+        throw new Error('CSV headers must include name, email, gender, position, and dateOfBirth.');
       }
       const players = rows.slice(1).map((cells) => ({
         name: cells[columns[0]] || '',
         email: cells[columns[1]] || '',
         gender: cells[columns[2]] || '',
         position: cells[columns[3]] || '',
+        dateOfBirth: cells[columns[4]] || '',
       }));
       const response = await fetch(`/api/league-manager/${encodeURIComponent(portal.league.id)}/rosters/import`, {
         method: 'POST',
@@ -258,7 +238,7 @@ export const LeagueManagerPortal: React.FC<LeagueManagerPortalProps> = ({ onData
       if (!response.ok) throw new Error(result.error || 'Could not import the roster CSV.');
       setPortal((current) => current ? { ...current, players: result.players, teams: result.teams } : current);
       setRosterCsvFile(null);
-      setNotice(`${result.importedCount} players were imported. Registration remains pending until payment and waivers are completed.`);
+      setNotice(`${result.importedCount} players were imported. Waivers and registration payments remain pending for each player.`);
     } catch (importError) {
       setError(importError instanceof Error ? importError.message : 'Could not import the roster CSV.');
     } finally {
@@ -287,6 +267,7 @@ export const LeagueManagerPortal: React.FC<LeagueManagerPortalProps> = ({ onData
       home: match.homeScore === null ? '' : String(match.homeScore),
       away: match.awayScore === null ? '' : String(match.awayScore),
     };
+    const events = eventDrafts[match.id] ?? match.events ?? [];
     setWorkingId(match.id);
     setError('');
     setNotice('');
@@ -296,7 +277,7 @@ export const LeagueManagerPortal: React.FC<LeagueManagerPortalProps> = ({ onData
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ homeScore: Number(draft.home), awayScore: Number(draft.away) }),
+          body: JSON.stringify({ homeScore: Number(draft.home), awayScore: Number(draft.away), events }),
         }
       );
       const result = await response.json();
@@ -304,6 +285,16 @@ export const LeagueManagerPortal: React.FC<LeagueManagerPortalProps> = ({ onData
       if (result.db) onDatabaseUpdate(result.db);
       await loadManagerState(token, portal.league.id);
       setScoreDrafts((current) => {
+        const next = { ...current };
+        delete next[match.id];
+        return next;
+      });
+      setEventDrafts((current) => {
+        const next = { ...current };
+        delete next[match.id];
+        return next;
+      });
+      setEventInputDrafts((current) => {
         const next = { ...current };
         delete next[match.id];
         return next;
@@ -323,7 +314,7 @@ export const LeagueManagerPortal: React.FC<LeagueManagerPortalProps> = ({ onData
           <div className="text-center">
             <ShieldCheck className="mx-auto h-9 w-9 text-emerald-400" aria-hidden="true" />
             <h1 className="mt-3 font-display text-2xl font-bold text-white">League Manager Sign In</h1>
-            <p className="mt-1 text-sm text-slate-400">Use the access code emailed to you or the temporary password from the administrator.</p>
+            <p className="mt-1 text-sm text-slate-400">Use the access code emailed to you or the custom password from the administrator.</p>
           </div>
           <label className="block text-xs text-slate-300">
             League ID
@@ -428,14 +419,15 @@ export const LeagueManagerPortal: React.FC<LeagueManagerPortalProps> = ({ onData
 
         <section className="rounded-2xl border border-white/10 bg-[#111821] p-5">
           <h2 className="font-display text-lg font-bold text-white">Add Player to Roster</h2>
-          <p className="mt-1 text-xs text-slate-400">Players added here remain pending until their registration payment and waiver are complete.</p>
-          <form onSubmit={addPlayer} className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+          <p className="mt-1 text-xs text-slate-400">Players must be 18 or older. Players added here remain pending until their individual waiver and registration payment are complete.</p>
+          <form onSubmit={addPlayer} className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-7">
             <select required value={playerDraft.teamId} onChange={(event) => setPlayerDraft({ ...playerDraft, teamId: event.target.value })} className="min-h-10 rounded-lg border border-white/15 bg-[#090D12] px-3 text-xs text-white">
               <option value="">Select team</option>
               {portal.teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
             </select>
             <input required maxLength={100} placeholder="Player name" value={playerDraft.name} onChange={(event) => setPlayerDraft({ ...playerDraft, name: event.target.value })} className="min-h-10 rounded-lg border border-white/15 bg-[#090D12] px-3 text-xs text-white placeholder:text-slate-500" />
             <input required type="email" maxLength={254} placeholder="Email" value={playerDraft.email} onChange={(event) => setPlayerDraft({ ...playerDraft, email: event.target.value })} className="min-h-10 rounded-lg border border-white/15 bg-[#090D12] px-3 text-xs text-white placeholder:text-slate-500" />
+            <input required aria-label="Player date of birth (18+)" type="date" max={latestAdultBirthDate()} value={playerDraft.dateOfBirth} onChange={(event) => setPlayerDraft({ ...playerDraft, dateOfBirth: event.target.value })} className="min-h-10 rounded-lg border border-white/15 bg-[#090D12] px-3 text-xs text-white" />
             <select value={playerDraft.gender} onChange={(event) => setPlayerDraft({ ...playerDraft, gender: event.target.value as 'Male' | 'Female' })} className="min-h-10 rounded-lg border border-white/15 bg-[#090D12] px-3 text-xs text-white">
               <option>Male</option><option>Female</option>
             </select>
@@ -450,7 +442,7 @@ export const LeagueManagerPortal: React.FC<LeagueManagerPortalProps> = ({ onData
 
         <section className="rounded-2xl border border-white/10 bg-[#111821] p-5">
           <h2 className="font-display text-lg font-bold text-white">Import Roster from CSV</h2>
-          <p className="mt-1 text-xs text-slate-400">Use columns named name, email, gender, and position. Imports are validated together before any players are added.</p>
+          <p className="mt-1 text-xs text-slate-400">Use columns named name, email, gender, position, and dateOfBirth. Players must be 18 or older; imports are validated together before any are added.</p>
           <form onSubmit={importRosterCsv} className="mt-4 flex flex-wrap items-end gap-3">
             <label className="block min-w-48 text-xs text-slate-300">
               Team
@@ -473,7 +465,7 @@ export const LeagueManagerPortal: React.FC<LeagueManagerPortalProps> = ({ onData
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-5 py-4">
             <div>
               <h2 className="font-display text-lg font-bold text-white">Schedule &amp; Scores</h2>
-              <p className="mt-1 text-xs text-slate-400">Enter a final score or correct a previous result. Corrected match events are cleared.</p>
+              <p className="mt-1 text-xs text-slate-400">Enter scores and log goals, cards, fouls, or technicals. Red cards and two yellow cards in one match flag a player as suspended for their next game.</p>
             </div>
             <button type="button" onClick={() => window.print()} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-white/15 px-3 text-xs font-semibold text-slate-200">
               <Printer className="h-3.5 w-3.5" aria-hidden="true" /> Print
@@ -484,6 +476,15 @@ export const LeagueManagerPortal: React.FC<LeagueManagerPortalProps> = ({ onData
               const draft = scoreDrafts[match.id] || {
                 home: match.homeScore === null ? '' : String(match.homeScore),
                 away: match.awayScore === null ? '' : String(match.awayScore),
+              };
+              const eventList = eventDrafts[match.id] ?? match.events ?? [];
+              const matchPlayers = portal.players.filter(
+                (player) => player.teamId === match.homeTeamId || player.teamId === match.awayTeamId
+              );
+              const eventInput = eventInputDrafts[match.id] || {
+                playerId: matchPlayers[0]?.id || '',
+                type: 'Yellow' as MatchEvent['type'],
+                minute: '',
               };
               return (
                 <article key={match.id} className="grid gap-3 p-4 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
@@ -504,6 +505,104 @@ export const LeagueManagerPortal: React.FC<LeagueManagerPortalProps> = ({ onData
                       </button>
                     )}
                   </div>
+                  <div className="space-y-2 lg:col-span-2">
+                    <div className="flex flex-wrap items-end gap-2">
+                      <label className="min-w-48 flex-1 text-[11px] text-slate-400">
+                        Player
+                        <select
+                          value={eventInput.playerId}
+                          onChange={(event) => setEventInputDrafts((current) => ({
+                            ...current,
+                            [match.id]: { ...eventInput, playerId: event.target.value },
+                          }))}
+                          className="mt-1 min-h-9 w-full rounded-lg border border-white/15 bg-[#090D12] px-2 text-xs text-white"
+                        >
+                          <option value="">Select player</option>
+                          {matchPlayers.map((player) => (
+                            <option key={player.id} value={player.id}>
+                              {player.name} · {player.teamId === match.homeTeamId ? match.homeTeamName : match.awayTeamName}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="text-[11px] text-slate-400">
+                        Event
+                        <select
+                          value={eventInput.type}
+                          onChange={(event) => setEventInputDrafts((current) => ({
+                            ...current,
+                            [match.id]: { ...eventInput, type: event.target.value as MatchEvent['type'] },
+                          }))}
+                          className="mt-1 min-h-9 rounded-lg border border-white/15 bg-[#090D12] px-2 text-xs text-white"
+                        >
+                          {(['Goal', 'Yellow', 'Red', 'Foul', 'Technical'] as const).map((type) => (
+                            <option key={type} value={type}>{type === 'Yellow' ? 'Yellow card' : type === 'Red' ? 'Red card' : type}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="text-[11px] text-slate-400">
+                        Minute
+                        <input
+                          type="number"
+                          min={0}
+                          max={120}
+                          value={eventInput.minute}
+                          onChange={(event) => setEventInputDrafts((current) => ({
+                            ...current,
+                            [match.id]: { ...eventInput, minute: event.target.value },
+                          }))}
+                          className="mt-1 min-h-9 w-20 rounded-lg border border-white/15 bg-[#090D12] px-2 text-xs text-white"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        disabled={!eventInput.playerId || workingId !== ''}
+                        onClick={() => {
+                          const player = portal.players.find((entry) => entry.id === eventInput.playerId);
+                          if (!player) return;
+                          const event: MatchEvent = {
+                            id: `draft-${Date.now()}`,
+                            playerId: player.id,
+                            playerName: player.name,
+                            teamId: player.teamId,
+                            type: eventInput.type,
+                            minute: eventInput.minute ? Number(eventInput.minute) : undefined,
+                          };
+                          setEventDrafts((current) => ({
+                            ...current,
+                            [match.id]: [...(current[match.id] ?? match.events ?? []), event],
+                          }));
+                          setEventInputDrafts((current) => ({
+                            ...current,
+                            [match.id]: { ...eventInput, minute: '' },
+                          }));
+                        }}
+                        className="min-h-9 rounded-lg border border-white/15 px-3 text-xs font-semibold text-slate-200 disabled:opacity-50"
+                      >
+                        Add event
+                      </button>
+                    </div>
+                    {eventList.length > 0 && (
+                      <ul className="flex flex-wrap gap-2">
+                        {eventList.map((event, index) => (
+                          <li key={`${event.id}-${index}`} className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-[#090D12] px-2.5 py-1 text-[11px] text-slate-300">
+                            {event.minute === undefined ? '' : `${event.minute}' `}{event.type} · {event.playerName}
+                            <button
+                              type="button"
+                              aria-label={`Remove ${event.type} event for ${event.playerName}`}
+                              onClick={() => setEventDrafts((current) => ({
+                                ...current,
+                                [match.id]: (current[match.id] ?? match.events ?? []).filter((_, eventIndex) => eventIndex !== index),
+                              }))}
+                              className="ml-1 text-rose-300"
+                            >
+                              ×
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
                 </article>
               );
             })}
@@ -521,7 +620,11 @@ export const LeagueManagerPortal: React.FC<LeagueManagerPortalProps> = ({ onData
                   {portal.players.filter((player) => player.teamId === team.id).map((player) => (
                     <li key={player.id} className="flex flex-wrap justify-between gap-2">
                       <span>{player.name} · {player.position}</span>
-                      <span className="text-slate-500">{player.registrationStatus || 'Pending Payment'}</span>
+                      <span className="flex flex-wrap gap-2 text-slate-500">
+                        <span>{player.registrationStatus || 'Pending Payment'}</span>
+                        <span>{player.waiverSigned ? 'Waiver signed' : 'Waiver pending'}</span>
+                        {player.suspendedNextMatch && <span className="font-semibold text-rose-300">Suspended next game</span>}
+                      </span>
                     </li>
                   ))}
                 </ul>

@@ -130,7 +130,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const [managerEmail, setManagerEmail] = useState('');
   const [leagueManagers, setLeagueManagers] = useState<LeagueManagerRow[]>([]);
   const [managerActionId, setManagerActionId] = useState('');
-  const [managerPasswordReveal, setManagerPasswordReveal] = useState<{ managerId: string; password: string } | null>(null);
+  const [managerPasswordDrafts, setManagerPasswordDrafts] = useState<Record<string, string>>({});
   useEffect(() => {
     if (!db.leagues.some((league) => league.id === managerLeagueId)) {
       setManagerLeagueId(db.leagues[0]?.id || '');
@@ -210,7 +210,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const [awayScore, setAwayScore] = useState<number>(0);
   const [events, setEvents] = useState<MatchEvent[]>([]);
   const [eventPlayerId, setEventPlayerId] = useState<string>('');
-  const [eventType, setEventType] = useState<'Goal' | 'Yellow' | 'Red'>('Goal');
+  const [eventType, setEventType] = useState<MatchEvent['type']>('Goal');
   const [loanAppearanceIds, setLoanAppearanceIds] = useState<string[]>([]);
 
   // Visual Site Customizer State
@@ -1260,12 +1260,14 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                   </select>
                   <select
                     value={eventType}
-                    onChange={(e) => setEventType(e.target.value as 'Goal' | 'Yellow' | 'Red')}
+                    onChange={(e) => setEventType(e.target.value as MatchEvent['type'])}
                     className="rounded-lg border border-white/15 bg-[#111821] px-3 py-2 text-xs text-white"
                   >
                     <option value="Goal">Goal</option>
                     <option value="Yellow">Yellow Card</option>
                     <option value="Red">Red Card (Auto-Suspend)</option>
+                    <option value="Foul">Foul</option>
+                    <option value="Technical">Technical</option>
                   </select>
                   <button
                     type="button"
@@ -4584,7 +4586,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                 {db.leagues.find((league) => league.id === managerLeagueId)?.name || 'Selected season'} · Manager access
               </h3>
               <p className="mt-1 text-xs text-slate-400">
-                A code is sent to the manager’s email. If it is not received, create a temporary password and share it securely. It is shown only once.
+                A code is sent to the manager’s email. If it is not received, set a custom password and share it securely.
               </p>
             </div>
             {leagueManagers.length === 0 ? (
@@ -4603,31 +4605,52 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                       </div>
                       {!revoked && (
                         <div className="flex flex-wrap gap-2">
+                          <input
+                            type="password"
+                            autoComplete="new-password"
+                            minLength={12}
+                            maxLength={128}
+                            value={managerPasswordDrafts[manager.id] || ''}
+                            onChange={(event) => setManagerPasswordDrafts((current) => ({
+                              ...current,
+                              [manager.id]: event.target.value,
+                            }))}
+                            placeholder="Custom password (12+ chars)"
+                            aria-label={`Custom password for ${manager.email}`}
+                            className="min-h-9 w-52 rounded-lg border border-white/15 bg-[#090D12] px-3 text-xs text-white placeholder:text-slate-500"
+                          />
                           <button
                             type="button"
-                            disabled={managerActionId !== ''}
+                            disabled={managerActionId !== '' || (managerPasswordDrafts[manager.id] || '').length < 12}
                             onClick={async () => {
                               setManagerActionId(manager.id);
-                              setManagerPasswordReveal(null);
                               try {
                                 const token = await account.getToken();
                                 if (!token) throw new Error('Sign in with an administrator account first.');
                                 const response = await fetch(
                                   `/api/admin/leagues/${managerLeagueId}/managers/${manager.id}/recovery-password`,
-                                  { method: 'POST', headers: { Authorization: `Bearer ${token}` } }
+                                  {
+                                    method: 'POST',
+                                    headers: {
+                                      'Content-Type': 'application/json',
+                                      Authorization: `Bearer ${token}`,
+                                    },
+                                    body: JSON.stringify({ password: managerPasswordDrafts[manager.id] }),
+                                  }
                                 );
                                 const result = await response.json();
-                                if (!response.ok) throw new Error(result.error || 'Could not create temporary password.');
-                                setManagerPasswordReveal({ managerId: manager.id, password: result.temporaryPassword });
+                                if (!response.ok) throw new Error(result.error || 'Could not save custom password.');
+                                setManagerPasswordDrafts((current) => ({ ...current, [manager.id]: '' }));
+                                setStatusMsg(result.message || 'Custom password saved and sessions reset.');
                               } catch (error) {
-                                setStatusMsg(error instanceof Error ? error.message : 'Could not create temporary password.');
+                                setStatusMsg(error instanceof Error ? error.message : 'Could not save custom password.');
                               } finally {
                                 setManagerActionId('');
                               }
                             }}
                             className="min-h-9 rounded-lg border border-amber-400/25 px-3 py-2 text-xs font-semibold text-amber-200 disabled:opacity-50"
                           >
-                            {managerActionId === manager.id ? 'Creating…' : 'Create special password'}
+                            {managerActionId === manager.id ? 'Saving…' : 'Set password'}
                           </button>
                           <button
                             type="button"
@@ -4659,19 +4682,6 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                             className="min-h-9 rounded-lg border border-rose-400/25 px-3 py-2 text-xs font-semibold text-rose-200 disabled:opacity-50"
                           >
                             Revoke access
-                          </button>
-                        </div>
-                      )}
-                      {managerPasswordReveal?.managerId === manager.id && managerActionId === '' && (
-                        <div className="basis-full rounded-lg border border-amber-400/20 bg-amber-400/5 p-3 text-xs text-amber-100 sm:basis-auto">
-                          <span className="font-semibold">Temporary password (copy and share securely): </span>
-                          <code className="select-all font-mono">{managerPasswordReveal.password}</code>
-                          <button
-                            type="button"
-                            onClick={() => void navigator.clipboard?.writeText(managerPasswordReveal.password)}
-                            className="ml-2 underline"
-                          >
-                            Copy
                           </button>
                         </div>
                       )}

@@ -96,6 +96,7 @@ export interface TeamStandbyEntry {
   id: string;
   name: string;
   email: string;
+  dateOfBirth: string;
   gender: 'Male' | 'Female';
   position: PlayerPosition;
   createdAt: string;
@@ -178,6 +179,7 @@ export interface Player {
   id: string;
   name: string;
   email: string;
+  dateOfBirth?: string;
   teamId: string;
   leagueId: string;
   position: PlayerPosition;
@@ -195,6 +197,8 @@ export interface Player {
   yellowCards: number;
   redCards: number;
   suspendedNextMatch?: boolean;
+  foulsCommitted?: number;
+  technicals?: number;
   motmAwards?: number;
   isTeamDriver?: boolean;
   availableToSub?: boolean;
@@ -219,7 +223,7 @@ export interface MatchEvent {
   playerId: string;
   playerName: string;
   teamId: string;
-  type: 'Goal' | 'Yellow' | 'Red';
+  type: 'Goal' | 'Yellow' | 'Red' | 'Foul' | 'Technical';
   minute?: number;
 }
 
@@ -619,6 +623,7 @@ export interface TeamInvite {
   invitedByName?: string;
   invitedName: string;
   invitedEmail?: string;
+  invitedDateOfBirth?: string;
   invitedGender: 'Male' | 'Female';
   position: PlayerPosition;
   isPaidInFullFreeJoin: boolean;
@@ -628,6 +633,7 @@ export interface TeamInvite {
   rosterOpeningId?: string;
   applicantPlayerId?: string;
   waiverSignatureName?: string;
+  waiverSignedAt?: string;
   feeDue?: number;
   checkoutSessionId?: string;
   paymentIntentId?: string;

@@ -335,7 +335,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
         </div>
       </header>
 
-      <TeamRegistrationInvites onDatabaseUpdate={onDatabaseUpdate} />
+      <TeamRegistrationInvites onDatabaseUpdate={onDatabaseUpdate} rulesSummary={db.brand.rulesSummary} />
 
       <section aria-label="Player summary" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {[

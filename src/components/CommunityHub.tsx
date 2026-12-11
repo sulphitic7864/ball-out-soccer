@@ -705,7 +705,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                   </article>
                 )) : <p className="text-sm text-slate-400">No pending team invitations for the selected league.</p>}
                 <div className="mt-4 border-t border-white/10 pt-4">
-                  <TeamRegistrationInvites onDatabaseUpdate={onDatabaseUpdate} />
+                  <TeamRegistrationInvites onDatabaseUpdate={onDatabaseUpdate} rulesSummary={db.brand.rulesSummary} />
                 </div>
               </section>
             </div>

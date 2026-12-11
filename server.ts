@@ -561,6 +561,19 @@ function addDaysToIsoDate(date: string, days: number): string | undefined {
   return parsedDate.toISOString().slice(0, 10);
 }
 
+function isEligibleAdultBirthDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const birthDate = new Date(`${value}T00:00:00.000Z`);
+  if (!Number.isFinite(birthDate.getTime()) || birthDate.toISOString().slice(0, 10) !== value) return false;
+  const today = new Date();
+  let age = today.getUTCFullYear() - birthDate.getUTCFullYear();
+  const birthdayHasNotOccurred =
+    today.getUTCMonth() < birthDate.getUTCMonth() ||
+    (today.getUTCMonth() === birthDate.getUTCMonth() && today.getUTCDate() < birthDate.getUTCDate());
+  if (birthdayHasNotOccurred) age -= 1;
+  return age >= 18;
+}
+
 interface AuthIdentity {
   userId: string;
   email: string;
@@ -1415,9 +1428,10 @@ export async function createApp() {
     marketListing: null,
     loansUsedThisSeason: 0,
     activeLoanId: null,
-    waiverSigned: true,
-    waiverSignedAt: nowIso,
-    waiverSignatureName: invite.invitedName,
+    waiverSigned: Boolean(invite.waiverSignedAt && invite.waiverSignatureName?.trim()),
+    waiverSignedAt: invite.waiverSignedAt,
+    waiverSignatureName: invite.waiverSignatureName || '',
+    dateOfBirth: invite.invitedDateOfBirth,
     registrationPaidAmount: invite.feeDue || 0,
     registrationStatus: 'Complete',
     registrationCompletedAt: nowIso,
@@ -2242,6 +2256,7 @@ export async function createApp() {
 
     const name = String(req.body?.name || '').trim();
     const email = String(req.body?.email || '').trim().toLowerCase();
+    const dateOfBirth = String(req.body?.dateOfBirth || '');
     const password = String(req.body?.password || '');
     if (!name || name.length > 100) {
       return res.status(400).json({ error: 'Enter a name between 1 and 100 characters.' });
@@ -2502,9 +2517,12 @@ export async function createApp() {
     if (identity.role !== 'admin') {
       return res.status(403).json({ error: 'Only an administrator can create a manager recovery password.' });
     }
-    const temporaryPassword = randomBytes(15).toString('base64url');
+    const customPassword = String(req.body?.password || '');
+    if (customPassword.length < 12 || customPassword.length > 128) {
+      return res.status(400).json({ error: 'Set a custom password between 12 and 128 characters.' });
+    }
     try {
-      const passwordHash = await hashPassword(temporaryPassword);
+      const passwordHash = await hashPassword(customPassword);
       const [result] = await getMariaDbPool().execute(
         `UPDATE ball_out_league_managers
          SET fallback_password_hash = ?, failed_attempts = 0, locked_until = NULL
@@ -2520,8 +2538,7 @@ export async function createApp() {
         [req.params.managerId]
       );
       return res.json({
-        temporaryPassword,
-        message: 'Share this one-time displayed password with the manager through a secure channel.',
+        message: 'Custom manager password saved. Share it securely with the manager.',
       });
     } catch (error) {
       console.error(`Unable to create recovery password for manager ${req.params.managerId}.`, error);
@@ -2581,6 +2598,7 @@ export async function createApp() {
     if (!league || !team) return res.status(404).json({ error: 'Choose a team in your assigned league.' });
     const name = String(req.body?.name || '').trim();
     const email = String(req.body?.email || '').trim().toLowerCase();
+    const dateOfBirth = String(req.body?.dateOfBirth || '');
     const gender = req.body?.gender === 'Female' ? 'Female' : 'Male';
     const positionValue = String(req.body?.position || '');
     const position = (['GK', 'DEF', 'MID', 'FWD'] as const).find(
@@ -2591,9 +2609,10 @@ export async function createApp() {
       name.length > 100 ||
       !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
       email.length > 254 ||
+      !isEligibleAdultBirthDate(dateOfBirth) ||
       !position
     ) {
-      return res.status(400).json({ error: 'Enter a player name, valid email, gender, and position.' });
+      return res.status(400).json({ error: 'Enter a valid name, email, date of birth (18+), gender, and position.' });
     }
     if (db.players.some((player) => player.leagueId === league.id && player.email.trim().toLowerCase() === email)) {
       return res.status(409).json({ error: 'This email is already registered in this season.' });
@@ -2606,6 +2625,7 @@ export async function createApp() {
       id: uid('pl'),
       name,
       email,
+      dateOfBirth,
       teamId: team.id,
       leagueId: league.id,
       position,
@@ -2669,12 +2689,14 @@ export async function createApp() {
     const normalizedRows: Array<{
       name: string;
       email: string;
+      dateOfBirth: string;
       gender: 'Male' | 'Female';
       position: Player['position'];
     }> = [];
     for (const row of rows) {
       const name = String(row?.name || '').trim();
       const email = String(row?.email || '').trim().toLowerCase();
+      const dateOfBirth = String(row?.dateOfBirth || '');
       const gender = row?.gender === 'Female' ? 'Female' : row?.gender === 'Male' ? 'Male' : null;
       const position = (['GK', 'DEF', 'MID', 'FWD'] as const).find(
         (candidate) => candidate === row?.position
@@ -2684,11 +2706,12 @@ export async function createApp() {
         name.length > 100 ||
         !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
         email.length > 254 ||
+        !isEligibleAdultBirthDate(dateOfBirth) ||
         !gender ||
         !position
       ) {
         return res.status(400).json({
-          error: 'Every row needs a player name, valid email, gender (Male or Female), and position (GK, DEF, MID, or FWD).',
+          error: 'Every row needs a player name, valid email, dateOfBirth for an adult (18+), gender (Male or Female), and position (GK, DEF, MID, or FWD).',
         });
       }
       if (seenEmails.has(email) || db.players.some(
@@ -2697,7 +2720,7 @@ export async function createApp() {
         return res.status(409).json({ error: `The email ${email} is already registered in this season or import.` });
       }
       seenEmails.add(email);
-      normalizedRows.push({ name, email, gender, position });
+      normalizedRows.push({ name, email, dateOfBirth, gender, position });
     }
 
     const simulatedTeam = { ...team };
@@ -2719,6 +2742,7 @@ export async function createApp() {
       id: uid('pl'),
       name: row.name,
       email: row.email,
+      dateOfBirth: row.dateOfBirth,
       teamId: team.id,
       leagueId: league.id,
       position: row.position,
@@ -3131,7 +3155,10 @@ export async function createApp() {
             } else if (
               !evaluation.allowed ||
               db.players.some((player) => player.email.toLowerCase() === invite.invitedEmail?.toLowerCase()) ||
-              !openingHasSpace
+              !openingHasSpace ||
+              !isEligibleAdultBirthDate(invite.invitedDateOfBirth) ||
+              !invite.waiverSignedAt ||
+              !invite.waiverSignatureName?.trim()
             ) {
               await stripe.refunds.create(
                 { payment_intent: paymentIntentId },
@@ -3595,6 +3622,14 @@ export async function createApp() {
         entry.invitedEmail?.toLowerCase() === identity.email
     );
     if (!invite) return res.status(404).json({ error: 'Invitation not found for this account.' });
+    const dateOfBirth = req.body?.dateOfBirth;
+    const waiverSignatureName = String(req.body?.waiverSignatureName || '').trim();
+    if (!isEligibleAdultBirthDate(dateOfBirth)) {
+      return res.status(400).json({ error: 'Participants must be 18 or older. Enter a valid date of birth.' });
+    }
+    if (req.body?.waiverSigned !== true || !waiverSignatureName || waiverSignatureName.length > 120) {
+      return res.status(400).json({ error: 'Agree to the digital liability waiver and enter your legal name as signature.' });
+    }
     if (invite.status === 'Accepted') {
       return res.status(409).json({ error: 'This invitation has already been paid and accepted.' });
     }
@@ -3677,6 +3712,9 @@ export async function createApp() {
       if (!session.url) throw new Error('Stripe did not return a payment URL.');
       invite.status = 'Payment Pending';
       invite.checkoutSessionId = session.id;
+      invite.invitedDateOfBirth = dateOfBirth;
+      invite.waiverSignatureName = waiverSignatureName;
+      invite.waiverSignedAt = new Date().toISOString();
       saveDatabase(db);
       res.json({ checkoutUrl: session.url });
     } catch (error) {
@@ -3716,6 +3754,14 @@ export async function createApp() {
         entry.invitedEmail?.toLowerCase() === identity.email
     );
     if (!invite) return res.status(404).json({ error: 'Invitation not found for this account.' });
+    const dateOfBirth = req.body?.dateOfBirth;
+    const waiverSignatureName = String(req.body?.waiverSignatureName || '').trim();
+    if (!isEligibleAdultBirthDate(dateOfBirth)) {
+      return res.status(400).json({ error: 'Participants must be 18 or older. Enter a valid date of birth.' });
+    }
+    if (req.body?.waiverSigned !== true || !waiverSignatureName || waiverSignatureName.length > 120) {
+      return res.status(400).json({ error: 'Agree to the digital liability waiver and enter your legal name as signature.' });
+    }
     if (invite.status !== 'Pending') {
       return res.status(409).json({ error: 'This invitation is no longer available.' });
     }
@@ -3756,6 +3802,9 @@ export async function createApp() {
       return res.status(409).json({ error: evaluation.reason || 'The team roster is full.' });
     }
     const nowIso = new Date().toISOString();
+    invite.invitedDateOfBirth = dateOfBirth;
+    invite.waiverSignatureName = waiverSignatureName;
+    invite.waiverSignedAt = nowIso;
     const player = registrationInvitePlayer(invite, team, league, nowIso);
     db.players.push(player);
     closeRosterOpeningSlotForInvite(invite, player.id);
@@ -5481,6 +5530,7 @@ export async function createApp() {
       teamName,
       captainName,
       captainEmail,
+      captainDateOfBirth,
       position,
       gender,
       kitColor,
@@ -5495,6 +5545,7 @@ export async function createApp() {
       teamName: string;
       captainName: string;
       captainEmail: string;
+      captainDateOfBirth: string;
       position: Player['position'];
       gender?: Player['gender'];
       kitColor: string;
@@ -5506,6 +5557,7 @@ export async function createApp() {
       rosterInvites?: Array<{
         name: string;
         email: string;
+        dateOfBirth: string;
         gender: Player['gender'];
         position: Player['position'];
       }>;
@@ -5521,6 +5573,9 @@ export async function createApp() {
     }
     if (captainEmail.trim().toLowerCase() !== identity.email) {
       return res.status(403).json({ error: 'Captain email must match the verified email on your account.' });
+    }
+    if (!isEligibleAdultBirthDate(captainDateOfBirth)) {
+      return res.status(400).json({ error: 'Team captains must be 18 or older. Enter a valid date of birth.' });
     }
     const divCheck = checkDivisionGenderEligibility(league.division, gender || 'Male');
     if (!divCheck.allowed) return res.status(400).json({ error: divCheck.reason });
@@ -5541,6 +5596,7 @@ export async function createApp() {
     const normalizedInvites = rosterInvites.map((invite) => ({
       name: String(invite.name || '').trim(),
       email: String(invite.email || '').trim().toLowerCase(),
+      dateOfBirth: String(invite.dateOfBirth || ''),
       gender: invite.gender === 'Female' ? 'Female' as const : 'Male' as const,
       position: (['GK', 'DEF', 'MID', 'FWD'].includes(invite.position) ? invite.position : 'MID') as Player['position'],
     }));
@@ -5549,10 +5605,11 @@ export async function createApp() {
         (invite) =>
           !invite.name ||
           !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(invite.email) ||
+          !isEligibleAdultBirthDate(invite.dateOfBirth) ||
           invite.email === identity.email
       )
     ) {
-      return res.status(400).json({ error: 'Each invited player needs a name and a valid email different from the captain.' });
+      return res.status(400).json({ error: 'Each invited player needs a name, valid email, and date of birth confirming they are 18 or older.' });
     }
     if (new Set(normalizedInvites.map((invite) => invite.email)).size !== normalizedInvites.length) {
       return res.status(400).json({ error: 'Each invited player must have a unique email address.' });
@@ -5626,6 +5683,7 @@ export async function createApp() {
       id: captainId,
       name: captainName.trim(),
       email: identity.email,
+      dateOfBirth: captainDateOfBirth,
       teamId,
       leagueId,
       position: position || 'MID',
@@ -5668,6 +5726,7 @@ export async function createApp() {
         id: uid('pending'),
         name: invite.name,
         email: invite.email,
+        dateOfBirth: invite.dateOfBirth,
         gender: invite.gender,
         position: invite.position,
       });
@@ -5748,6 +5807,7 @@ export async function createApp() {
         leagueName: league.name,
         invitedName: invite.name,
         invitedEmail: invite.email,
+        invitedDateOfBirth: invite.dateOfBirth,
         invitedGender: invite.gender,
         position: invite.position,
         isPaidInFullFreeJoin: false,
@@ -5819,6 +5879,7 @@ export async function createApp() {
       splitPayCode,
       playerName,
       playerEmail,
+      dateOfBirth,
       position,
       gender,
       waiverSigned,
@@ -5827,6 +5888,7 @@ export async function createApp() {
       splitPayCode: string;
       playerName: string;
       playerEmail: string;
+      dateOfBirth: string;
       position: Player['position'];
       gender?: 'Male' | 'Female';
       waiverSigned: boolean;
@@ -5847,6 +5909,9 @@ export async function createApp() {
     }
     if (playerEmail.trim().toLowerCase() !== identity.email) {
       return res.status(403).json({ error: 'Player email must match your verified account email.' });
+    }
+    if (!isEligibleAdultBirthDate(dateOfBirth)) {
+      return res.status(400).json({ error: 'Participants must be 18 or older. Enter a valid date of birth.' });
     }
     if (!waiverSigned || !waiverSignatureName?.trim()) {
       return res.status(400).json({ error: 'Digital liability waiver signature is required' });
@@ -5969,6 +6034,7 @@ export async function createApp() {
       id: uid('pl'),
       name: playerName.trim(),
       email: playerEmail.trim(),
+      dateOfBirth,
       teamId: team.id,
       leagueId: team.leagueId,
       position: position || 'MID',
@@ -6017,6 +6083,7 @@ export async function createApp() {
       leagueId,
       playerName,
       playerEmail,
+      dateOfBirth,
       position,
       gender,
       availableToSub,
@@ -6032,6 +6099,7 @@ export async function createApp() {
       leagueId: string;
       playerName: string;
       playerEmail: string;
+      dateOfBirth: string;
       position: Player['position'];
       gender?: 'Male' | 'Female';
       availableToSub?: boolean;
@@ -6052,6 +6120,9 @@ export async function createApp() {
     }
     if (playerEmail.trim().toLowerCase() !== identity.email) {
       return res.status(403).json({ error: 'Player email must match your verified account email.' });
+    }
+    if (!isEligibleAdultBirthDate(dateOfBirth)) {
+      return res.status(400).json({ error: 'Participants must be 18 or older. Enter a valid date of birth.' });
     }
     const incomingGender: 'Male' | 'Female' = gender === 'Female' ? 'Female' : 'Male';
     const divCheck = checkDivisionGenderEligibility(league.division, incomingGender);
@@ -6175,6 +6246,7 @@ export async function createApp() {
       id: pid,
       name: playerName.trim(),
       email: playerEmail.trim(),
+      dateOfBirth,
       teamId: houseTeam.id,
       leagueId,
       position: position || 'MID',
@@ -6520,9 +6592,10 @@ export async function createApp() {
     }
     const league = db.leagues.find((entry) => entry.id === team.leagueId);
     if (!league) return res.status(404).json({ error: 'League not found' });
-    const { name, email, gender, position, waiverSigned, waiverSignatureName } = req.body as {
+    const { name, email, dateOfBirth, gender, position, waiverSigned, waiverSignatureName } = req.body as {
       name: string;
       email: string;
+      dateOfBirth: string;
       gender: 'Male' | 'Female';
       position: Player['position'];
       waiverSigned: boolean;
@@ -6533,6 +6606,9 @@ export async function createApp() {
     }
     if (email.trim().toLowerCase() !== identity.email) {
       return res.status(403).json({ error: 'Standby email must match your verified account email.' });
+    }
+    if (!isEligibleAdultBirthDate(dateOfBirth)) {
+      return res.status(400).json({ error: 'Participants must be 18 or older. Enter a valid date of birth.' });
     }
     if (!waiverSigned || !waiverSignatureName?.trim()) {
       return res.status(400).json({ error: 'A signed waiver is required to join the Team Standby Waitlist.' });
@@ -6550,6 +6626,7 @@ export async function createApp() {
       id: existing?.id || uid('sb'),
       name: name.trim(),
       email: normalizedEmail,
+      dateOfBirth,
       gender: gender === 'Female' ? 'Female' : 'Male',
       position: position || 'MID',
       createdAt: existing?.createdAt || nowIso,
@@ -6656,6 +6733,8 @@ export async function createApp() {
       ? -1
       : waitlist.findIndex(
           (w) =>
+            isEligibleAdultBirthDate(w.dateOfBirth) &&
+            Boolean(w.waiverSignedAt && w.waiverSignatureName?.trim()) &&
             (league.entryFeeSolo <= 0 ||
               (w.paymentVerified === true &&
                 (w.registrationPaidAmount ?? 0) >= league.entryFeeSolo)) &&
@@ -6668,6 +6747,7 @@ export async function createApp() {
         id: uid('pl'),
         name: promoted.name,
         email: promoted.email,
+        dateOfBirth: promoted.dateOfBirth,
         teamId: team.id,
         leagueId: team.leagueId,
         position: promoted.position,
@@ -6771,9 +6851,10 @@ export async function createApp() {
       return res.status(400).json({ error: 'Replacement registration closes when fewer than 4 games remain.' });
     }
 
-    const { name, email, position, gender, waiverSigned, waiverSignatureName } = req.body as {
+    const { name, email, dateOfBirth, position, gender, waiverSigned, waiverSignatureName } = req.body as {
         name: string;
         email: string;
+        dateOfBirth: string;
         position?: Player['position'];
         gender?: 'Male' | 'Female';
         waiverSigned: boolean;
@@ -6785,6 +6866,9 @@ export async function createApp() {
     }
     if (normalizedEmail !== identity.email) {
       return res.status(403).json({ error: 'Apply using the email address on your verified account.' });
+    }
+    if (!isEligibleAdultBirthDate(dateOfBirth)) {
+      return res.status(400).json({ error: 'Participants must be 18 or older. Enter a valid date of birth.' });
     }
     if (opening.fee > 0) {
       return res.status(402).json({ error: 'Paid roster spots require an invitation from the team captain.' });
@@ -6849,6 +6933,7 @@ export async function createApp() {
       applicantPlayerId: existingPlayer?.id,
       invitedName: name.trim(),
       invitedEmail: identity.email,
+      invitedDateOfBirth: dateOfBirth,
       invitedGender: playerGender,
       position: position || opening.position,
       isPaidInFullFreeJoin: true,
@@ -6857,6 +6942,7 @@ export async function createApp() {
       source: 'open-roster-application',
       rosterOpeningId: opening.id,
       waiverSignatureName: waiverSignatureName.trim(),
+      waiverSignedAt: new Date().toISOString(),
       feeDue: 0,
     };
     db.teamInvites.unshift(application);
@@ -6881,6 +6967,9 @@ export async function createApp() {
     );
     if (!team || !league || !opening) {
       return res.status(404).json({ error: 'Team, league, or roster opening not found.' });
+    }
+    if (!isEligibleAdultBirthDate(application.invitedDateOfBirth) || !application.waiverSignatureName?.trim()) {
+      return res.status(409).json({ error: 'The applicant must meet the 18+ age requirement and sign the digital waiver.' });
     }
     const captain = db.players.find(
       (player) =>
@@ -6946,6 +7035,7 @@ export async function createApp() {
       id: uid('pl'),
       name: application.invitedName,
       email: application.invitedEmail || '',
+      dateOfBirth: application.invitedDateOfBirth,
       teamId: team.id,
       leagueId: league.id,
       position: application.position,
@@ -9064,6 +9154,32 @@ export async function createApp() {
     res.json(db);
   });
 
+  const refreshPlayerSuspensions = (playerIds: Set<string>): void => {
+    for (const playerId of playerIds) {
+      const player = db.players.find((entry) => entry.id === playerId);
+      if (!player) continue;
+      const completedMatches = db.matches
+        .filter((match) => match.leagueId === player.leagueId && match.status === 'Final')
+        .sort((left, right) =>
+          left.week - right.week ||
+          left.scheduledDate.localeCompare(right.scheduledDate) ||
+          (parseScheduledMinutes(left.scheduledTime) ?? 0) -
+            (parseScheduledMinutes(right.scheduledTime) ?? 0)
+        );
+      let suspended = false;
+      for (const match of completedMatches) {
+        const playerAppeared = match.playedPlayerIds?.includes(playerId) || false;
+        if (suspended && playerAppeared) suspended = false;
+        const playerEvents = match.events.filter((event) => event.playerId === playerId);
+        const yellowCount = playerEvents.filter((event) => event.type === 'Yellow').length;
+        if (playerEvents.some((event) => event.type === 'Red') || yellowCount >= 2) {
+          suspended = true;
+        }
+      }
+      player.suspendedNextMatch = suspended;
+    }
+  };
+
   const finalizeMatchResult = (
     match: Match,
     result: {
@@ -9168,9 +9284,13 @@ export async function createApp() {
       if (ev.type === 'Yellow') pl.yellowCards += 1;
       if (ev.type === 'Red') {
         pl.redCards += 1;
-        pl.suspendedNextMatch = true;
       }
+      if (ev.type === 'Foul') pl.foulsCommitted = (pl.foulsCommitted || 0) + 1;
+      if (ev.type === 'Technical') pl.technicals = (pl.technicals || 0) + 1;
     }
+    refreshPlayerSuspensions(
+      new Set([...(match.playedPlayerIds || []), ...match.events.map((event) => event.playerId)])
+    );
 
     const nowIso = new Date().toISOString();
     for (const loan of activeLoans) {
@@ -9305,6 +9425,51 @@ export async function createApp() {
     if (match.stage !== 'Regular' && match.stage !== 'Group' && home === away) {
       return res.status(400).json({ error: 'Knockout matches must have a winner.' });
     }
+    const rawEvents = req.body?.events === undefined
+      ? match.status === 'Final' ? match.events : []
+      : req.body.events;
+    if (!Array.isArray(rawEvents) || rawEvents.length > 100) {
+      return res.status(400).json({ error: 'Submit no more than 100 valid match events.' });
+    }
+    const eventTypes: MatchEvent['type'][] = ['Goal', 'Yellow', 'Red', 'Foul', 'Technical'];
+    const events: MatchEvent[] = [];
+    for (const rawEvent of rawEvents) {
+      const player = db.players.find(
+        (entry) => entry.id === rawEvent?.playerId && entry.leagueId === manager.leagueId
+      );
+      const teamId = String(rawEvent?.teamId || '');
+      const isMatchTeam = teamId === match.homeTeamId || teamId === match.awayTeamId;
+      const playedForTeam = Boolean(
+        player &&
+          (player.teamId === teamId ||
+            match.playedPlayerIds?.includes(player.id) ||
+            match.teamPlayedPlayerIds?.[teamId]?.includes(player.id) ||
+            db.transfers.some(
+              (transfer) =>
+                transfer.kind === 'loan' &&
+                transfer.status === 'Active' &&
+                transfer.borrowingTeamId === teamId &&
+                transfer.loanPlayerIds?.includes(player.id)
+            ))
+      );
+      if (!player || !isMatchTeam || !playedForTeam || !eventTypes.includes(rawEvent?.type)) {
+        return res.status(400).json({ error: 'Match events must reference a player in one of the two teams.' });
+      }
+      const minute = rawEvent.minute === undefined || rawEvent.minute === ''
+        ? undefined
+        : Number(rawEvent.minute);
+      if (minute !== undefined && (!Number.isInteger(minute) || minute < 0 || minute > 120)) {
+        return res.status(400).json({ error: 'Match event minutes must be between 0 and 120.' });
+      }
+      events.push({
+        id: uid('evt'),
+        playerId: player.id,
+        playerName: player.name,
+        teamId,
+        type: rawEvent.type,
+        minute,
+      });
+    }
 
     const isCorrection = match.status === 'Final';
     if (isCorrection) {
@@ -9346,17 +9511,21 @@ export async function createApp() {
           player.cleanSheets = Math.max(0, (player.cleanSheets || 0) - 1);
         }
       }
+      const affectedEventPlayerIds = new Set<string>();
       for (const event of match.events || []) {
+        affectedEventPlayerIds.add(event.playerId);
         const player = db.players.find((entry) => entry.id === event.playerId);
         if (!player) continue;
         if (event.type === 'Goal') player.goals = Math.max(0, player.goals - 1);
         if (event.type === 'Yellow') player.yellowCards = Math.max(0, player.yellowCards - 1);
         if (event.type === 'Red') player.redCards = Math.max(0, player.redCards - 1);
+        if (event.type === 'Foul') player.foulsCommitted = Math.max(0, (player.foulsCommitted || 0) - 1);
+        if (event.type === 'Technical') player.technicals = Math.max(0, (player.technicals || 0) - 1);
       }
 
       match.homeScore = home;
       match.awayScore = away;
-      match.events = [];
+      match.events = events;
       delete match.scoreProposal;
       const newWinner = home > away ? match.homeTeamId : away > home ? match.awayTeamId : '';
       const newShutoutSide = away === 0 ? match.homeTeamId : home === 0 ? match.awayTeamId : '';
@@ -9369,6 +9538,17 @@ export async function createApp() {
         if (player.position === 'GK' && side && side === newShutoutSide) {
           player.cleanSheets = (player.cleanSheets || 0) + 1;
         }
+        for (const event of events) {
+          affectedEventPlayerIds.add(event.playerId);
+          const player = db.players.find((entry) => entry.id === event.playerId);
+          if (!player) continue;
+          if (event.type === 'Goal') player.goals += 1;
+          if (event.type === 'Yellow') player.yellowCards += 1;
+          if (event.type === 'Red') player.redCards += 1;
+          if (event.type === 'Foul') player.foulsCommitted = (player.foulsCommitted || 0) + 1;
+          if (event.type === 'Technical') player.technicals = (player.technicals || 0) + 1;
+        }
+        refreshPlayerSuspensions(affectedEventPlayerIds);
       }
       if (match.winnerAdvancesToMatchId && match.winnerAdvancesToSide && newWinner) {
         const nextMatch = db.matches.find((entry) => entry.id === match.winnerAdvancesToMatchId);
@@ -9387,7 +9567,7 @@ export async function createApp() {
       finalizeMatchResult(match, {
         homeScore: home,
         awayScore: away,
-        events: [],
+        events,
         loanAppearancePlayerIds: [],
       });
     }
@@ -9395,7 +9575,7 @@ export async function createApp() {
     return res.json({
       db,
       message: isCorrection
-        ? 'Score saved. Previously entered match events were cleared because the score was corrected.'
+        ? 'Score and match events corrected. Standings and suspension flags were recalculated.'
         : 'Final score saved and standings updated.',
     });
   });

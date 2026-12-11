@@ -219,7 +219,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
         </div>
       )}
 
-      <TeamRegistrationInvites onDatabaseUpdate={onDatabaseUpdate} />
+      <TeamRegistrationInvites onDatabaseUpdate={onDatabaseUpdate} rulesSummary={db.brand.rulesSummary} />
 
       {/* Road to the Co-Ed Champion of Champions Cup */}
       {cup?.enabled && cupSeeds.length >= 2 && (
