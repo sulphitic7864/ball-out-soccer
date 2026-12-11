@@ -9,6 +9,7 @@ import { CommunityHub, type CommunitySection } from './components/CommunityHub.t
 import { AdminRefDashboard, type AdminSection } from './components/AdminRefDashboard.tsx';
 import { RegistrationModal } from './components/RegistrationModal.tsx';
 import { UserDashboard } from './components/UserDashboard.tsx';
+import { LeagueManagerPortal } from './components/LeagueManagerPortal.tsx';
 import { useAppAuth } from './auth/AuthProvider.tsx';
 
 function getRouteState(): {
@@ -29,6 +30,7 @@ function getRouteState(): {
     'venues',
     'rosters',
     'payments',
+    'managers',
   ];
 
   if (pathname === '/admin' || pathname.startsWith('/admin/')) {
@@ -212,6 +214,12 @@ export default function App() {
       setRegSplitCode(joinCode.toUpperCase());
       setRegModalOpen(true);
     }
+    const registrationLeagueId = params.get('register');
+    if (registrationLeagueId) {
+      setRegLeagueId(registrationLeagueId);
+      setRegMode('team');
+      setRegModalOpen(true);
+    }
 
     const handlePopState = () => {
       const route = getRouteState();
@@ -272,6 +280,14 @@ export default function App() {
           </button>
         </div>
       </div>
+    );
+  }
+
+  if (currentPath.replace(/\/+$/, '') === '/league-manager') {
+    return (
+      <LeagueManagerPortal
+        onDatabaseUpdate={handleDatabaseUpdate}
+      />
     );
   }
 

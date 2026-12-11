@@ -384,6 +384,36 @@ async function ensureMariaDbSchema(pool: Pool): Promise<void> {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
   );
   await pool.query(
+    `CREATE TABLE IF NOT EXISTS ball_out_league_managers (
+      id CHAR(36) NOT NULL PRIMARY KEY,
+      league_id CHAR(36) NOT NULL,
+      email VARCHAR(254) NOT NULL,
+      access_code_hash CHAR(64) NOT NULL,
+      fallback_password_hash VARCHAR(255) NULL,
+      expires_at DATETIME NOT NULL,
+      revoked_at DATETIME NULL,
+      failed_attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+      locked_until DATETIME NULL,
+      created_by CHAR(36) NOT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_league_manager_email (league_id, email),
+      INDEX idx_league_managers_email (email),
+      INDEX idx_league_managers_expiry (expires_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
+  );
+  await pool.query(
+    `CREATE TABLE IF NOT EXISTS ball_out_league_manager_sessions (
+      token_hash CHAR(64) NOT NULL PRIMARY KEY,
+      manager_id CHAR(36) NOT NULL,
+      expires_at DATETIME NOT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_league_manager_sessions_manager (manager_id),
+      INDEX idx_league_manager_sessions_expiry (expires_at),
+      CONSTRAINT fk_league_manager_sessions_manager
+        FOREIGN KEY (manager_id) REFERENCES ball_out_league_managers(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
+  );
+  await pool.query(
     `CREATE TABLE IF NOT EXISTS ball_out_password_resets (
       user_id CHAR(36) NOT NULL PRIMARY KEY,
       code_hash CHAR(64) NULL,
@@ -423,6 +453,7 @@ async function ensureMariaDbSchema(pool: Pool): Promise<void> {
     );
   }
   await pool.query('DELETE FROM ball_out_auth_sessions WHERE expires_at <= UTC_TIMESTAMP()');
+  await pool.query('DELETE FROM ball_out_league_manager_sessions WHERE expires_at <= UTC_TIMESTAMP()');
 }
 
 async function initializeMariaDbState(pool: Pool): Promise<LeagueDatabase> {
@@ -808,6 +839,70 @@ export async function createApp() {
       res.status(503).json({ error: 'Could not verify your account right now.' });
       return null;
     }
+  };
+  const verifiedLeagueManager = async (
+    req: express.Request,
+    res: express.Response,
+    leagueId?: string
+  ): Promise<{ managerId: string; leagueId: string; email: string } | null> => {
+    const token = getSessionTokenFromRequest(req);
+    if (!token) {
+      res.status(401).json({ error: 'Enter your league manager code or password to sign in.' });
+      return null;
+    }
+    try {
+      const [rows] = await getMariaDbPool().execute<RowDataPacket[]>(
+        `SELECT managers.id AS managerId, managers.league_id AS leagueId, managers.email
+         FROM ball_out_league_manager_sessions AS sessions
+         INNER JOIN ball_out_league_managers AS managers ON managers.id = sessions.manager_id
+         WHERE sessions.token_hash = ?
+           AND sessions.expires_at > UTC_TIMESTAMP()
+           AND managers.expires_at > UTC_TIMESTAMP()
+           AND managers.revoked_at IS NULL
+           AND managers.failed_attempts < 5
+         LIMIT 1`,
+        [hashAuthValue(token)]
+      );
+      const row = rows[0] as
+        | (RowDataPacket & { managerId: string; leagueId: string; email: string })
+        | undefined;
+      if (!row) {
+        res.status(401).json({ error: 'Your league manager session expired. Sign in again.' });
+        return null;
+      }
+      const managedLeague = db.leagues.find((entry) => entry.id === row.leagueId);
+      if (!managedLeague || managedLeague.status === 'COMPLETED') {
+        res.status(403).json({ error: 'Manager access has ended because this season is complete.' });
+        return null;
+      }
+      if (leagueId && row.leagueId !== leagueId) {
+        res.status(403).json({ error: 'This manager account cannot access another league.' });
+        return null;
+      }
+      return { managerId: row.managerId, leagueId: row.leagueId, email: row.email };
+    } catch (error) {
+      console.error('Unable to verify league manager session.', error);
+      res.status(503).json({ error: 'Could not verify league manager access right now.' });
+      return null;
+    }
+  };
+  const managerAccessExpiresAt = (league: League): Date => {
+    const dates = [
+      ...(league.tournamentEventDates || []),
+      ...db.matches
+        .filter((match) => match.leagueId === league.id)
+        .map((match) => match.scheduledDate),
+    ].filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(`${date}T00:00:00Z`)));
+    if (dates.length === 0 && /^\d{4}-\d{2}-\d{2}$/.test(league.startDate)) {
+      const start = new Date(`${league.startDate}T00:00:00Z`);
+      start.setUTCDate(start.getUTCDate() + Math.max(1, league.totalWeeks || league.gameWeeks || 1) * 7);
+      dates.push(start.toISOString().slice(0, 10));
+    }
+    const sortedDates = dates.sort();
+    const end = sortedDates.length > 0
+      ? new Date(`${sortedDates[sortedDates.length - 1]}T23:59:59Z`)
+      : new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
+    return end.getTime() > Date.now() ? end : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
   };
   const requireStripe = (res: express.Response): Stripe | null => {
     if (!stripe) {
@@ -1950,6 +2045,126 @@ export async function createApp() {
     }
   });
 
+  app.post('/api/league-manager/sign-in', async (req, res) => {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const leagueId = String(req.body?.leagueId || '').trim();
+    const credential = String(req.body?.credential || '');
+    if (
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+      email.length > 254 ||
+      !leagueId ||
+      credential.length < 8 ||
+      credential.length > 128
+    ) {
+      return res.status(400).json({ error: 'Enter the invited email, league, and manager code or password.' });
+    }
+
+    try {
+      const [rows] = await getMariaDbPool().execute<RowDataPacket[]>(
+        `SELECT id, league_id, email, access_code_hash, fallback_password_hash,
+                expires_at, revoked_at, failed_attempts, locked_until
+         FROM ball_out_league_managers
+         WHERE league_id = ? AND email = ?
+         LIMIT 1`,
+        [leagueId, email]
+      );
+      const manager = rows[0] as
+        | (RowDataPacket & {
+            id: string;
+            league_id: string;
+            email: string;
+            access_code_hash: string;
+            fallback_password_hash: string | null;
+            expires_at: Date | string;
+            revoked_at: Date | string | null;
+            failed_attempts: number;
+            locked_until: Date | string | null;
+          })
+        | undefined;
+      if (!manager || manager.revoked_at || new Date(manager.expires_at).getTime() <= Date.now()) {
+        return res.status(401).json({ error: 'The manager code or password is invalid or no longer active.' });
+      }
+      if (manager.locked_until && new Date(manager.locked_until).getTime() > Date.now()) {
+        return res.status(429).json({ error: 'Too many sign-in attempts. Try again after the temporary lock expires.' });
+      }
+      const league = db.leagues.find((entry) => entry.id === manager.league_id);
+      if (!league || league.status === 'COMPLETED') {
+        return res.status(403).json({ error: 'Manager access has ended because this season is complete.' });
+      }
+
+      const storedCodeHash = Buffer.from(manager.access_code_hash, 'hex');
+      const suppliedCodeHash = Buffer.from(hashAuthValue(credential), 'hex');
+      const codeMatches =
+        /^[a-f0-9]{64}$/i.test(manager.access_code_hash) &&
+        storedCodeHash.length === 32 &&
+        timingSafeEqual(storedCodeHash, suppliedCodeHash);
+      const passwordMatches = manager.fallback_password_hash
+        ? await verifyPassword(credential, manager.fallback_password_hash)
+        : false;
+      if (!codeMatches && !passwordMatches) {
+        const failures = Number(manager.failed_attempts || 0) + 1;
+        const lockedUntil =
+          failures >= 5
+            ? new Date(Date.now() + 15 * 60 * 1000).toISOString().slice(0, 19).replace('T', ' ')
+            : null;
+        await getMariaDbPool().execute(
+          `UPDATE ball_out_league_managers
+           SET failed_attempts = ?, locked_until = ?
+           WHERE id = ?`,
+          [failures, lockedUntil, manager.id]
+        );
+        return res.status(failures >= 5 ? 429 : 401).json({
+          error: failures >= 5
+            ? 'Too many sign-in attempts. Try again in 15 minutes.'
+            : 'The manager code or password is invalid or no longer active.',
+        });
+      }
+
+      const token = randomBytes(32).toString('base64url');
+      const sessionExpiresAt = new Date(
+        Math.min(Date.now() + 12 * 60 * 60 * 1000, new Date(manager.expires_at).getTime())
+      )
+        .toISOString()
+        .slice(0, 19)
+        .replace('T', ' ');
+      await getMariaDbPool().execute(
+        `INSERT INTO ball_out_league_manager_sessions (token_hash, manager_id, expires_at)
+         VALUES (?, ?, ?)`,
+        [hashAuthValue(token), manager.id, sessionExpiresAt]
+      );
+      await getMariaDbPool().execute(
+        `UPDATE ball_out_league_managers
+         SET failed_attempts = 0, locked_until = NULL
+         WHERE id = ?`,
+        [manager.id]
+      );
+      return res.json({
+        token,
+        manager: { id: manager.id, email: manager.email, leagueId: manager.league_id, expiresAt: manager.expires_at },
+        league: { id: league.id, name: league.name },
+      });
+    } catch (error) {
+      console.error(`Unable to sign in league manager ${email}.`, error);
+      return res.status(503).json({ error: 'League manager sign-in is unavailable. Please try again.' });
+    }
+  });
+
+  app.post('/api/league-manager/sign-out', async (req, res) => {
+    const token = getSessionTokenFromRequest(req);
+    if (token) {
+      try {
+        await getMariaDbPool().execute(
+          'DELETE FROM ball_out_league_manager_sessions WHERE token_hash = ?',
+          [hashAuthValue(token)]
+        );
+      } catch (error) {
+        console.error('Unable to end league manager session.', error);
+        return res.status(503).json({ error: 'Could not sign out. Please try again.' });
+      }
+    }
+    return res.json({ ok: true });
+  });
+
   app.post('/api/admin/account/change-password', async (req, res) => {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
@@ -2177,6 +2392,378 @@ export async function createApp() {
       }
     });
   }
+
+  app.get('/api/admin/leagues/:id/managers', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Only an administrator can manage league manager access.' });
+    }
+    if (!db.leagues.some((league) => league.id === req.params.id)) {
+      return res.status(404).json({ error: 'League not found.' });
+    }
+    try {
+      const [rows] = await getMariaDbPool().execute<RowDataPacket[]>(
+        `SELECT id, league_id AS leagueId, email, expires_at AS expiresAt,
+                revoked_at AS revokedAt, created_at AS createdAt
+         FROM ball_out_league_managers
+         WHERE league_id = ?
+         ORDER BY created_at DESC`,
+        [req.params.id]
+      );
+      return res.json({ managers: rows });
+    } catch (error) {
+      console.error(`Unable to load league managers for league ${req.params.id}.`, error);
+      return res.status(503).json({ error: 'Could not load league manager access.' });
+    }
+  });
+
+  app.post('/api/admin/leagues/:id/managers', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Only an administrator can add league managers.' });
+    }
+    const league = db.leagues.find((entry) => entry.id === req.params.id);
+    if (!league) return res.status(404).json({ error: 'League not found.' });
+    if (league.status === 'COMPLETED') {
+      return res.status(409).json({ error: 'A completed season cannot receive new managers.' });
+    }
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+      return res.status(400).json({ error: 'Enter a valid manager email address.' });
+    }
+
+    const accessCode = randomBytes(9).toString('base64url');
+    const accessCodeHash = hashAuthValue(accessCode);
+    const expiresAt = managerAccessExpiresAt(league)
+      .toISOString()
+      .slice(0, 19)
+      .replace('T', ' ');
+    const managerId = randomBytes(16).toString('hex');
+    try {
+      await getMariaDbPool().execute(
+        `INSERT INTO ball_out_league_managers
+           (id, league_id, email, access_code_hash, fallback_password_hash, expires_at, revoked_at,
+            failed_attempts, locked_until, created_by)
+         VALUES (?, ?, ?, ?, NULL, ?, NULL, 0, NULL, ?)
+         ON DUPLICATE KEY UPDATE
+           access_code_hash = VALUES(access_code_hash),
+           fallback_password_hash = NULL,
+           expires_at = VALUES(expires_at),
+           revoked_at = NULL,
+           failed_attempts = 0,
+           locked_until = NULL,
+           created_by = VALUES(created_by)`,
+        [managerId, league.id, email, accessCodeHash, expiresAt, identity.userId]
+      );
+      const [managerRows] = await getMariaDbPool().execute<RowDataPacket[]>(
+        `SELECT id FROM ball_out_league_managers WHERE league_id = ? AND email = ? LIMIT 1`,
+        [league.id, email]
+      );
+      const savedManager = managerRows[0] as (RowDataPacket & { id: string }) | undefined;
+      if (!savedManager) throw new Error('League manager record was not saved.');
+      await getMariaDbPool().execute(
+        `DELETE FROM ball_out_league_manager_sessions WHERE manager_id = ?`,
+        [savedManager.id]
+      );
+
+      try {
+        await sendAppEmail({
+          to: email,
+          subject: `League manager access for ${league.name}`,
+          html: `<p>You have been invited to manage <strong>${escapeHtml(league.name)}</strong> on Ball Out Soccer.</p><p>Your league manager code is:</p><p style="font-size:24px;font-weight:bold;letter-spacing:4px">${escapeHtml(accessCode)}</p><p>Sign in at <a href="${appBaseUrl()}/league-manager?leagueId=${encodeURIComponent(league.id)}">${appBaseUrl()}/league-manager</a>. Keep this code private. Your access ends when the season ends or on ${new Date(expiresAt.replace(' ', 'T') + 'Z').toLocaleDateString()}.</p>`,
+        });
+      } catch (emailError) {
+        await getMariaDbPool().execute(
+          `UPDATE ball_out_league_managers SET revoked_at = UTC_TIMESTAMP() WHERE id = ?`,
+          [savedManager.id]
+        );
+        throw emailError;
+      }
+
+      return res.status(201).json({
+        manager: { id: savedManager.id, leagueId: league.id, email, expiresAt },
+        message: `Manager code emailed to ${email}.`,
+      });
+    } catch (error) {
+      console.error(`Unable to provision league manager for ${email} in ${league.id}.`, error);
+      return res.status(502).json({
+        error: error instanceof Error && error.message.includes('SMTP')
+          ? error.message
+          : 'Could not create or email league manager access. Check email delivery and try again.',
+      });
+    }
+  });
+
+  app.post('/api/admin/leagues/:leagueId/managers/:managerId/recovery-password', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Only an administrator can create a manager recovery password.' });
+    }
+    const temporaryPassword = randomBytes(15).toString('base64url');
+    try {
+      const passwordHash = await hashPassword(temporaryPassword);
+      const [result] = await getMariaDbPool().execute(
+        `UPDATE ball_out_league_managers
+         SET fallback_password_hash = ?, failed_attempts = 0, locked_until = NULL
+         WHERE id = ? AND league_id = ? AND revoked_at IS NULL
+           AND expires_at > UTC_TIMESTAMP()`,
+        [passwordHash, req.params.managerId, req.params.leagueId]
+      );
+      if (!('affectedRows' in result) || Number(result.affectedRows) === 0) {
+        return res.status(404).json({ error: 'Active league manager not found.' });
+      }
+      await getMariaDbPool().execute(
+        `DELETE FROM ball_out_league_manager_sessions WHERE manager_id = ?`,
+        [req.params.managerId]
+      );
+      return res.json({
+        temporaryPassword,
+        message: 'Share this one-time displayed password with the manager through a secure channel.',
+      });
+    } catch (error) {
+      console.error(`Unable to create recovery password for manager ${req.params.managerId}.`, error);
+      return res.status(503).json({ error: 'Could not create a manager recovery password.' });
+    }
+  });
+
+  app.delete('/api/admin/leagues/:leagueId/managers/:managerId', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Only an administrator can revoke league manager access.' });
+    }
+    try {
+      const [result] = await getMariaDbPool().execute(
+        `UPDATE ball_out_league_managers
+         SET revoked_at = UTC_TIMESTAMP()
+         WHERE id = ? AND league_id = ? AND revoked_at IS NULL`,
+        [req.params.managerId, req.params.leagueId]
+      );
+      if (!('affectedRows' in result) || Number(result.affectedRows) === 0) {
+        return res.status(404).json({ error: 'Active league manager not found.' });
+      }
+      await getMariaDbPool().execute(
+        `DELETE FROM ball_out_league_manager_sessions WHERE manager_id = ?`,
+        [req.params.managerId]
+      );
+      return res.json({ ok: true });
+    } catch (error) {
+      console.error(`Unable to revoke league manager ${req.params.managerId}.`, error);
+      return res.status(503).json({ error: 'Could not revoke manager access.' });
+    }
+  });
+
+  app.get('/api/league-manager/:leagueId/state', async (req, res) => {
+    const manager = await verifiedLeagueManager(req, res, req.params.leagueId);
+    if (!manager) return;
+    const league = db.leagues.find((entry) => entry.id === manager.leagueId);
+    if (!league) return res.status(404).json({ error: 'Managed league not found.' });
+    const teams = db.teams.filter((team) => team.leagueId === league.id);
+    return res.json({
+      manager: { email: manager.email, leagueId: league.id },
+      league,
+      teams,
+      players: db.players.filter((player) => player.leagueId === league.id),
+      matches: db.matches.filter((match) => match.leagueId === league.id),
+    });
+  });
+
+  app.post('/api/league-manager/:leagueId/rosters', async (req, res) => {
+    const manager = await verifiedLeagueManager(req, res, req.params.leagueId);
+    if (!manager) return;
+    const league = db.leagues.find((entry) => entry.id === manager.leagueId);
+    const team = db.teams.find(
+      (entry) => entry.id === req.body?.teamId && entry.leagueId === manager.leagueId
+    );
+    if (!league || !team) return res.status(404).json({ error: 'Choose a team in your assigned league.' });
+    const name = String(req.body?.name || '').trim();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const gender = req.body?.gender === 'Female' ? 'Female' : 'Male';
+    const positionValue = String(req.body?.position || '');
+    const position = (['GK', 'DEF', 'MID', 'FWD'] as const).find(
+      (candidate) => candidate === positionValue
+    );
+    if (
+      !name ||
+      name.length > 100 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+      email.length > 254 ||
+      !position
+    ) {
+      return res.status(400).json({ error: 'Enter a player name, valid email, gender, and position.' });
+    }
+    if (db.players.some((player) => player.leagueId === league.id && player.email.trim().toLowerCase() === email)) {
+      return res.status(409).json({ error: 'This email is already registered in this season.' });
+    }
+    const roster = db.players.filter((player) => player.teamId === team.id);
+    const evaluation = evaluateTeamRosterAddition(team, league, teamRosterWithReservations(team.id), gender);
+    if (!evaluation.allowed) return res.status(409).json({ error: evaluation.reason });
+    const now = new Date().toISOString();
+    const player: Player = {
+      id: uid('pl'),
+      name,
+      email,
+      teamId: team.id,
+      leagueId: league.id,
+      position,
+      gender,
+      jerseyNumber: Math.max(0, ...roster.map((entry) => entry.jerseyNumber || 0)) + 1,
+      isFreeAgent: false,
+      skillRating: league.skillLevel,
+      isCaptain: !team.captainId,
+      gamesPlayed: 0,
+      goals: 0,
+      assists: 0,
+      cleanSheets: 0,
+      wins: 0,
+      yellowCards: 0,
+      redCards: 0,
+      suspendedNextMatch: false,
+      motmAwards: 0,
+      joinedTeamAt: now,
+      lastMarketActionAt: now,
+      marketListing: null,
+      loansUsedThisSeason: 0,
+      activeLoanId: null,
+      waiverSigned: false,
+      registrationPaidAmount: 0,
+      registrationStatus: 'Pending Payment',
+    };
+    if (!team.captainId) {
+      team.captainId = player.id;
+      team.captainName = player.name;
+    }
+    if (evaluation.shouldAutoFlipTo4M7F) {
+      team.customMaleCap = 4;
+      team.customFemaleCap = 7;
+      team.autoFlippedCoEd = true;
+    }
+    db.players.push(player);
+    markTeamRosterChanged(team, now);
+    setTeamConfirmation(team, league);
+    saveDatabase(db);
+    return res.status(201).json({
+      players: db.players.filter((entry) => entry.leagueId === league.id),
+      teams: db.teams.filter((entry) => entry.leagueId === league.id),
+      player,
+    });
+  });
+
+  app.post('/api/league-manager/:leagueId/rosters/import', async (req, res) => {
+    const manager = await verifiedLeagueManager(req, res, req.params.leagueId);
+    if (!manager) return;
+    const league = db.leagues.find((entry) => entry.id === manager.leagueId);
+    const team = db.teams.find(
+      (entry) => entry.id === req.body?.teamId && entry.leagueId === manager.leagueId
+    );
+    const rows = req.body?.players;
+    if (!league || !team) return res.status(404).json({ error: 'Choose a team in your assigned league.' });
+    if (!Array.isArray(rows) || rows.length < 1 || rows.length > 100) {
+      return res.status(400).json({ error: 'Import between 1 and 100 player rows at a time.' });
+    }
+
+    const seenEmails = new Set<string>();
+    const normalizedRows: Array<{
+      name: string;
+      email: string;
+      gender: 'Male' | 'Female';
+      position: Player['position'];
+    }> = [];
+    for (const row of rows) {
+      const name = String(row?.name || '').trim();
+      const email = String(row?.email || '').trim().toLowerCase();
+      const gender = row?.gender === 'Female' ? 'Female' : row?.gender === 'Male' ? 'Male' : null;
+      const position = (['GK', 'DEF', 'MID', 'FWD'] as const).find(
+        (candidate) => candidate === row?.position
+      );
+      if (
+        !name ||
+        name.length > 100 ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+        email.length > 254 ||
+        !gender ||
+        !position
+      ) {
+        return res.status(400).json({
+          error: 'Every row needs a player name, valid email, gender (Male or Female), and position (GK, DEF, MID, or FWD).',
+        });
+      }
+      if (seenEmails.has(email) || db.players.some(
+        (player) => player.leagueId === league.id && player.email.trim().toLowerCase() === email
+      )) {
+        return res.status(409).json({ error: `The email ${email} is already registered in this season or import.` });
+      }
+      seenEmails.add(email);
+      normalizedRows.push({ name, email, gender, position });
+    }
+
+    const simulatedTeam = { ...team };
+    const simulatedRoster: Array<Pick<Player, 'gender'>> = [...teamRosterWithReservations(team.id)];
+    for (const row of normalizedRows) {
+      const evaluation = evaluateTeamRosterAddition(simulatedTeam, league, simulatedRoster, row.gender);
+      if (!evaluation.allowed) return res.status(409).json({ error: `${row.name}: ${evaluation.reason}` });
+      simulatedRoster.push({ gender: row.gender });
+      if (evaluation.shouldAutoFlipTo4M7F) {
+        simulatedTeam.customMaleCap = 4;
+        simulatedTeam.customFemaleCap = 7;
+        simulatedTeam.autoFlippedCoEd = true;
+      }
+    }
+
+    const now = new Date().toISOString();
+    const currentRoster = db.players.filter((player) => player.teamId === team.id);
+    const importedPlayers: Player[] = normalizedRows.map((row, index) => ({
+      id: uid('pl'),
+      name: row.name,
+      email: row.email,
+      teamId: team.id,
+      leagueId: league.id,
+      position: row.position,
+      gender: row.gender,
+      jerseyNumber: Math.max(0, ...currentRoster.map((entry) => entry.jerseyNumber || 0)) + index + 1,
+      isFreeAgent: false,
+      skillRating: league.skillLevel,
+      isCaptain: !team.captainId && index === 0,
+      gamesPlayed: 0,
+      goals: 0,
+      assists: 0,
+      cleanSheets: 0,
+      wins: 0,
+      yellowCards: 0,
+      redCards: 0,
+      suspendedNextMatch: false,
+      motmAwards: 0,
+      joinedTeamAt: now,
+      lastMarketActionAt: now,
+      marketListing: null,
+      loansUsedThisSeason: 0,
+      activeLoanId: null,
+      waiverSigned: false,
+      registrationPaidAmount: 0,
+      registrationStatus: 'Pending Payment',
+    }));
+    Object.assign(team, {
+      customMaleCap: simulatedTeam.customMaleCap,
+      customFemaleCap: simulatedTeam.customFemaleCap,
+      autoFlippedCoEd: simulatedTeam.autoFlippedCoEd,
+    });
+    if (!team.captainId && importedPlayers[0]) {
+      team.captainId = importedPlayers[0].id;
+      team.captainName = importedPlayers[0].name;
+    }
+    db.players.push(...importedPlayers);
+    markTeamRosterChanged(team, now);
+    setTeamConfirmation(team, league);
+    saveDatabase(db);
+    return res.status(201).json({
+      players: db.players.filter((entry) => entry.leagueId === league.id),
+      teams: db.teams.filter((entry) => entry.leagueId === league.id),
+      importedCount: importedPlayers.length,
+    });
+  });
 
   app.post('/api/webhooks/stripe', async (req, res) => {
     if (!stripe || !process.env.STRIPE_WEBHOOK_SECRET) {
@@ -4335,9 +4922,82 @@ export async function createApp() {
     res.json(db);
   });
 
+  const parseScheduledMinutes = (value: string): number | null => {
+    const parsed = value.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
+    if (!parsed) return null;
+    let hour = Number(parsed[1]);
+    const minute = Number(parsed[2]);
+    if (minute > 59) return null;
+    const period = parsed[3]?.toUpperCase();
+    if (period) {
+      if (hour < 1 || hour > 12) return null;
+      if (period === 'PM' && hour < 12) hour += 12;
+      if (period === 'AM' && hour === 12) hour = 0;
+    } else if (hour > 23) {
+      return null;
+    }
+    return hour * 60 + minute;
+  };
+  const findVenueFieldConflict = (
+    candidate: Match,
+    excludingMatchId?: string,
+    additionalMatches: Match[] = []
+  ): Match | undefined => {
+    if (candidate.status !== 'Scheduled' || !/^\d{4}-\d{2}-\d{2}$/.test(candidate.scheduledDate)) {
+      return undefined;
+    }
+    const candidateStart = parseScheduledMinutes(candidate.scheduledTime);
+    if (candidateStart === null) return undefined;
+    const candidateDuration =
+      (candidate.firstHalfMins ?? 25) +
+      (candidate.halftimeMins ?? 5) +
+      (candidate.secondHalfMins ?? 25);
+    const candidateVenueId =
+      db.leagues.find((league) => league.id === candidate.leagueId)?.venueId || candidate.leagueId;
+    return [...db.matches, ...additionalMatches].find((existing) => {
+      if (
+        existing.id === excludingMatchId ||
+        existing.status !== 'Scheduled' ||
+        existing.scheduledDate !== candidate.scheduledDate ||
+        existing.fieldNumber.trim().toLowerCase() !== candidate.fieldNumber.trim().toLowerCase()
+      ) {
+        return false;
+      }
+      const existingVenueId =
+        db.leagues.find((league) => league.id === existing.leagueId)?.venueId || existing.leagueId;
+      if (existingVenueId !== candidateVenueId) return false;
+      const existingStart = parseScheduledMinutes(existing.scheduledTime);
+      if (existingStart === null) return false;
+      const existingDuration =
+        (existing.firstHalfMins ?? 25) +
+        (existing.halftimeMins ?? 5) +
+        (existing.secondHalfMins ?? 25);
+      return (
+        candidateStart < existingStart + existingDuration &&
+        existingStart < candidateStart + candidateDuration
+      );
+    });
+  };
+
   app.patch('/api/matches/:id', (req, res) => {
     const match = db.matches.find((m) => m.id === req.params.id);
     if (!match) return res.status(404).json({ error: 'Match not found' });
+    const updatedMatch = { ...match, ...req.body } as Match;
+    if (
+      typeof updatedMatch.fieldNumber !== 'string' ||
+      !updatedMatch.fieldNumber.trim() ||
+      typeof updatedMatch.scheduledDate !== 'string' ||
+      typeof updatedMatch.scheduledTime !== 'string' ||
+      parseScheduledMinutes(updatedMatch.scheduledTime) === null
+    ) {
+      return res.status(400).json({ error: 'Enter a valid field, date, and kickoff time.' });
+    }
+    const conflict = findVenueFieldConflict(updatedMatch, match.id);
+    if (conflict) {
+      return res.status(409).json({
+        error: `That field is already booked for ${conflict.homeTeamName} vs ${conflict.awayTeamName} during this time.`,
+      });
+    }
     Object.assign(match, req.body);
     saveDatabase(db);
     res.json(db);
@@ -4456,7 +5116,10 @@ export async function createApp() {
       tournamentDate ||
       (league.status === 'TESTING'
         ? 'Kickoff Date TBD'
-        : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10));
+        : /^\d{4}-\d{2}-\d{2}$/.test(league.startDate)
+          ? addDaysToIsoDate(league.startDate, (nextWeek - 1) * 7) ||
+            new Date(Date.now() + nextWeek * 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+          : new Date(Date.now() + nextWeek * 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10));
     const repeatedTournamentSessions = league.leagueType === 'Tournament'
       ? Array.from({ length: Math.max(0, nextWeek - 1) }, (_, index) =>
           getTournamentEventDate(league, index + 1)
@@ -4485,24 +5148,40 @@ export async function createApp() {
         if (lastTeam !== undefined) rotation.splice(1, 0, lastTeam);
       }
     } else {
-      for (let i = 0; i + 1 < leagueTeams.length; i += 2) {
-        pairings.push([leagueTeams[i], leagueTeams[i + 1]]);
+      const buildRound = (roundIndex: number): Array<[Team, Team]> => {
+        const rotation: Array<Team | null> = [...leagueTeams];
+        if (rotation.length % 2 !== 0) rotation.push(null);
+        const roundCount = rotation.length - 1;
+        const targetRound = roundIndex % roundCount;
+        for (let round = 0; round < targetRound; round += 1) {
+          const lastTeam = rotation.pop();
+          if (lastTeam !== undefined) rotation.splice(1, 0, lastTeam);
+        }
+        const roundPairings: Array<[Team, Team]> = [];
+        for (let index = 0; index < rotation.length / 2; index += 1) {
+          const first = rotation[index];
+          const second = rotation[rotation.length - 1 - index];
+          if (first && second) {
+            roundPairings.push(targetRound % 2 === 0 ? [first, second] : [second, first]);
+          }
+        }
+        return roundPairings;
+      };
+      const roundsPerWeek = league.gamesPerWeek === 2 ? 2 : 1;
+      for (let roundOffset = 0; roundOffset < roundsPerWeek; roundOffset += 1) {
+        pairings.push(...buildRound((nextWeek - 1) * roundsPerWeek + roundOffset));
       }
     }
 
+    const generatedMatches: Match[] = [];
     for (const [pairingIndex, [home, away]] of pairings.entries()) {
       // Assign fields and sequence kickoff slots independently on each field.
       const chosenField = league.leagueType === 'Tournament'
         ? fieldPool[pairingIndex % fieldPool.length] || 'Turf 1'
         : fieldPool[Math.floor(Math.random() * fieldPool.length)] || 'Turf 1';
-      const slotIdx = fieldSlotCounter[chosenField] ?? 0;
-      fieldSlotCounter[chosenField] = slotIdx + 1;
-
-      // Space games on the same field by 60 mins (55m game + 5m transition)
-      const kickoffMins = baseStartMins + tournamentSessionOffset + slotIdx * 60;
-      const endMins = kickoffMins + totalMatchMins;
-
-      db.matches.push({
+      let slotIdx = fieldSlotCounter[chosenField] ?? 0;
+      let kickoffMins = baseStartMins + tournamentSessionOffset + slotIdx * 60;
+      let generatedMatch: Match = {
         id: uid('m'),
         leagueId: league.id,
         week: nextWeek,
@@ -4517,14 +5196,34 @@ export async function createApp() {
         firstHalfMins,
         halftimeMins,
         secondHalfMins,
-        endTime: formatTime12(endMins),
+        endTime: formatTime12(kickoffMins + totalMatchMins),
         status: 'Scheduled',
         homeScore: null,
         awayScore: null,
         events: [],
         loanAppearancePlayerIds: [],
-      });
+      };
+      while (
+        kickoffMins + totalMatchMins <= 24 * 60 &&
+        findVenueFieldConflict(generatedMatch, undefined, generatedMatches)
+      ) {
+        slotIdx += 1;
+        kickoffMins = baseStartMins + tournamentSessionOffset + slotIdx * 60;
+        generatedMatch = {
+          ...generatedMatch,
+          scheduledTime: formatTime12(kickoffMins),
+          endTime: formatTime12(kickoffMins + totalMatchMins),
+        };
+      }
+      if (kickoffMins + totalMatchMins > 24 * 60) {
+        return res.status(409).json({
+          error: `No unbooked time remains on ${chosenField} for ${dateStr}. Adjust the venue schedule and try again.`,
+        });
+      }
+      fieldSlotCounter[chosenField] = slotIdx + 1;
+      generatedMatches.push(generatedMatch);
     }
+    db.matches.push(...generatedMatches);
     saveDatabase(db);
     res.json(db);
   });
@@ -8587,6 +9286,119 @@ export async function createApp() {
 
     saveDatabase(db);
   };
+
+  app.post('/api/league-manager/:leagueId/matches/:matchId/result', async (req, res) => {
+    const manager = await verifiedLeagueManager(req, res, req.params.leagueId);
+    if (!manager) return;
+    const match = db.matches.find(
+      (entry) => entry.id === req.params.matchId && entry.leagueId === manager.leagueId
+    );
+    if (!match) return res.status(404).json({ error: 'Match not found in your assigned league.' });
+    if (match.homeTeamId.startsWith('pending:') || match.awayTeamId.startsWith('pending:')) {
+      return res.status(409).json({ error: 'Both teams must be determined before entering a score.' });
+    }
+    const home = Number(req.body?.homeScore);
+    const away = Number(req.body?.awayScore);
+    if (!Number.isInteger(home) || !Number.isInteger(away) || home < 0 || away < 0 || home > 99 || away > 99) {
+      return res.status(400).json({ error: 'Enter valid scores from 0 to 99.' });
+    }
+    if (match.stage !== 'Regular' && match.stage !== 'Group' && home === away) {
+      return res.status(400).json({ error: 'Knockout matches must have a winner.' });
+    }
+
+    const isCorrection = match.status === 'Final';
+    if (isCorrection) {
+      if (!Array.isArray(match.playedPlayerIds)) {
+        return res.status(409).json({
+          error: 'This older result has no appearance history for a safe correction. Ask an administrator to correct it.',
+        });
+      }
+      const oldHomeScore = match.homeScore ?? 0;
+      const oldAwayScore = match.awayScore ?? 0;
+      const oldPlayedIds = new Set([
+        ...match.playedPlayerIds,
+        ...(match.loanAppearancePlayerIds || []),
+      ]);
+      const sideForPlayer = (playerId: string): string | undefined => {
+        if (match.teamPlayedPlayerIds?.[match.homeTeamId]?.includes(playerId)) return match.homeTeamId;
+        if (match.teamPlayedPlayerIds?.[match.awayTeamId]?.includes(playerId)) return match.awayTeamId;
+        return db.players.find((player) => player.id === playerId)?.teamId;
+      };
+      for (const playerId of oldPlayedIds) {
+        const player = db.players.find((entry) => entry.id === playerId);
+        if (!player) continue;
+        player.gamesPlayed = Math.max(0, player.gamesPlayed - 1);
+        const oldWinner =
+          oldHomeScore > oldAwayScore
+            ? match.homeTeamId
+            : oldAwayScore > oldHomeScore
+              ? match.awayTeamId
+              : '';
+        const oldShutoutSide =
+          oldAwayScore === 0
+            ? match.homeTeamId
+            : oldHomeScore === 0
+              ? match.awayTeamId
+              : '';
+        const side = sideForPlayer(playerId);
+        if (side && side === oldWinner) player.wins = Math.max(0, (player.wins || 0) - 1);
+        if (player.position === 'GK' && side && side === oldShutoutSide) {
+          player.cleanSheets = Math.max(0, (player.cleanSheets || 0) - 1);
+        }
+      }
+      for (const event of match.events || []) {
+        const player = db.players.find((entry) => entry.id === event.playerId);
+        if (!player) continue;
+        if (event.type === 'Goal') player.goals = Math.max(0, player.goals - 1);
+        if (event.type === 'Yellow') player.yellowCards = Math.max(0, player.yellowCards - 1);
+        if (event.type === 'Red') player.redCards = Math.max(0, player.redCards - 1);
+      }
+
+      match.homeScore = home;
+      match.awayScore = away;
+      match.events = [];
+      delete match.scoreProposal;
+      const newWinner = home > away ? match.homeTeamId : away > home ? match.awayTeamId : '';
+      const newShutoutSide = away === 0 ? match.homeTeamId : home === 0 ? match.awayTeamId : '';
+      for (const playerId of oldPlayedIds) {
+        const player = db.players.find((entry) => entry.id === playerId);
+        if (!player) continue;
+        player.gamesPlayed += 1;
+        const side = sideForPlayer(playerId);
+        if (side && side === newWinner) player.wins = (player.wins || 0) + 1;
+        if (player.position === 'GK' && side && side === newShutoutSide) {
+          player.cleanSheets = (player.cleanSheets || 0) + 1;
+        }
+      }
+      if (match.winnerAdvancesToMatchId && match.winnerAdvancesToSide && newWinner) {
+        const nextMatch = db.matches.find((entry) => entry.id === match.winnerAdvancesToMatchId);
+        const winningTeam = db.teams.find((entry) => entry.id === newWinner);
+        if (nextMatch && winningTeam) {
+          if (match.winnerAdvancesToSide === 'home') {
+            nextMatch.homeTeamId = winningTeam.id;
+            nextMatch.homeTeamName = winningTeam.name;
+          } else {
+            nextMatch.awayTeamId = winningTeam.id;
+            nextMatch.awayTeamName = winningTeam.name;
+          }
+        }
+      }
+    } else {
+      finalizeMatchResult(match, {
+        homeScore: home,
+        awayScore: away,
+        events: [],
+        loanAppearancePlayerIds: [],
+      });
+    }
+    saveDatabase(db);
+    return res.json({
+      db,
+      message: isCorrection
+        ? 'Score saved. Previously entered match events were cleared because the score was corrected.'
+        : 'Final score saved and standings updated.',
+    });
+  });
 
   // Official results can be submitted by the scorekeeper; player reports use the proposal flow below.
   app.post('/api/matches/:id/submit-result', async (req, res) => {

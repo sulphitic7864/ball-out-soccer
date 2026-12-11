@@ -26,6 +26,7 @@ import {
   MapPin,
   Save,
   ExternalLink,
+  KeyRound,
 } from 'lucide-react';
 import type {
   CompetitionStructure,
@@ -66,13 +67,23 @@ export type AdminSection =
   | 'community'
   | 'venues'
   | 'rosters'
-  | 'payments';
+  | 'payments'
+  | 'managers';
 
 interface AdminRefDashboardProps {
   db: LeagueDatabase;
   initialSection: AdminSection;
   onNavigateSection: (section: AdminSection) => void;
   onDatabaseUpdate: (db: LeagueDatabase) => void;
+}
+
+interface LeagueManagerRow {
+  id: string;
+  leagueId: string;
+  email: string;
+  expiresAt: string;
+  revokedAt: string | null;
+  createdAt: string;
 }
 
 export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
@@ -110,18 +121,47 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
     );
     setCommunityPostingMode(db.communityPostingMode === 'admin-only' ? 'admin-only' : 'everyone');
   }, [db.communityRetentionDays, db.communityPostingMode]);
-
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [chargingLeagueId, setChargingLeagueId] = useState('');
   const [balanceDueDateDrafts, setBalanceDueDateDrafts] = useState<Record<string, string>>({});
   const [savingBalanceDueDateLeagueId, setSavingBalanceDueDateLeagueId] = useState('');
+  const [managerLeagueId, setManagerLeagueId] = useState(db.leagues[0]?.id || '');
+  const [managerEmail, setManagerEmail] = useState('');
+  const [leagueManagers, setLeagueManagers] = useState<LeagueManagerRow[]>([]);
+  const [managerActionId, setManagerActionId] = useState('');
+  const [managerPasswordReveal, setManagerPasswordReveal] = useState<{ managerId: string; password: string } | null>(null);
+  useEffect(() => {
+    if (!db.leagues.some((league) => league.id === managerLeagueId)) {
+      setManagerLeagueId(db.leagues[0]?.id || '');
+    }
+  }, [db.leagues, managerLeagueId]);
+  useEffect(() => {
+    if (section !== 'managers' || !managerLeagueId || authRole !== 'admin') return;
+    let active = true;
+    void (async () => {
+      const token = await account.getToken();
+      if (!token) throw new Error('Sign in with an administrator account to view league managers.');
+      const response = await fetch(`/api/admin/leagues/${managerLeagueId}/managers`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Could not load league managers.');
+      if (active) setLeagueManagers(result.managers as LeagueManagerRow[]);
+    })().catch((error: unknown) => {
+      if (active) setStatusMsg(error instanceof Error ? error.message : 'Could not load league managers.');
+    });
+    return () => {
+      active = false;
+    };
+  }, [account.getToken, authRole, managerLeagueId, section]);
   const navigationGroups = [
     {
       label: 'League Operations',
       items: [
         { id: 'leagues' as const, label: 'Leagues & Profit', icon: <Calculator className="h-4 w-4" />, adminOnly: true, badge: db.leagues.length },
         { id: 'rosters' as const, label: 'Team Rosters', icon: <UserPlus className="h-4 w-4" />, adminOnly: true, badge: db.players.length },
+        { id: 'managers' as const, label: 'League Managers', icon: <KeyRound className="h-4 w-4" />, adminOnly: true },
         { id: 'supercup' as const, label: 'Co-Ed Super Cup', icon: <GitBranch className="h-4 w-4" />, adminOnly: true },
         { id: 'referee' as const, label: 'Ref Scorekeeper', icon: <ShieldCheck className="h-4 w-4" />, adminOnly: false },
       ],
@@ -925,14 +965,18 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const handlePatchMatch = async (m: Match) => {
     const draft = matchDrafts[m.id];
     if (!draft) return;
-    const res = await fetch(`/api/matches/${m.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(draft),
-    });
-    if (res.ok) {
-      onDatabaseUpdate(await res.json());
+    try {
+      const res = await fetch(`/api/matches/${m.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(draft),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not update this fixture.');
+      onDatabaseUpdate(data);
       setStatusMsg(`Updated fixture: ${m.homeTeamName} vs ${m.awayTeamName} (${draft.fieldNumber}).`);
+    } catch (error) {
+      setStatusMsg(error instanceof Error ? error.message : 'Could not update this fixture.');
     }
   };
 
@@ -4449,6 +4493,193 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                 Save Custom Venue
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {section === 'managers' && authRole === 'admin' && (
+        <div className="space-y-5">
+          <div className="rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
+            <h2 className="font-display text-xl font-bold text-white">Season League Managers</h2>
+            <p className="mt-1 max-w-3xl text-xs leading-relaxed text-slate-400">
+              Invite a manager by email. They can view this season’s schedule and standings, add roster participants, and enter or correct scores. Their access ends at the season end date or when you mark the season completed.
+            </p>
+            <form
+              className="mt-5 grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
+              onSubmit={async (event) => {
+                event.preventDefault();
+                setManagerActionId('create');
+                setStatusMsg('');
+                try {
+                  const token = await account.getToken();
+                  if (!token) throw new Error('Sign in with an administrator account to add a manager.');
+                  const response = await fetch(`/api/admin/leagues/${managerLeagueId}/managers`, {
+                    method: 'POST',
+                    headers: {
+                      'Content-Type': 'application/json',
+                      Authorization: `Bearer ${token}`,
+                    },
+                    body: JSON.stringify({ email: managerEmail }),
+                  });
+                  const result = await response.json();
+                  if (!response.ok) throw new Error(result.error || 'Could not invite league manager.');
+                  setManagerEmail('');
+                  setStatusMsg(result.message || 'League manager invitation sent.');
+                  const listResponse = await fetch(`/api/admin/leagues/${managerLeagueId}/managers`, {
+                    headers: { Authorization: `Bearer ${token}` },
+                  });
+                  const listResult = await listResponse.json();
+                  if (!listResponse.ok) throw new Error(listResult.error || 'Manager invited, but list refresh failed.');
+                  setLeagueManagers(listResult.managers as LeagueManagerRow[]);
+                } catch (error) {
+                  setStatusMsg(error instanceof Error ? error.message : 'Could not invite league manager.');
+                } finally {
+                  setManagerActionId('');
+                }
+              }}
+            >
+              <label className="text-xs text-slate-400">
+                Season / competition
+                <select
+                  required
+                  value={managerLeagueId}
+                  onChange={(event) => setManagerLeagueId(event.target.value)}
+                  className="mt-1 min-h-11 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-white"
+                >
+                  {db.leagues.map((league) => (
+                    <option key={league.id} value={league.id}>{league.name}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-xs text-slate-400">
+                Manager email
+                <input
+                  required
+                  type="email"
+                  maxLength={254}
+                  value={managerEmail}
+                  onChange={(event) => setManagerEmail(event.target.value)}
+                  placeholder="manager@example.com"
+                  className="mt-1 min-h-11 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-white placeholder:text-slate-600"
+                />
+              </label>
+              <button
+                type="submit"
+                disabled={!managerLeagueId || managerActionId !== ''}
+                className="self-end min-h-11 rounded-lg bg-emerald-500 px-4 text-xs font-semibold text-slate-950 disabled:opacity-50"
+              >
+                {managerActionId === 'create' ? 'Sending code…' : 'Email manager code'}
+              </button>
+            </form>
+            {statusMsg && (
+              <p role="status" className="mt-3 rounded-lg border border-white/10 bg-[#090D12] px-3 py-2 text-xs text-slate-200">
+                {statusMsg}
+              </p>
+            )}
+          </div>
+
+          <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#111821]">
+            <div className="border-b border-white/10 px-5 py-4">
+              <h3 className="font-display text-lg font-bold text-white">
+                {db.leagues.find((league) => league.id === managerLeagueId)?.name || 'Selected season'} · Manager access
+              </h3>
+              <p className="mt-1 text-xs text-slate-400">
+                A code is sent to the manager’s email. If it is not received, create a temporary password and share it securely. It is shown only once.
+              </p>
+            </div>
+            {leagueManagers.length === 0 ? (
+              <p className="p-5 text-xs text-slate-400">No managers have been invited to this season.</p>
+            ) : (
+              <ul className="divide-y divide-white/5">
+                {leagueManagers.map((manager) => {
+                  const revoked = Boolean(manager.revokedAt);
+                  return (
+                    <li key={manager.id} className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+                      <div>
+                        <p className="text-sm font-semibold text-white">{manager.email}</p>
+                        <p className="mt-1 text-[11px] text-slate-400">
+                          {revoked ? 'Access revoked' : `Access ends ${new Date(manager.expiresAt).toLocaleDateString()}`}
+                        </p>
+                      </div>
+                      {!revoked && (
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            disabled={managerActionId !== ''}
+                            onClick={async () => {
+                              setManagerActionId(manager.id);
+                              setManagerPasswordReveal(null);
+                              try {
+                                const token = await account.getToken();
+                                if (!token) throw new Error('Sign in with an administrator account first.');
+                                const response = await fetch(
+                                  `/api/admin/leagues/${managerLeagueId}/managers/${manager.id}/recovery-password`,
+                                  { method: 'POST', headers: { Authorization: `Bearer ${token}` } }
+                                );
+                                const result = await response.json();
+                                if (!response.ok) throw new Error(result.error || 'Could not create temporary password.');
+                                setManagerPasswordReveal({ managerId: manager.id, password: result.temporaryPassword });
+                              } catch (error) {
+                                setStatusMsg(error instanceof Error ? error.message : 'Could not create temporary password.');
+                              } finally {
+                                setManagerActionId('');
+                              }
+                            }}
+                            className="min-h-9 rounded-lg border border-amber-400/25 px-3 py-2 text-xs font-semibold text-amber-200 disabled:opacity-50"
+                          >
+                            {managerActionId === manager.id ? 'Creating…' : 'Create special password'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={managerActionId !== ''}
+                            onClick={async () => {
+                              if (!window.confirm(`Revoke ${manager.email}'s access to this season?`)) return;
+                              setManagerActionId(manager.id);
+                              try {
+                                const token = await account.getToken();
+                                if (!token) throw new Error('Sign in with an administrator account first.');
+                                const response = await fetch(
+                                  `/api/admin/leagues/${managerLeagueId}/managers/${manager.id}`,
+                                  { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } }
+                                );
+                                const result = await response.json();
+                                if (!response.ok) throw new Error(result.error || 'Could not revoke manager access.');
+                                setLeagueManagers((current) =>
+                                  current.map((entry) =>
+                                    entry.id === manager.id ? { ...entry, revokedAt: new Date().toISOString() } : entry
+                                  )
+                                );
+                                setStatusMsg(`Access revoked for ${manager.email}.`);
+                              } catch (error) {
+                                setStatusMsg(error instanceof Error ? error.message : 'Could not revoke manager access.');
+                              } finally {
+                                setManagerActionId('');
+                              }
+                            }}
+                            className="min-h-9 rounded-lg border border-rose-400/25 px-3 py-2 text-xs font-semibold text-rose-200 disabled:opacity-50"
+                          >
+                            Revoke access
+                          </button>
+                        </div>
+                      )}
+                      {managerPasswordReveal?.managerId === manager.id && managerActionId === '' && (
+                        <div className="basis-full rounded-lg border border-amber-400/20 bg-amber-400/5 p-3 text-xs text-amber-100 sm:basis-auto">
+                          <span className="font-semibold">Temporary password (copy and share securely): </span>
+                          <code className="select-all font-mono">{managerPasswordReveal.password}</code>
+                          <button
+                            type="button"
+                            onClick={() => void navigator.clipboard?.writeText(managerPasswordReveal.password)}
+                            className="ml-2 underline"
+                          >
+                            Copy
+                          </button>
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </div>
         </div>
       )}
