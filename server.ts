@@ -5888,6 +5888,19 @@ export async function createApp() {
 
     const league = db.leagues.find((entry) => entry.id === leagueId);
     if (!league) return res.status(404).json({ error: 'League not found.' });
+    const existingRegistration = db.players.find(
+      (player) =>
+        player.leagueId === league.id &&
+        player.email.trim().toLowerCase() === identity.email
+    );
+    if (existingRegistration) {
+      return res.status(409).json({
+        error:
+          existingRegistration.registrationStatus === 'Complete'
+            ? 'You are already registered for this competition.'
+            : 'A registration for this competition is already in progress. Continue from your account dashboard.',
+      });
+    }
     if (league.registrationAudience === 'free-agents-only') {
       return res.status(409).json({ error: 'This event is open to free-agent registrations only.' });
     }
@@ -5939,10 +5952,14 @@ export async function createApp() {
     }
     if (
       normalizedInvites.some((invite) =>
-        db.players.some((player) => player.email.toLowerCase() === invite.email)
+        db.players.some(
+          (player) =>
+            player.leagueId === league.id &&
+            player.email.trim().toLowerCase() === invite.email
+        )
       )
     ) {
-      return res.status(409).json({ error: 'An invited email already belongs to a registered player.' });
+      return res.status(409).json({ error: 'An invited email is already registered in this competition.' });
     }
     if (normalizedInvites.length > 0 && !isSmtpConfigured()) {
       return res.status(503).json({ error: 'Invitation email delivery is not configured. Set the SMTP environment variables.' });
@@ -6316,8 +6333,12 @@ export async function createApp() {
 
     const incomingGender: 'Male' | 'Female' = gender === 'Female' ? 'Female' : 'Male';
     const rosterPlayers = db.players.filter((p) => p.teamId === team.id);
-    if (db.players.some((player) => player.email.trim().toLowerCase() === identity.email)) {
-      return res.status(409).json({ error: 'This account already has a player profile. Use that profile or contact the team captain.' });
+    if (db.players.some(
+      (player) =>
+        player.leagueId === league.id &&
+        player.email.trim().toLowerCase() === identity.email
+    )) {
+      return res.status(409).json({ error: 'You are already registered for this competition. Use your existing player profile.' });
     }
     const pendingTeamInvites = db.teamInvites.filter(
       (invite) =>
@@ -6542,10 +6563,10 @@ export async function createApp() {
     );
     if (existingPlayer) {
       if (existingPlayer.registrationStatus === 'Complete') {
-        return res.status(409).json({ error: 'This account is already registered for this event.' });
+        return res.status(409).json({ error: 'You are already registered for this competition.' });
       }
       if (!paymentProcessed || !existingPlayer.isFreeAgent) {
-        return res.status(409).json({ error: 'This account already has a pending registration for this event.' });
+        return res.status(409).json({ error: 'A registration for this competition is already in progress. Continue from your account dashboard.' });
       }
       const existingTeam = db.teams.find((entry) => entry.id === existingPlayer.teamId);
       if (!existingTeam) return res.status(404).json({ error: 'Registration team not found.' });

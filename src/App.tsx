@@ -175,6 +175,29 @@ export default function App() {
     );
   };
 
+  const openRegistration = (
+    leagueId: string,
+    mode: 'team' | 'split' | 'solo' | 'waitlist' = 'team',
+    splitCode = ''
+  ) => {
+    const accountEmail =
+      auth.isSignedIn && auth.emailVerified ? auth.email?.trim().toLowerCase() : undefined;
+    const existingRegistration = db?.players.find(
+      (player) =>
+        player.leagueId === leagueId &&
+        player.email.trim().toLowerCase() === accountEmail
+    );
+    if (existingRegistration) {
+      navigateToTab('account');
+      return;
+    }
+
+    setRegLeagueId(leagueId);
+    setRegMode(mode);
+    setRegSplitCode(splitCode);
+    setRegModalOpen(true);
+  };
+
   const syncSelections = (data: LeagueDatabase) => {
     setSelectedLeagueId((prev) =>
       prev && data.leagues.some((l) => l.id === prev) ? prev : data.leagues[0]?.id || ''
@@ -205,28 +228,48 @@ export default function App() {
       const data: LeagueDatabase = await res.json();
       setDb(data);
       syncSelections(data);
+      return data;
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Network error');
+      return undefined;
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchState();
     const params = new URLSearchParams(window.location.search);
     const joinCode = params.get('join');
-    if (joinCode) {
-      setRegMode('split');
-      setRegSplitCode(joinCode.toUpperCase());
-      setRegModalOpen(true);
-    }
     const registrationLeagueId = params.get('register');
-    if (registrationLeagueId) {
-      setRegLeagueId(registrationLeagueId);
-      setRegMode('team');
-      setRegModalOpen(true);
-    }
+    void fetchState().then((loadedDb) => {
+      if (!loadedDb || (!joinCode && !registrationLeagueId)) return;
+      const splitTeam = joinCode
+        ? loadedDb.teams.find(
+            (team) => team.splitPayCode.toLowerCase() === joinCode.trim().toLowerCase()
+          )
+        : undefined;
+      const targetLeagueId = registrationLeagueId || splitTeam?.leagueId || '';
+      const accountEmail =
+        auth.isSignedIn && auth.emailVerified ? auth.email?.trim().toLowerCase() : undefined;
+      const existingRegistration = loadedDb.players.find(
+        (player) =>
+          player.leagueId === targetLeagueId &&
+          player.email.trim().toLowerCase() === accountEmail
+      );
+      if (existingRegistration) {
+        navigateToTab('account');
+        return;
+      }
+      if (joinCode) {
+        setRegMode('split');
+        setRegSplitCode(joinCode.toUpperCase());
+        setRegModalOpen(true);
+      } else if (registrationLeagueId) {
+        setRegLeagueId(registrationLeagueId);
+        setRegMode('team');
+        setRegModalOpen(true);
+      }
+    });
 
     const handlePopState = () => {
       const route = getRouteState();
@@ -424,16 +467,15 @@ export default function App() {
             db={db}
             selectedLeagueType={selectedLeagueType}
             onSelectLeagueType={navigateToLeagueType}
-            onRegisterLeague={(leagueId, mode = 'team') => {
-              setRegLeagueId(leagueId);
-              setRegMode(mode);
-              setRegSplitCode('');
-              setRegModalOpen(true);
-            }}
+            onRegisterLeague={(leagueId, mode = 'team') => openRegistration(leagueId, mode)}
             onOpenHub={(leagueId) => {
               setSelectedLeagueId(leagueId);
               navigateToTab('hub');
             }}
+            currentUserEmail={
+              auth.isSignedIn && auth.emailVerified ? auth.email : undefined
+            }
+            onOpenAccount={() => navigateToTab('account')}
             onDatabaseUpdate={handleDatabaseUpdate}
           />
         )}
@@ -452,12 +494,7 @@ export default function App() {
               setSelectedTeamId(teamId);
               navigateToTab('clubhouse');
             }}
-            onOpenRegister={(leagueId, mode = 'team', splitCode = '') => {
-              setRegLeagueId(leagueId);
-              setRegMode(mode);
-              setRegSplitCode(splitCode);
-              setRegModalOpen(true);
-            }}
+            onOpenRegister={openRegistration}
             onDatabaseUpdate={handleDatabaseUpdate}
           />
         )}
@@ -469,12 +506,7 @@ export default function App() {
             onSelectLeague={setSelectedLeagueId}
             initialSubTab={marketSubTab}
             onDatabaseUpdate={handleDatabaseUpdate}
-            onRegisterForLeague={(leagueId) => {
-              setRegLeagueId(leagueId);
-              setRegMode('team');
-              setRegSplitCode('');
-              setRegModalOpen(true);
-            }}
+            onRegisterForLeague={(leagueId) => openRegistration(leagueId)}
             onBrowseLeagues={() => navigateToLeagueType('All')}
           />
         )}
@@ -487,16 +519,12 @@ export default function App() {
             initialSubTab={selectedClubhouseTab}
             onBrowseLeagues={() => navigateToLeagueType('All')}
             onOpenSplitJoin={(code) => {
-              setRegMode('split');
-              setRegSplitCode(code);
-              setRegModalOpen(true);
+              const team = db.teams.find(
+                (entry) => entry.splitPayCode.toLowerCase() === code.trim().toLowerCase()
+              );
+              openRegistration(team?.leagueId || '', 'split', code);
             }}
-            onOpenRegister={(leagueId, mode = 'team', splitCode = '') => {
-              setRegLeagueId(leagueId);
-              setRegMode(mode);
-              setRegSplitCode(splitCode);
-              setRegModalOpen(true);
-            }}
+            onOpenRegister={openRegistration}
             onGoToMarket={(tab = 'board', leagueId) => {
               if (leagueId) setSelectedLeagueId(leagueId);
               setMarketSubTab(tab);

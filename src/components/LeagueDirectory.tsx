@@ -32,6 +32,8 @@ interface LeagueDirectoryProps {
   onSelectLeagueType: (type: 'All' | 'League' | 'Tournament' | 'Events' | 'Pickup Soccer') => void;
   onRegisterLeague: (leagueId: string, mode?: 'team' | 'split' | 'solo' | 'waitlist') => void;
   onOpenHub: (leagueId: string) => void;
+  currentUserEmail?: string;
+  onOpenAccount: () => void;
   onDatabaseUpdate: (db: LeagueDatabase) => void;
 }
 
@@ -41,6 +43,8 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
   onSelectLeagueType,
   onRegisterLeague,
   onOpenHub,
+  currentUserEmail,
+  onOpenAccount,
   onDatabaseUpdate,
 }) => {
   const [typeFilter, setTypeFilter] = useState<DirectoryType>(
@@ -58,6 +62,16 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
   const [isFilterMenuOpen, setIsFilterMenuOpen] = useState(false);
   const filterMenuRef = useRef<HTMLDivElement>(null);
   const [imgErrors, setImgErrors] = useState<Record<string, boolean>>({});
+  const normalizedUserEmail = currentUserEmail?.trim().toLowerCase();
+  const userRegistrationsByLeague = useMemo(
+    () =>
+      new Map(
+        db.players
+          .filter((player) => player.email.trim().toLowerCase() === normalizedUserEmail)
+          .map((player) => [player.leagueId, player])
+      ),
+    [db.players, normalizedUserEmail]
+  );
 
   // Become a Partner form
   const [showPartnerForm, setShowPartnerForm] = useState(false);
@@ -640,6 +654,9 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
           {filteredLeagues.map((league: League) => {
             const venue = db.venues.find((v) => v.id === league.venueId);
+            const userRegistration = userRegistrationsByLeague.get(league.id);
+            const registrationComplete =
+              userRegistration?.registrationStatus === 'Complete' && userRegistration.waiverSigned;
 
             return (
               <article
@@ -740,27 +757,35 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
                     <button
                       type="button"
                       onClick={() =>
-                        onRegisterLeague(
-                          league.id,
-                          league.tournamentEventFormat === 'pickup-soccer' ? 'solo' : 'team'
-                        )
+                        userRegistration
+                          ? onOpenAccount()
+                          : onRegisterLeague(
+                              league.id,
+                              league.tournamentEventFormat === 'pickup-soccer' ? 'solo' : 'team'
+                            )
                       }
                       style={{ backgroundColor: db.brand.primaryColor }}
-                      className="min-h-[40px] flex-1 rounded-lg px-4 py-2 text-xs font-semibold text-slate-950 hover:opacity-90 cursor-pointer whitespace-nowrap"
+                      className="min-h-[40px] flex-1 rounded-lg px-4 py-2 text-xs font-semibold text-slate-950 hover:opacity-90 cursor-pointer"
                     >
-                      {league.tournamentEventFormat === 'pickup-soccer'
-                        ? 'Join Pickup'
-                        : league.tournamentEventFormat === 'two-team-event'
-                          ? 'Join Event'
-                          : 'Register'}
+                      {userRegistration
+                        ? registrationComplete
+                          ? 'Already in league · View schedule'
+                          : 'Registration in progress · View account'
+                        : league.tournamentEventFormat === 'pickup-soccer'
+                          ? 'Join Pickup'
+                          : league.tournamentEventFormat === 'two-team-event'
+                            ? 'Join Event'
+                            : 'Register'}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => onRegisterLeague(league.id, 'waitlist')}
-                      className="min-h-[40px] rounded-lg border border-white/15 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-white/5 cursor-pointer whitespace-nowrap"
-                    >
-                      Waitlist
-                    </button>
+                    {!userRegistration && (
+                      <button
+                        type="button"
+                        onClick={() => onRegisterLeague(league.id, 'waitlist')}
+                        className="min-h-[40px] rounded-lg border border-white/15 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-white/5 cursor-pointer whitespace-nowrap"
+                      >
+                        Waitlist
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => onOpenHub(league.id)}
