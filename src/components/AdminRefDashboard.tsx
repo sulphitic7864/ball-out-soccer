@@ -99,6 +99,113 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const [adminPassword, setAdminPassword] = useState('');
   const [adminPasswordVisible, setAdminPasswordVisible] = useState(false);
   const [authError, setAuthError] = useState('');
+  const venueUtilization = useMemo(() => {
+    const weekdayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    const grouped = new Map<
+      string,
+      {
+        venue: string;
+        field: string;
+        day: string;
+        time: string;
+        leagueIds: Set<string>;
+        matches: number;
+        cancelled: number;
+      }
+    >();
+    for (const match of db.matches) {
+      const league = db.leagues.find((entry) => entry.id === match.leagueId);
+      if (!league) continue;
+      const venue = db.venues.find((entry) => entry.id === league.venueId);
+      const weekday = new Date(`${match.scheduledDate}T00:00:00Z`).getUTCDay();
+      const day = Number.isNaN(weekday) ? league.dayOfWeek : weekdayNames[weekday];
+      const venueLabel = venue ? `${venue.name}, ${venue.city}` : league.locationName;
+      const key = [venueLabel, match.fieldNumber, day, match.scheduledTime].join('|').toLowerCase();
+      const row = grouped.get(key) || {
+        venue: venueLabel,
+        field: match.fieldNumber,
+        day,
+        time: match.scheduledTime,
+        leagueIds: new Set<string>(),
+        matches: 0,
+        cancelled: 0,
+      };
+      if (match.scheduleAlertStatus === 'Cancelled') {
+        row.cancelled += 1;
+      } else {
+        row.matches += 1;
+        row.leagueIds.add(league.id);
+      }
+      grouped.set(key, row);
+    }
+
+    return Array.from(grouped.values())
+      .map((row) => {
+        let totalCapacity = 0;
+        let totalRegistrations = 0;
+        let sellouts = 0;
+        const fillDurationsHours: number[] = [];
+        for (const leagueId of row.leagueIds) {
+          const league = db.leagues.find((entry) => entry.id === leagueId);
+          if (!league) continue;
+          const isPickup = league.tournamentEventFormat === 'pickup-soccer';
+          const capacity = isPickup ? league.maxPlayers ?? 14 : league.maxTeams;
+          const teams = db.teams.filter(
+            (team) =>
+              team.leagueId === leagueId &&
+              !team.registrationUnavailable &&
+              !(
+                team.registrationStatus === 'Pending Payment' &&
+                team.captainRegistrationSessionId &&
+                (team.amountPaid || 0) <= 0
+              )
+          );
+          const players = db.players.filter(
+            (player) =>
+              player.leagueId === leagueId &&
+              !player.registrationCancelledAt &&
+              !db.teams.find((team) => team.id === player.teamId)?.registrationUnavailable
+          );
+          const registrationCount = isPickup ? players.length : teams.length;
+          totalCapacity += capacity;
+          totalRegistrations += registrationCount;
+          if (capacity > 0 && registrationCount >= capacity) {
+            sellouts += 1;
+            const completionTimes = isPickup
+              ? players.map((player) => player.registrationCompletedAt || player.joinedTeamAt)
+              : teams.map((team) => {
+                  const captain = db.players.find((player) => player.id === team.captainId);
+                  return team.registrationCompletedAt || captain?.registrationCompletedAt || captain?.joinedTeamAt;
+                });
+            const timestamps = completionTimes
+              .map((value) => (value ? Date.parse(value) : Number.NaN))
+              .filter(Number.isFinite)
+              .sort((left, right) => left - right);
+            if (timestamps.length > 1) {
+              fillDurationsHours.push((timestamps[timestamps.length - 1] - timestamps[0]) / 3_600_000);
+            }
+          }
+        }
+        return {
+          ...row,
+          seasons: row.leagueIds.size,
+          sellouts,
+          fillRate: totalCapacity > 0 ? Math.min(100, (totalRegistrations / totalCapacity) * 100) : 0,
+          averageFillHours:
+            fillDurationsHours.length > 0
+              ? fillDurationsHours.reduce((sum, hours) => sum + hours, 0) / fillDurationsHours.length
+              : undefined,
+        };
+      })
+      .filter((row) => row.matches > 0 || row.cancelled > 0)
+      .sort(
+        (left, right) =>
+          (left.averageFillHours ?? Number.POSITIVE_INFINITY) -
+            (right.averageFillHours ?? Number.POSITIVE_INFINITY) ||
+          right.sellouts - left.sellouts ||
+          right.matches - left.matches
+      );
+  }, [db.leagues, db.matches, db.players, db.teams, db.venues]);
 
   const [section, setSection] = useState<AdminSection>(initialSection);
   const [communityRetentionDays, setCommunityRetentionDays] = useState<0 | 7 | 14>(
@@ -203,7 +310,10 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
 
   // Referee Scorekeeper State
   const scheduledMatches = useMemo(
-    () => db.matches.filter((m) => m.status === 'Scheduled'),
+    () =>
+      db.matches.filter(
+        (m) => m.status === 'Scheduled' && m.scheduleAlertStatus !== 'Cancelled'
+      ),
     [db.matches]
   );
   const [selectedMatchId, setSelectedMatchId] = useState<string>(scheduledMatches[0]?.id || '');
@@ -261,6 +371,9 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const [newLeagueFeeTeam, setNewLeagueFeeTeam] = useState(2500);
   const [newLeagueFeeSolo, setNewLeagueFeeSolo] = useState(250);
   const [newLeagueMaxTeams, setNewLeagueMaxTeams] = useState(10);
+  const [newLeagueMaxPlayers, setNewLeagueMaxPlayers] = useState(14);
+  const [newLeaguePickupGoalkeeperCap, setNewLeaguePickupGoalkeeperCap] = useState('2');
+  const [newLeaguePickupOutfieldCap, setNewLeaguePickupOutfieldCap] = useState('12');
   const [newLeagueRosterCap, setNewLeagueRosterCap] = useState(11);
   const [newLeagueGameWeeks, setNewLeagueGameWeeks] = useState(15);
   const [newLeagueGamesPerWeek, setNewLeagueGamesPerWeek] = useState<1 | 2>(1);
@@ -326,6 +439,18 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
 
   // Match & Team Inline Edit Drafts
   const [matchDrafts, setMatchDrafts] = useState<Record<string, { fieldNumber: string; scheduledDate: string; scheduledTime: string }>>({});
+  const [matchAlertDrafts, setMatchAlertDrafts] = useState<
+    Record<
+      string,
+      {
+        action: 'Cancelled' | 'Delayed';
+        message: string;
+        scheduledDate: string;
+        scheduledTime: string;
+        fieldNumber: string;
+      }
+    >
+  >({});
   const [editingTeamId, setEditingTeamId] = useState<string>('');
   const [teamDraft, setTeamDraft] = useState<{ name: string; totalFee: number; amountPaid: number }>({
     name: '',
@@ -574,7 +699,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
       onDatabaseUpdate(result.db);
       setRosterNotice({
         type: 'success',
-        message: `${player.name} was removed from ${rosterManagerLeague?.name || 'the competition'}.`,
+        message: `${player.name} was removed from ${rosterManagerLeague?.name || 'the competition'}.${result.waitlistNotification === 'sent' ? ' The next eligible pickup waitlist player was emailed.' : result.waitlistNotification === 'not-configured' ? ' SMTP is not configured, so no waitlist email was sent.' : result.waitlistNotification === 'failed' ? ' The waitlist email failed; review server logs.' : ''}`,
       });
     } catch (error) {
       setRosterNotice({
@@ -856,6 +981,13 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
     }
     return ` Notified ${notification.sent || 0} waitlist subscriber(s).`;
   };
+  const capacityWaitlistNotificationMessage = (status?: string) => {
+    if (!status || status === 'none') return '';
+    if (status === 'sent') return ' The next eligible capacity-waitlist participant was emailed.';
+    if (status === 'not-configured') return ' SMTP is not configured, so no capacity-waitlist email was sent.';
+    if (status === 'failed') return ' The capacity-waitlist email failed; review server logs and retry after correcting SMTP.';
+    return '';
+  };
 
   const communityPosts = db.newsPosts || [];
 
@@ -944,7 +1076,9 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
     const data = await res.json();
     if (res.ok) {
       onDatabaseUpdate(data.db);
-      setStatusMsg(`League & field configuration updated live.${waitlistNotificationMessage(data.waitlistNotification)}`);
+      setStatusMsg(
+        `League & field configuration updated live.${waitlistNotificationMessage(data.waitlistNotification)}${capacityWaitlistNotificationMessage(data.capacityWaitlistNotification)}`
+      );
     } else {
       setStatusMsg(data.error || 'Could not update league');
     }
@@ -1061,6 +1195,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
         hostEmail: lg.hostEmail || String(account.email || ''),
         hostSocialUrl: lg.hostSocialUrl || '',
         leagueType: lg.leagueType,
+        tournamentEventFormat: lg.tournamentEventFormat || 'standard',
         registrationAudience: lg.registrationAudience || 'teams-and-free-agents',
         competitionStructure: lg.competitionStructure || (lg.leagueType === 'Tournament' ? 'knockout-only' : 'league-only'),
         knockoutTeamCount: lg.knockoutTeamCount ?? 4,
@@ -1073,6 +1208,11 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
         entryFeeTeam: lg.entryFeeTeam,
         entryFeeSolo: lg.entryFeeSolo,
         maxTeams: lg.maxTeams,
+        maxPlayers:
+          lg.maxPlayers ??
+          Math.max(14, db.players.filter((player) => player.leagueId === lg.id).length),
+        pickupGoalkeeperCap: lg.pickupGoalkeeperCap ?? '',
+        pickupOutfieldCap: lg.pickupOutfieldCap ?? '',
         gameWeeks: lg.gameWeeks,
         gamesPerWeek: lg.gamesPerWeek,
         gameDurationMins: lg.gameDurationMins,
@@ -1124,6 +1264,38 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
       setStatusMsg(`Updated fixture: ${m.homeTeamName} vs ${m.awayTeamName} (${draft.fieldNumber}).`);
     } catch (error) {
       setStatusMsg(error instanceof Error ? error.message : 'Could not update this fixture.');
+    }
+  };
+
+  const handleScheduleAlert = async (
+    match: Match,
+    draft: {
+      action: 'Cancelled' | 'Delayed';
+      message: string;
+      scheduledDate: string;
+      scheduledTime: string;
+      fieldNumber: string;
+    }
+  ) => {
+    try {
+      const token = await account.getToken();
+      if (!token) throw new Error('Sign in with an administrator account to send match alerts.');
+      const response = await fetch(`/api/admin/matches/${match.id}/schedule-alert`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(draft),
+      });
+      const result = await response.json();
+      if (result.db) onDatabaseUpdate(result.db);
+      if (!response.ok) throw new Error(result.error || 'Could not update the match schedule.');
+      setStatusMsg(
+        `${draft.action === 'Cancelled' ? 'Match cancelled' : 'Match delayed'}; emailed ${result.notification?.delivered ?? 0} participant(s).`
+      );
+    } catch (error) {
+      setStatusMsg(error instanceof Error ? error.message : 'Could not update the match schedule.');
     }
   };
 
@@ -1737,6 +1909,18 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                     setStatusMsg('Set one-day event capacity between 2 and 128 teams, or league capacity between 0 and 128 teams.');
                     return;
                   }
+                  if (
+                    newTournamentEventFormat === 'pickup-soccer' &&
+                    (!Number.isInteger(newLeagueMaxPlayers) ||
+                      newLeagueMaxPlayers < 1 ||
+                      newLeagueMaxPlayers > 128 ||
+                      [newLeaguePickupGoalkeeperCap, newLeaguePickupOutfieldCap].some(
+                        (cap) => cap !== '' && (!Number.isInteger(Number(cap)) || Number(cap) < 0 || Number(cap) > newLeagueMaxPlayers)
+                      ))
+                  ) {
+                    setStatusMsg('Pickup player capacity must be 1–128; position caps must be blank or within that capacity.');
+                    return;
+                  }
                   if (imageUploading) {
                     setStatusMsg('Wait for the program image upload to finish before creating the program.');
                     return;
@@ -1812,6 +1996,19 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                       entryFeeTeam: newLeagueFeeTeam,
                       entryFeeSolo: newLeagueFeeSolo,
                       maxTeams: newLeagueMaxTeams,
+                      ...(newTournamentEventFormat === 'pickup-soccer'
+                        ? {
+                            maxPlayers: newLeagueMaxPlayers,
+                            pickupGoalkeeperCap:
+                              newLeaguePickupGoalkeeperCap === ''
+                                ? null
+                                : Number(newLeaguePickupGoalkeeperCap),
+                            pickupOutfieldCap:
+                              newLeaguePickupOutfieldCap === ''
+                                ? null
+                                : Number(newLeaguePickupOutfieldCap),
+                          }
+                        : {}),
                       gameWeeks: newLeagueGameWeeks,
                       gamesPerWeek: newLeagueGamesPerWeek,
                       startDate: newLeagueStartDate,
@@ -1900,6 +2097,11 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                       } else {
                         setNewCompetitionStructure('league-only');
                         setNewLeagueMaxTeams(nextFormat === 'pickup-soccer' ? 2 : 6);
+                        if (nextFormat === 'pickup-soccer') {
+                          setNewLeagueMaxPlayers(14);
+                          setNewLeaguePickupGoalkeeperCap('2');
+                          setNewLeaguePickupOutfieldCap('12');
+                        }
                         setNewLeagueGameWeeks(1);
                         setNewLeagueRegistrationAudience(
                           nextFormat === 'pickup-soccer'
@@ -2198,12 +2400,53 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                     />
                     <p className="mt-1 text-[10px] text-slate-500">
                       {newLeagueType === 'Tournament' && newTournamentEventFormat === 'pickup-soccer'
-                        ? 'Pickup Soccer uses two sides; set player capacity per team below.'
+                        ? 'Pickup Soccer uses two sides; set a strict total player cap below.'
                         : newLeagueType === 'Tournament' && newTournamentEventFormat === 'two-team-event'
                           ? 'Choose an event capacity from 2 to 128 teams. One match round is scheduled on the selected date; odd team counts receive a bye.'
                           : 'Enter 0 to create an empty league. Set a capacity of at least 2 before accepting teams or generating fixtures.'}
                     </p>
                   </div>
+                  {newLeagueType === 'Tournament' && newTournamentEventFormat === 'pickup-soccer' && (
+                    <>
+                      <div>
+                        <label className="block text-[10px] text-slate-400 mb-1">Pickup Player Cap</label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={128}
+                          step={1}
+                          required
+                          value={newLeagueMaxPlayers}
+                          onChange={(e) => setNewLeagueMaxPlayers(Number(e.target.value))}
+                          className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs font-mono-num text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-slate-400 mb-1">Goalkeeper Cap</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={newLeagueMaxPlayers}
+                          value={newLeaguePickupGoalkeeperCap}
+                          onChange={(e) => setNewLeaguePickupGoalkeeperCap(e.target.value)}
+                          className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs font-mono-num text-white"
+                        />
+                        <p className="mt-1 text-[10px] text-slate-500">Leave blank for no role limit.</p>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-slate-400 mb-1">Outfield Cap</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={newLeagueMaxPlayers}
+                          value={newLeaguePickupOutfieldCap}
+                          onChange={(e) => setNewLeaguePickupOutfieldCap(e.target.value)}
+                          className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs font-mono-num text-white"
+                        />
+                        <p className="mt-1 text-[10px] text-slate-500">Includes DEF, MID and FWD.</p>
+                      </div>
+                    </>
+                  )}
                   <div>
                     <label className="block text-[10px] text-slate-400 mb-1">Players Per Team</label>
                     <input
@@ -2793,6 +3036,19 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                             entryFeeTeam: Number(draft.entryFeeTeam),
                             entryFeeSolo: Number(draft.entryFeeSolo),
                             maxTeams: Number(draft.maxTeams),
+                            ...(String(draft.tournamentEventFormat ?? lg.tournamentEventFormat) === 'pickup-soccer'
+                              ? {
+                                  maxPlayers: Number(draft.maxPlayers),
+                                  pickupGoalkeeperCap:
+                                    draft.pickupGoalkeeperCap === ''
+                                      ? null
+                                      : Number(draft.pickupGoalkeeperCap),
+                                  pickupOutfieldCap:
+                                    draft.pickupOutfieldCap === ''
+                                      ? null
+                                      : Number(draft.pickupOutfieldCap),
+                                }
+                              : {}),
                             gameWeeks: Number(draft.gameWeeks),
                             gamesPerWeek: Number(draft.gamesPerWeek) === 2 ? 2 : 1,
                             knockoutTeamCount: Number(draft.knockoutTeamCount ?? 4),
@@ -3088,6 +3344,49 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                               Enter 0 for an empty league. Set at least 2 before accepting teams or generating fixtures.
                             </p>
                           </div>
+                          {String(draft.tournamentEventFormat ?? lg.tournamentEventFormat) === 'pickup-soccer' && (
+                            <>
+                              <div>
+                                <label className="block text-[10px] text-slate-400 mb-1">Pickup Player Cap</label>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={128}
+                                  step={1}
+                                  required
+                                  value={Number(draft.maxPlayers ?? 14)}
+                                  onChange={(e) => updateLeagueDraftField(lg.id, 'maxPlayers', Number(e.target.value))}
+                                  className="w-full rounded-lg border border-white/15 bg-[#111821] px-2.5 py-1.5 font-mono-num text-white"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] text-slate-400 mb-1">Goalkeeper Cap</label>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={Number(draft.maxPlayers ?? 14)}
+                                  step={1}
+                                  value={String(draft.pickupGoalkeeperCap ?? '')}
+                                  onChange={(e) => updateLeagueDraftField(lg.id, 'pickupGoalkeeperCap', e.target.value)}
+                                  className="w-full rounded-lg border border-white/15 bg-[#111821] px-2.5 py-1.5 font-mono-num text-white"
+                                />
+                                <p className="mt-1 text-[10px] text-slate-500">Blank means no role limit.</p>
+                              </div>
+                              <div>
+                                <label className="block text-[10px] text-slate-400 mb-1">Outfield Cap</label>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={Number(draft.maxPlayers ?? 14)}
+                                  step={1}
+                                  value={String(draft.pickupOutfieldCap ?? '')}
+                                  onChange={(e) => updateLeagueDraftField(lg.id, 'pickupOutfieldCap', e.target.value)}
+                                  className="w-full rounded-lg border border-white/15 bg-[#111821] px-2.5 py-1.5 font-mono-num text-white"
+                                />
+                                <p className="mt-1 text-[10px] text-slate-500">Includes DEF, MID and FWD.</p>
+                              </div>
+                            </>
+                          )}
                           <div>
                             <label className="block text-[10px] text-slate-400 mb-1">Game Weeks</label>
                             <input
@@ -3388,57 +3687,151 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                                   scheduledDate: m.scheduledDate,
                                   scheduledTime: m.scheduledTime,
                                 };
+                                const alertDraft = matchAlertDrafts[m.id] || {
+                                  action: 'Cancelled' as const,
+                                  message: '',
+                                  scheduledDate: m.scheduledDate,
+                                  scheduledTime: m.scheduledTime,
+                                  fieldNumber: m.fieldNumber,
+                                };
                                 return (
                                   <div
                                     key={m.id}
                                     className="grid grid-cols-1 sm:grid-cols-6 gap-2 items-center rounded-lg border border-white/10 bg-[#111821] p-2"
                                   >
-                                    <span className="sm:col-span-2 font-semibold text-white truncate">
-                                      Wk {m.week}: {m.homeTeamName} vs {m.awayTeamName}
-                                    </span>
-                                    <input
-                                      type="text"
-                                      value={md.fieldNumber}
-                                      onChange={(e) =>
-                                        setMatchDrafts((p) => ({
-                                          ...p,
-                                          [m.id]: { ...md, fieldNumber: e.target.value },
-                                        }))
-                                      }
-                                      placeholder="Field / Pitch"
-                                      className="rounded border border-white/15 bg-[#090D12] px-2 py-1 text-white"
-                                    />
-                                    <input
-                                      type="text"
-                                      value={md.scheduledDate}
-                                      onChange={(e) =>
-                                        setMatchDrafts((p) => ({
-                                          ...p,
-                                          [m.id]: { ...md, scheduledDate: e.target.value },
-                                        }))
-                                      }
-                                      placeholder="Date"
-                                      className="rounded border border-white/15 bg-[#090D12] px-2 py-1 text-white"
-                                    />
-                                    <input
-                                      type="text"
-                                      value={md.scheduledTime}
-                                      onChange={(e) =>
-                                        setMatchDrafts((p) => ({
-                                          ...p,
-                                          [m.id]: { ...md, scheduledTime: e.target.value },
-                                        }))
-                                      }
-                                      placeholder="Time"
-                                      className="rounded border border-white/15 bg-[#090D12] px-2 py-1 text-white"
-                                    />
-                                    <button
-                                      type="button"
-                                      onClick={() => handlePatchMatch(m)}
-                                      className="rounded bg-amber-400 px-2.5 py-1 font-semibold text-slate-950 cursor-pointer"
-                                    >
-                                      Save Match
-                                    </button>
+                                  <span className="sm:col-span-2 font-semibold text-white truncate">
+                                    Wk {m.week}: {m.homeTeamName} vs {m.awayTeamName}
+                                  </span>
+                                  <input
+                                    type="text"
+                                    value={md.fieldNumber}
+                                    onChange={(e) =>
+                                      setMatchDrafts((p) => ({
+                                        ...p,
+                                        [m.id]: { ...md, fieldNumber: e.target.value },
+                                      }))
+                                    }
+                                    placeholder="Field / Pitch"
+                                    className="rounded border border-white/15 bg-[#090D12] px-2 py-1 text-white"
+                                  />
+                                  <input
+                                    type="text"
+                                    value={md.scheduledDate}
+                                    onChange={(e) =>
+                                      setMatchDrafts((p) => ({
+                                        ...p,
+                                        [m.id]: { ...md, scheduledDate: e.target.value },
+                                      }))
+                                    }
+                                    placeholder="Date"
+                                    className="rounded border border-white/15 bg-[#090D12] px-2 py-1 text-white"
+                                  />
+                                  <input
+                                    type="text"
+                                    value={md.scheduledTime}
+                                    onChange={(e) =>
+                                      setMatchDrafts((p) => ({
+                                        ...p,
+                                        [m.id]: { ...md, scheduledTime: e.target.value },
+                                      }))
+                                    }
+                                    placeholder="Time"
+                                    className="rounded border border-white/15 bg-[#090D12] px-2 py-1 text-white"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => handlePatchMatch(m)}
+                                    className="rounded bg-amber-400 px-2.5 py-1 font-semibold text-slate-950 cursor-pointer"
+                                  >
+                                    Save Match
+                                  </button>
+                                  {m.scheduleAlertStatus && (
+                                    <div className="sm:col-span-6 text-[11px] text-amber-200">
+                                      {m.scheduleAlertStatus}: {m.scheduleAlertMessage}
+                                    </div>
+                                  )}
+                                  {m.status === 'Scheduled' && m.scheduleAlertStatus !== 'Cancelled' && (
+                                    <div className="sm:col-span-6 grid grid-cols-1 sm:grid-cols-6 gap-2 border-t border-white/10 pt-2">
+                                      <select
+                                        value={alertDraft.action}
+                                        onChange={(event) =>
+                                          setMatchAlertDrafts((current) => ({
+                                            ...current,
+                                            [m.id]: {
+                                              ...alertDraft,
+                                              action: event.target.value as 'Cancelled' | 'Delayed',
+                                            },
+                                          }))
+                                        }
+                                        className="rounded border border-white/15 bg-[#090D12] px-2 py-1 text-xs text-white"
+                                      >
+                                        <option value="Cancelled">Cancel match</option>
+                                        <option value="Delayed">Delay / reschedule</option>
+                                      </select>
+                                      {alertDraft.action === 'Delayed' && (
+                                        <>
+                                          <input
+                                            type="date"
+                                            value={alertDraft.scheduledDate}
+                                            onChange={(event) =>
+                                              setMatchAlertDrafts((current) => ({
+                                                ...current,
+                                                [m.id]: { ...alertDraft, scheduledDate: event.target.value },
+                                              }))
+                                            }
+                                            className="rounded border border-white/15 bg-[#090D12] px-2 py-1 text-xs text-white"
+                                          />
+                                          <input
+                                            type="time"
+                                            value={alertDraft.scheduledTime}
+                                            onChange={(event) =>
+                                              setMatchAlertDrafts((current) => ({
+                                                ...current,
+                                                [m.id]: { ...alertDraft, scheduledTime: event.target.value },
+                                              }))
+                                            }
+                                            className="rounded border border-white/15 bg-[#090D12] px-2 py-1 text-xs text-white"
+                                          />
+                                          <input
+                                            type="text"
+                                            value={alertDraft.fieldNumber}
+                                            onChange={(event) =>
+                                              setMatchAlertDrafts((current) => ({
+                                                ...current,
+                                                [m.id]: { ...alertDraft, fieldNumber: event.target.value },
+                                              }))
+                                            }
+                                            placeholder="New field"
+                                            className="rounded border border-white/15 bg-[#090D12] px-2 py-1 text-xs text-white"
+                                          />
+                                        </>
+                                      )}
+                                      <input
+                                        type="text"
+                                        maxLength={500}
+                                        value={alertDraft.message}
+                                        onChange={(event) =>
+                                          setMatchAlertDrafts((current) => ({
+                                            ...current,
+                                            [m.id]: { ...alertDraft, message: event.target.value },
+                                          }))
+                                        }
+                                        placeholder="Reason / message for affected players"
+                                        className="sm:col-span-2 rounded border border-white/15 bg-[#090D12] px-2 py-1 text-xs text-white"
+                                      />
+                                      <button
+                                        type="button"
+                                        disabled={!alertDraft.message.trim()}
+                                        onClick={() => void handleScheduleAlert(m, alertDraft)}
+                                        className="rounded bg-rose-500 px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-50 cursor-pointer"
+                                      >
+                                        {alertDraft.action === 'Cancelled' ? 'Cancel & Email' : 'Reschedule & Email'}
+                                      </button>
+                                      <div className="sm:col-span-6 text-[10px] text-slate-400">
+                                        Email alerts use configured SMTP. Cancellation does not automatically refund payments.
+                                      </div>
+                                    </div>
+                                  )}
                                   </div>
                                 );
                               })}
@@ -4492,6 +4885,61 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
       {/* 6. CITIES, VENUES & FIELDS MANAGER (ZERO PRE-LOADED DEFAULTS; FULL EDIT EVERYTHING) */}
       {section === 'venues' && authRole === 'admin' && (
         <div className="space-y-6">
+          <section className="rounded-2xl border border-white/10 bg-[#111821] p-5 space-y-4">
+            <div>
+              <h2 className="font-display text-xl font-bold text-white">Multi-Season Venue Utilization</h2>
+              <p className="mt-1 text-xs text-slate-400">
+                Compare booked matches, occupancy, sell-outs, and the observed registration span by field, weekday, and kickoff across seasons.
+              </p>
+            </div>
+            {venueUtilization.length === 0 ? (
+              <p className="rounded-xl border border-white/10 bg-[#090D12] p-4 text-sm text-slate-400">
+                Venue utilization will appear after matches are scheduled.
+              </p>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-white/10">
+                <table className="w-full min-w-[880px] text-left text-xs">
+                  <thead className="bg-[#090D12] text-slate-400">
+                    <tr>
+                      <th className="px-3 py-2.5 font-semibold">Venue / field</th>
+                      <th className="px-3 py-2.5 font-semibold">Day / kickoff</th>
+                      <th className="px-3 py-2.5 font-semibold">Seasons</th>
+                      <th className="px-3 py-2.5 font-semibold">Matches</th>
+                      <th className="px-3 py-2.5 font-semibold">Occupancy</th>
+                      <th className="px-3 py-2.5 font-semibold">Sell-outs</th>
+                      <th className="px-3 py-2.5 font-semibold">Avg. registration span</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {venueUtilization.slice(0, 30).map((row, index) => (
+                      <tr key={`${row.venue}-${row.field}-${row.day}-${row.time}-${index}`}>
+                        <td className="px-3 py-2.5 text-white">
+                          <span className="font-semibold">{row.venue}</span>
+                          <span className="ml-2 text-slate-400">{row.field}</span>
+                        </td>
+                        <td className="px-3 py-2.5 text-slate-300">{row.day} · {row.time}</td>
+                        <td className="px-3 py-2.5 text-slate-300">{row.seasons}</td>
+                        <td className="px-3 py-2.5 text-slate-300">
+                          {row.matches}{row.cancelled > 0 ? ` (${row.cancelled} cancelled)` : ''}
+                        </td>
+                        <td className="px-3 py-2.5 text-slate-300">{row.fillRate.toFixed(0)}%</td>
+                        <td className="px-3 py-2.5 text-amber-300">{row.sellouts} / {row.seasons}</td>
+                        <td className="px-3 py-2.5 text-slate-300">
+                          {row.averageFillHours === undefined
+                            ? 'Insufficient registration timestamps'
+                            : `${row.averageFillHours.toFixed(1)} hours`}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <p className="text-[10px] text-slate-500">
+              Registration span is measured from the earliest to latest recorded registration completion for sold-out seasons; older records without timestamps are excluded.
+            </p>
+          </section>
+
           {/* Free-Text City Manager */}
           <div className="rounded-2xl border border-white/10 bg-[#111821] p-5 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -5576,6 +6024,11 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                     const lg = db.leagues.find((l) => l.id === tm.leagueId);
                     const due = Math.max(0, tm.totalFee - tm.amountPaid);
                     const isEditingTm = editingTeamId === tm.id;
+                    const teamHasFixtures = db.matches.some(
+                      (match) =>
+                        match.leagueId === tm.leagueId &&
+                        (match.homeTeamId === tm.id || match.awayTeamId === tm.id)
+                    );
                     return (
                       <tr key={tm.id}>
                         <td className="py-3 px-4 font-semibold text-white">
@@ -5619,7 +6072,9 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                         </td>
                         <td className="py-3 px-3 text-right font-mono-num font-bold text-amber-400">${due}</td>
                         <td className="py-3 px-4">
-                          {due === 0 || tm.registrationStatus === 'Complete' ? (
+                          {tm.registrationUnavailable ? (
+                            <span className="text-rose-300 font-semibold">Cancelled · refund handled manually</span>
+                          ) : due === 0 || tm.registrationStatus === 'Complete' ? (
                             <span className="text-emerald-400 font-semibold">Complete (Paid in Full)</span>
                           ) : (
                             <span className="text-amber-400 font-semibold inline-flex items-center gap-1">
@@ -5659,21 +6114,73 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                               </>
                             ) : (
                               <>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setEditingTeamId(tm.id);
-                                    setTeamDraft({
-                                      name: tm.name,
-                                      totalFee: tm.totalFee,
-                                      amountPaid: tm.amountPaid,
-                                    });
-                                  }}
-                                  className="rounded border border-white/15 px-2.5 py-1 text-slate-200 cursor-pointer inline-flex items-center gap-1"
-                                >
-                                  <Edit3 className="h-3 w-3" /> Edit
-                                </button>
-                                {due > 0 && (
+                                {!tm.registrationUnavailable && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingTeamId(tm.id);
+                                      setTeamDraft({
+                                        name: tm.name,
+                                        totalFee: tm.totalFee,
+                                        amountPaid: tm.amountPaid,
+                                      });
+                                    }}
+                                    className="rounded border border-white/15 px-2.5 py-1 text-slate-200 cursor-pointer inline-flex items-center gap-1"
+                                  >
+                                    <Edit3 className="h-3 w-3" /> Edit
+                                  </button>
+                                )}
+                                {!tm.registrationUnavailable && (
+                                  <button
+                                    type="button"
+                                    disabled={teamHasFixtures}
+                                    title={
+                                      teamHasFixtures
+                                        ? 'Teams with scheduled or completed fixtures cannot be cancelled here.'
+                                        : 'Cancel team registration and open a capacity-waitlist spot.'
+                                    }
+                                    onClick={async () => {
+                                      if (
+                                        !window.confirm(
+                                          `Cancel ${tm.name}'s registration? This will open the team spot and notify the next waitlist entry. Any refund must be handled manually.`
+                                        )
+                                      ) {
+                                        return;
+                                      }
+                                      try {
+                                        const token = await account.getToken();
+                                        if (!token) throw new Error('Sign in with an administrator account to cancel a team.');
+                                        const response = await fetch(
+                                          `/api/admin/leagues/${tm.leagueId}/teams/${tm.id}/cancel-registration`,
+                                          {
+                                            method: 'POST',
+                                            headers: { Authorization: `Bearer ${token}` },
+                                          }
+                                        );
+                                        const result = await response.json();
+                                        if (!response.ok) throw new Error(result.error || 'Could not cancel this team.');
+                                        onDatabaseUpdate(result.db);
+                                        const notificationMessage =
+                                          result.waitlistNotification === 'sent'
+                                            ? ' The next eligible waitlist entry was emailed.'
+                                            : result.waitlistNotification === 'not-configured'
+                                              ? ' SMTP is not configured, so no waitlist email was sent.'
+                                              : result.waitlistNotification === 'failed'
+                                                ? ' The next waitlist email failed; review server logs and retry after correcting SMTP.'
+                                              : '';
+                                        setStatusMsg(
+                                          `Cancelled ${tm.name}; refund handling remains manual.${notificationMessage}`
+                                        );
+                                      } catch (error) {
+                                        setStatusMsg(error instanceof Error ? error.message : 'Could not cancel this team.');
+                                      }
+                                    }}
+                                    className="rounded border border-rose-400/30 px-2.5 py-1 text-rose-200 disabled:opacity-40 cursor-pointer"
+                                  >
+                                    Cancel Registration
+                                  </button>
+                                )}
+                                {!tm.registrationUnavailable && due > 0 && (
                                   <>
                                     <button
                                       type="button"

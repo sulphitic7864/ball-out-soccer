@@ -74,8 +74,15 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   const [balancePaymentFeedback, setBalancePaymentFeedback] = useState<{ teamId: string; message: string } | null>(null);
   const { players, teams, leagues, upcomingMatches, recentResults, waitlistEntries } = useMemo(() => {
     const email = auth.email?.trim().toLowerCase();
-    const matchingPlayers = db.players.filter((player) => player.email.trim().toLowerCase() === email);
-    const captainTeams = db.teams.filter((team) => team.captainAccountId === auth.userId);
+    const matchingPlayers = db.players.filter(
+      (player) =>
+        player.email.trim().toLowerCase() === email &&
+        !player.registrationCancelledAt &&
+        !db.teams.find((team) => team.id === player.teamId)?.registrationUnavailable
+    );
+    const captainTeams = db.teams.filter(
+      (team) => team.captainAccountId === auth.userId && !team.registrationUnavailable
+    );
     const playerIds = new Set([
       ...matchingPlayers.map((player) => player.id),
       ...captainTeams.map((team) => team.captainId),
@@ -280,11 +287,21 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
           <div className="mt-1 text-xs text-slate-400">
             {formatMatchDate(match.scheduledDate)} · {match.scheduledTime} · {match.fieldNumber}
           </div>
+          {match.scheduleAlertStatus && (
+            <div className="mt-1 text-xs text-rose-300">
+              {match.scheduleAlertStatus === 'Cancelled' ? 'Match cancelled' : 'Match rescheduled'}
+              {match.scheduleAlertMessage ? `: ${match.scheduleAlertMessage}` : ''}
+            </div>
+          )}
         </div>
         <div className="flex items-center gap-3">
           {isResult ? (
             <span className="rounded-lg bg-white/5 px-3 py-1.5 font-mono text-sm font-bold text-white">
               {match.homeScore} - {match.awayScore}
+            </span>
+          ) : match.scheduleAlertStatus === 'Cancelled' ? (
+            <span className="rounded-full border border-rose-500/25 bg-rose-500/10 px-2.5 py-1 text-[11px] font-semibold text-rose-300">
+              Cancelled
             </span>
           ) : (
             <span className="rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300">

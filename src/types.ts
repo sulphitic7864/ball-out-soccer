@@ -71,6 +71,9 @@ export interface League {
   entryFeeTeam: number;
   entryFeeSolo: number;
   maxTeams: number;
+  maxPlayers?: number;
+  pickupGoalkeeperCap?: number | null;
+  pickupOutfieldCap?: number | null;
   rosterMaxCap: number;
   coedMaleCap: number;
   coedFemaleCap: number;
@@ -163,6 +166,7 @@ export interface Team {
   captainRefundedAmount?: number;
   registrationStatus?: RegistrationStatus;
   registrationUnavailable?: boolean;
+  registrationCancelledAt?: string;
   registrationCompletedAt?: string;
   lastReminderAt?: string;
   lastLifelineRequestAt?: string;
@@ -221,6 +225,7 @@ export interface Player {
   registrationCheckoutSessionId?: string;
   registrationPaymentIntentId?: string;
   registrationStatus?: RegistrationStatus;
+  registrationCancelledAt?: string;
   registrationCompletedAt?: string;
 }
 
@@ -272,6 +277,9 @@ export interface Match {
   secondHalfMins?: number;
   endTime?: string;
   status: 'Scheduled' | 'Final';
+  scheduleAlertStatus?: 'Cancelled' | 'Delayed';
+  scheduleAlertMessage?: string;
+  scheduleAlertUpdatedAt?: string;
   homeScore: number | null;
   awayScore: number | null;
   scoreProposal?: MatchScoreProposal;
@@ -423,6 +431,10 @@ export interface WaitlistEntry {
   name: string;
   email: string;
   entryType: 'Team Captain' | 'Solo Player';
+  kind?: 'interest' | 'capacity';
+  status?: 'waiting' | 'notified' | 'registered';
+  position?: PlayerPosition;
+  notifiedAt?: string;
   createdAt: string;
   notifiedEvents?: string[];
 }

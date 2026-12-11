@@ -112,10 +112,17 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
   const accountEmail = auth.email?.trim().toLowerCase();
   const userPlayers =
     auth.isSignedIn && auth.emailVerified && accountEmail
-      ? db.players.filter((player) => player.email.trim().toLowerCase() === accountEmail)
+      ? db.players.filter(
+          (player) =>
+            player.email.trim().toLowerCase() === accountEmail &&
+            !player.registrationCancelledAt &&
+            !db.teams.find((entry) => entry.id === player.teamId)?.registrationUnavailable
+        )
       : [];
   const userTeamIds = new Set(userPlayers.map((player) => player.teamId));
-  const userTeams = db.teams.filter((entry) => userTeamIds.has(entry.id));
+  const userTeams = db.teams.filter(
+    (entry) => userTeamIds.has(entry.id) && !entry.registrationUnavailable
+  );
   const team = userTeams.find((entry) => entry.id === selectedTeamId) || userTeams[0];
   const league = team ? db.leagues.find((entry) => entry.id === team.leagueId) : undefined;
   const venue = db.venues.find((v) => v.id === league?.venueId);
@@ -2423,13 +2430,20 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                               const data = await r.json();
                               if (r.ok) {
                                 onDatabaseUpdate(data.db);
-                                setStatusFeedback(
-                                  data.promotedName
-                                    ? `${p.name} removed. ${data.promotedName} auto-promoted from Standby Waitlist!`
-                                    : data.opening
-                                  ? `${p.name} removed. An open roster request is available at $${data.opening.fee} per invite.`
-                                    : `${p.name} removed from roster.`
-                                );
+                                const removalMessage = data.promotedName
+                                  ? `${p.name} removed. ${data.promotedName} auto-promoted from Standby Waitlist!`
+                                  : data.opening
+                                    ? `${p.name} removed. An open roster request is available at $${data.opening.fee} per invite.`
+                                    : `${p.name} removed from roster.`;
+                                const capacityMessage =
+                                  data.capacityWaitlistNotification === 'sent'
+                                    ? ' The next eligible capacity-waitlist player was emailed.'
+                                    : data.capacityWaitlistNotification === 'not-configured'
+                                      ? ' SMTP is not configured, so no capacity-waitlist email was sent.'
+                                      : data.capacityWaitlistNotification === 'failed'
+                                        ? ' The capacity-waitlist email failed; review server logs.'
+                                        : '';
+                                setStatusFeedback(`${removalMessage}${capacityMessage}`);
                               } else {
                                 setStatusFeedback(data.error || 'Could not remove player');
                               }

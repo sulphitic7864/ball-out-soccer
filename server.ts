@@ -34,6 +34,7 @@ import type {
   TeamStandbyEntry,
   TransferOrLoanRequest,
   Venue,
+  WaitlistEntry,
 } from './src/types.ts';
 import {
   checkDivisionGenderEligibility,
@@ -1060,6 +1061,29 @@ export async function createApp() {
         : league.leagueType === 'Tournament'
           ? 'tournament'
           : 'league';
+  const pickupPlayerCount = (leagueId: string): number =>
+    db.players.filter(
+      (player) =>
+        player.leagueId === leagueId &&
+        !player.registrationCancelledAt &&
+        !db.teams.find((team) => team.id === player.teamId)?.registrationUnavailable
+    ).length;
+  const pickupPositionCount = (leagueId: string, position: Player['position']): number =>
+    db.players.filter(
+      (player) =>
+        player.leagueId === leagueId &&
+        !player.registrationCancelledAt &&
+        !db.teams.find((team) => team.id === player.teamId)?.registrationUnavailable &&
+        (position === 'GK' ? player.position === 'GK' : player.position !== 'GK')
+    ).length;
+  const pickupPositionCapReached = (league: League, position: Player['position']): boolean => {
+    const cap =
+      position === 'GK' ? league.pickupGoalkeeperCap : league.pickupOutfieldCap;
+    return cap !== undefined && cap !== null && pickupPositionCount(league.id, position) >= cap;
+  };
+  const pickupCapacityReached = (league: League, position?: Player['position']): boolean =>
+    pickupPlayerCount(league.id) >= (league.maxPlayers ?? 14) ||
+    Boolean(position && pickupPositionCapReached(league, position));
   const acceptFreeAgentFriendInvite = (
     invite: FreeAgentFriendInvite,
     paymentIntentId?: string
@@ -1439,6 +1463,48 @@ export async function createApp() {
       failed,
       pending: recipients.size,
     };
+  };
+  const notifyCapacityWaitlistForLeague = async (
+    league: League,
+    openedPosition?: Player['position']
+  ): Promise<'sent' | 'not-configured' | 'none' | 'failed'> => {
+    const pickup = league.tournamentEventFormat === 'pickup-soccer';
+    const available =
+      pickup
+        ? !pickupCapacityReached(league, openedPosition)
+        : teamCapacityCount(league.id) < Math.max(0, league.maxTeams);
+    if (!available) return 'none';
+    const entry = db.waitlist
+      .filter(
+        (candidate) =>
+          candidate.leagueId === league.id &&
+          candidate.kind === 'capacity' &&
+          candidate.status === 'waiting' &&
+          (pickup
+            ? candidate.entryType === 'Solo Player' &&
+              (!openedPosition || candidate.position === openedPosition)
+            : candidate.entryType === 'Team Captain')
+      )
+      .sort((left, right) => left.createdAt.localeCompare(right.createdAt))[0];
+    if (!entry) return 'none';
+    if (!isSmtpConfigured()) return 'not-configured';
+
+    const mode = entry.entryType === 'Solo Player' ? 'solo' : 'team';
+    const href = `${appBaseUrl()}/programs?register=${encodeURIComponent(league.id)}&mode=${mode}`;
+    try {
+      await sendAppEmail({
+        to: entry.email,
+        subject: `A spot is open in ${league.name}`,
+        html: `<p>Hi ${escapeHtml(entry.name)},</p><p>A spot has opened in <strong>${escapeHtml(league.name)}</strong>. This email does not reserve the spot; registration is first come, first served.</p><p><a href="${escapeHtml(href)}">Continue registration</a></p>`,
+      });
+      entry.status = 'notified';
+      entry.notifiedAt = new Date().toISOString();
+      saveDatabase(db);
+      return 'sent';
+    } catch (error) {
+      console.error(`Capacity waitlist notification failed for ${league.id}.`, error);
+      return 'failed';
+    }
   };
   const rosterOpeningForInvite = (invite: TeamInvite) =>
     invite.source === 'open-roster'
@@ -2655,6 +2721,9 @@ export async function createApp() {
       (entry) => entry.id === req.body?.teamId && entry.leagueId === manager.leagueId
     );
     if (!league || !team) return res.status(404).json({ error: 'Choose a team in your assigned league.' });
+    if (team.registrationUnavailable) {
+      return res.status(409).json({ error: 'Roster changes are disabled for a cancelled team registration.' });
+    }
     const name = String(req.body?.name || '').trim();
     const email = String(req.body?.email || '').trim().toLowerCase();
     const dateOfBirth = String(req.body?.dateOfBirth || '');
@@ -2673,7 +2742,15 @@ export async function createApp() {
     ) {
       return res.status(400).json({ error: 'Enter a valid name, email, date of birth (18+), gender, and position.' });
     }
-    if (db.players.some((player) => player.leagueId === league.id && player.email.trim().toLowerCase() === email)) {
+    if (
+      db.players.some(
+        (player) =>
+          player.leagueId === league.id &&
+          !player.registrationCancelledAt &&
+          !db.teams.find((entry) => entry.id === player.teamId)?.registrationUnavailable &&
+          player.email.trim().toLowerCase() === email
+      )
+    ) {
       return res.status(409).json({ error: 'This email is already registered in this season.' });
     }
     const roster = db.players.filter((player) => player.teamId === team.id);
@@ -2774,7 +2851,11 @@ export async function createApp() {
         });
       }
       if (seenEmails.has(email) || db.players.some(
-        (player) => player.leagueId === league.id && player.email.trim().toLowerCase() === email
+        (player) =>
+          player.leagueId === league.id &&
+          !player.registrationCancelledAt &&
+          !db.teams.find((entry) => entry.id === player.teamId)?.registrationUnavailable &&
+          player.email.trim().toLowerCase() === email
       )) {
         return res.status(409).json({ error: `The email ${email} is already registered in this season or import.` });
       }
@@ -3996,6 +4077,9 @@ export async function createApp() {
     if (!league || !team) {
       return res.status(404).json({ error: 'The selected team was not found in that league.' });
     }
+    if (team.registrationUnavailable) {
+      return res.status(409).json({ error: 'Roster changes are disabled for a cancelled team registration.' });
+    }
 
     const rosterPlayers = db.players.filter((player) => player.teamId === team.id);
     const evaluation = evaluateTeamRosterAddition(
@@ -4106,6 +4190,8 @@ export async function createApp() {
     if (db.players.some(
       (player) =>
         player.leagueId === league.id &&
+        !player.registrationCancelledAt &&
+        !db.teams.find((team) => team.id === player.teamId)?.registrationUnavailable &&
         player.email.trim().toLowerCase() === normalizedEmail
     )) {
       return res.status(409).json({ error: 'This email is already registered in the selected league.' });
@@ -4337,8 +4423,116 @@ export async function createApp() {
       (entry) => entry.inviterPlayerId !== player.id
     );
     db.mutedPlayerIds = db.mutedPlayerIds.filter((playerId) => playerId !== player.id);
+    const waitlistNotification =
+      league.tournamentEventFormat === 'pickup-soccer'
+        ? await notifyCapacityWaitlistForLeague(league, player.position)
+        : 'none';
     saveDatabase(db);
-    return res.json({ db });
+    return res.json({ db, waitlistNotification });
+  });
+
+  app.post('/api/admin/leagues/:leagueId/teams/:teamId/cancel-registration', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Only an administrator can cancel team registrations.' });
+    }
+    const league = db.leagues.find((entry) => entry.id === req.params.leagueId);
+    const team = db.teams.find(
+      (entry) => entry.id === req.params.teamId && entry.leagueId === req.params.leagueId
+    );
+    if (!league || !team) return res.status(404).json({ error: 'Team or competition not found.' });
+    if (league.tournamentEventFormat === 'pickup-soccer') {
+      return res.status(409).json({ error: 'Remove pickup participants individually to release player capacity.' });
+    }
+    if (team.registrationUnavailable) {
+      return res.status(409).json({ error: 'This team registration is already cancelled.' });
+    }
+    if (
+      db.matches.some(
+        (match) =>
+          match.leagueId === league.id &&
+          (match.homeTeamId === team.id || match.awayTeamId === team.id)
+      )
+    ) {
+      return res.status(409).json({
+        error: 'A team with scheduled or completed fixtures cannot be cancelled from registration management.',
+      });
+    }
+
+    const pendingInvites = db.teamInvites.filter(
+      (invite) =>
+        invite.teamId === team.id &&
+        (invite.status === 'Pending' || invite.status === 'Payment Pending')
+    );
+    const checkoutSessionIds = Array.from(
+      new Set(
+        [
+          team.captainRegistrationSessionId,
+          team.balanceCheckoutSessionId,
+          ...pendingInvites.map((invite) => invite.checkoutSessionId),
+        ].filter(
+          (sessionId): sessionId is string => Boolean(sessionId)
+        )
+      )
+    );
+    if (checkoutSessionIds.length > 0) {
+      const paymentClient = stripe;
+      if (!paymentClient) {
+        return res.status(503).json({
+          error: 'Stripe is unavailable, so pending team payments cannot be safely cancelled.',
+        });
+      }
+      try {
+        const sessions = await Promise.all(
+          checkoutSessionIds.map((sessionId) =>
+            paymentClient.checkout.sessions.retrieve(sessionId)
+          )
+        );
+        for (const session of sessions) {
+          if (session.status !== 'complete') continue;
+          const paymentIntentId =
+            typeof session.payment_intent === 'string'
+              ? session.payment_intent
+              : session.payment_intent?.id;
+          const paymentAlreadyRecorded =
+            session.payment_status === 'paid' &&
+            ((session.id === team.captainRegistrationSessionId &&
+              team.registrationStatus === 'Complete' &&
+              team.captainPaymentIntentId === paymentIntentId) ||
+              (session.id === team.balanceCheckoutSessionId &&
+                team.balanceCheckoutPaymentIntentId === paymentIntentId) ||
+              pendingInvites.some(
+                (invite) =>
+                  invite.checkoutSessionId === session.id &&
+                  invite.status === 'Accepted' &&
+                  invite.paymentIntentId === paymentIntentId
+              ));
+          if (!paymentAlreadyRecorded) {
+            return res.status(409).json({
+              error: 'A team payment is still processing. Wait for its status to update before cancelling.',
+            });
+          }
+        }
+        for (const session of sessions) {
+          if (session.status === 'open') await paymentClient.checkout.sessions.expire(session.id);
+        }
+      } catch (error) {
+        console.error(`Unable to cancel pending payments for team ${team.id}.`, error);
+        return res.status(502).json({ error: 'Could not safely cancel pending team payments. Please try again.' });
+      }
+    }
+
+    const cancelledAt = new Date().toISOString();
+    team.registrationUnavailable = true;
+    team.registrationCancelledAt = cancelledAt;
+    for (const invite of pendingInvites) invite.status = 'Declined';
+    for (const player of db.players) {
+      if (player.teamId === team.id) player.registrationCancelledAt = cancelledAt;
+    }
+    const waitlistNotification = await notifyCapacityWaitlistForLeague(league);
+    saveDatabase(db);
+    return res.json({ db, waitlistNotification, refundRequiresManualReview: team.amountPaid > 0 });
   });
 
   app.get('/api/state', (_req, res) => {
@@ -4703,6 +4897,24 @@ export async function createApp() {
     ) {
       return res.status(400).json({ error: 'One-day events need capacity for at least 2 teams.' });
     }
+    const pickupMaxPlayers = Number(body.maxPlayers ?? 14);
+    const pickupGoalkeeperCap =
+      body.pickupGoalkeeperCap === null ? null : Number(body.pickupGoalkeeperCap ?? 2);
+    const pickupOutfieldCap =
+      body.pickupOutfieldCap === null ? null : Number(body.pickupOutfieldCap ?? 12);
+    if (body.tournamentEventFormat === 'pickup-soccer') {
+      if (!Number.isInteger(pickupMaxPlayers) || pickupMaxPlayers < 1 || pickupMaxPlayers > 128) {
+        return res.status(400).json({ error: 'Pickup player capacity must be between 1 and 128 players.' });
+      }
+      for (const [label, cap] of [
+        ['Goalkeeper', pickupGoalkeeperCap],
+        ['Outfield', pickupOutfieldCap],
+      ] as const) {
+        if (cap !== null && (!Number.isInteger(cap) || cap < 0 || cap > pickupMaxPlayers)) {
+          return res.status(400).json({ error: `${label} cap must be between 0 and the pickup player capacity, or left blank.` });
+        }
+      }
+    }
     const requestedKnockoutTeamCount = Number(
       body.knockoutTeamCount ?? Math.max(2, Math.min(4, maxTeams))
     );
@@ -4831,6 +5043,11 @@ export async function createApp() {
       entryFeeTeam,
       entryFeeSolo,
       maxTeams,
+      maxPlayers: body.tournamentEventFormat === 'pickup-soccer' ? pickupMaxPlayers : undefined,
+      pickupGoalkeeperCap:
+        body.tournamentEventFormat === 'pickup-soccer' ? pickupGoalkeeperCap : undefined,
+      pickupOutfieldCap:
+        body.tournamentEventFormat === 'pickup-soccer' ? pickupOutfieldCap : undefined,
       rosterMaxCap,
       minPlayersToConfirm,
       coedMaleCap: Number(body.coedMaleCap ?? 7),
@@ -4873,6 +5090,8 @@ export async function createApp() {
     if (!league) return res.status(404).json({ error: 'League not found' });
     const previousStatus = league.status;
     const previousDivision = league.division;
+    const previousMaxTeams = league.maxTeams;
+    const previousMaxPlayers = league.maxPlayers;
     const body = req.body as Partial<League> & {
       venueName?: string;
       venueAddress?: string;
@@ -4936,6 +5155,18 @@ export async function createApp() {
     const updatedGameWeeks = Number(body.gameWeeks ?? league.gameWeeks);
     const updatedMaxTeams = Number(body.maxTeams ?? league.maxTeams);
     const updatedEventFormat = body.tournamentEventFormat ?? league.tournamentEventFormat ?? 'standard';
+    const currentPickupPlayerCount = pickupPlayerCount(league.id);
+    const updatedPickupMaxPlayers = Number(
+      body.maxPlayers ?? league.maxPlayers ?? Math.max(14, currentPickupPlayerCount)
+    );
+    const updatedPickupGoalkeeperCap =
+      body.pickupGoalkeeperCap === null
+        ? null
+        : Number(body.pickupGoalkeeperCap ?? league.pickupGoalkeeperCap ?? 2);
+    const updatedPickupOutfieldCap =
+      body.pickupOutfieldCap === null
+        ? null
+        : Number(body.pickupOutfieldCap ?? league.pickupOutfieldCap ?? 12);
     if (
       body.maxTeams !== undefined &&
       (!Number.isInteger(updatedMaxTeams) || updatedMaxTeams < 0 || updatedMaxTeams > 128)
@@ -4944,6 +5175,29 @@ export async function createApp() {
     }
     if (updatedEventFormat !== 'standard' && updatedMaxTeams < 2) {
       return res.status(400).json({ error: 'One-day events need capacity for at least 2 teams.' });
+    }
+    if (updatedEventFormat === 'pickup-soccer') {
+      if (
+        !Number.isInteger(updatedPickupMaxPlayers) ||
+        updatedPickupMaxPlayers < 1 ||
+        updatedPickupMaxPlayers > 128
+      ) {
+        return res.status(400).json({ error: 'Pickup player capacity must be between 1 and 128 players.' });
+      }
+      if (currentPickupPlayerCount > updatedPickupMaxPlayers) {
+        return res.status(409).json({ error: 'Pickup capacity cannot be lower than the number of registered players.' });
+      }
+      for (const [label, cap, positionCount] of [
+        ['Goalkeeper', updatedPickupGoalkeeperCap, pickupPositionCount(league.id, 'GK')],
+        ['Outfield', updatedPickupOutfieldCap, pickupPositionCount(league.id, 'DEF')],
+      ] as const) {
+        if (cap !== null && (!Number.isInteger(cap) || cap < 0 || cap > updatedPickupMaxPlayers)) {
+          return res.status(400).json({ error: `${label} cap must be between 0 and the pickup player capacity, or left blank.` });
+        }
+        if (cap !== null && positionCount > cap) {
+          return res.status(409).json({ error: `${label} cap cannot be lower than the number of registered ${label.toLowerCase()} players.` });
+        }
+      }
     }
     if (
       body.maxTeams !== undefined &&
@@ -5074,6 +5328,17 @@ export async function createApp() {
       knockoutTeamCount: updatedKnockoutTeamCount,
       rosterMaxCap: updatedRosterMax,
       minPlayersToConfirm: Math.min(updatedRosterMax, Math.max(1, requestedMinimum)),
+      ...(updatedEventFormat === 'pickup-soccer'
+        ? {
+            maxPlayers: updatedPickupMaxPlayers,
+            pickupGoalkeeperCap: updatedPickupGoalkeeperCap,
+            pickupOutfieldCap: updatedPickupOutfieldCap,
+          }
+        : {
+            maxPlayers: undefined,
+            pickupGoalkeeperCap: undefined,
+            pickupOutfieldCap: undefined,
+          }),
       ...(body.managedByBallOut !== undefined || body.hostEmail !== undefined
         ? { managedByBallOut: nextManagedByBallOut, hostEmail }
         : {}),
@@ -5182,7 +5447,13 @@ export async function createApp() {
       previousStatus !== 'LIVE' && league.status === 'LIVE'
         ? await notifyWaitlistForLeague(league, 'started')
         : undefined;
-    res.json({ db, waitlistNotification });
+    const capacityWaitlistNotification =
+      (league.tournamentEventFormat === 'pickup-soccer'
+        ? (league.maxPlayers ?? 14) > (previousMaxPlayers ?? 14)
+        : league.maxTeams > previousMaxTeams)
+        ? await notifyCapacityWaitlistForLeague(league)
+        : undefined;
+    res.json({ db, waitlistNotification, capacityWaitlistNotification });
   });
 
   app.delete('/api/leagues/:id', async (req, res) => {
@@ -5330,6 +5601,7 @@ export async function createApp() {
       if (
         existing.id === excludingMatchId ||
         existing.status !== 'Scheduled' ||
+        existing.scheduleAlertStatus === 'Cancelled' ||
         existing.scheduledDate !== candidate.scheduledDate ||
         existing.fieldNumber.trim().toLowerCase() !== candidate.fieldNumber.trim().toLowerCase()
       ) {
@@ -5373,6 +5645,127 @@ export async function createApp() {
     Object.assign(match, req.body);
     saveDatabase(db);
     res.json(db);
+  });
+
+  app.post('/api/admin/matches/:id/schedule-alert', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Administrator access is required to send match alerts.' });
+    }
+
+    const match = db.matches.find((entry) => entry.id === req.params.id);
+    if (!match) return res.status(404).json({ error: 'Match not found.' });
+    if (match.status !== 'Scheduled' || match.scheduleAlertStatus === 'Cancelled') {
+      return res.status(409).json({ error: 'Only scheduled matches can be cancelled or delayed.' });
+    }
+    const action = req.body?.action as 'Cancelled' | 'Delayed' | undefined;
+    const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
+    if (action !== 'Cancelled' && action !== 'Delayed') {
+      return res.status(400).json({ error: 'Choose whether to cancel or delay the match.' });
+    }
+    if (!message || message.length > 500) {
+      return res.status(400).json({ error: 'Enter an alert message of 1 to 500 characters.' });
+    }
+
+    const updatedMatch = { ...match };
+    if (action === 'Delayed') {
+      const scheduledDate = req.body?.scheduledDate;
+      const scheduledTime = req.body?.scheduledTime;
+      const parsedScheduleDate =
+        typeof scheduledDate === 'string' ? new Date(`${scheduledDate}T00:00:00Z`) : undefined;
+      if (
+        typeof scheduledDate !== 'string' ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(scheduledDate) ||
+        !parsedScheduleDate ||
+        Number.isNaN(parsedScheduleDate.getTime()) ||
+        parsedScheduleDate.toISOString().slice(0, 10) !== scheduledDate ||
+        typeof scheduledTime !== 'string' ||
+        parseScheduledMinutes(scheduledTime) === null
+      ) {
+        return res.status(400).json({ error: 'Enter the new match date and kickoff time.' });
+      }
+      updatedMatch.scheduledDate = scheduledDate;
+      updatedMatch.scheduledTime = scheduledTime;
+      if (typeof req.body?.fieldNumber === 'string' && req.body.fieldNumber.trim()) {
+        updatedMatch.fieldNumber = req.body.fieldNumber.trim().slice(0, 60);
+      }
+      const conflict = findVenueFieldConflict(updatedMatch, match.id);
+      if (conflict) {
+        return res.status(409).json({
+          error: `That field is already booked for ${conflict.homeTeamName} vs ${conflict.awayTeamName} during this time.`,
+        });
+      }
+    }
+
+    const teamIds = new Set([match.homeTeamId, match.awayTeamId]);
+    const recipients = Array.from(
+      new Set(
+        db.players
+          .filter(
+            (player) =>
+              teamIds.has(player.teamId) &&
+              player.email.trim() &&
+              (!player.registrationStatus || player.registrationStatus === 'Complete')
+          )
+          .map((player) => player.email.trim().toLowerCase())
+      )
+    );
+    if (recipients.length > 0 && !isSmtpConfigured()) {
+      return res.status(503).json({
+        error: 'SMTP email is not configured. The schedule was not changed and no alert was sent.',
+      });
+    }
+
+    Object.assign(match, {
+      ...(action === 'Delayed'
+        ? {
+            scheduledDate: updatedMatch.scheduledDate,
+            scheduledTime: updatedMatch.scheduledTime,
+            fieldNumber: updatedMatch.fieldNumber,
+          }
+        : {}),
+      scheduleAlertStatus: action,
+      scheduleAlertMessage: message,
+      scheduleAlertUpdatedAt: new Date().toISOString(),
+    });
+    saveDatabase(db);
+
+    const subject =
+      action === 'Cancelled'
+        ? `Match cancelled: ${match.homeTeamName} vs ${match.awayTeamName}`
+        : `Match delayed: ${match.homeTeamName} vs ${match.awayTeamName}`;
+    const scheduleDetails =
+      action === 'Delayed'
+        ? `<p>New schedule: <strong>${escapeHtml(match.scheduledDate)} at ${escapeHtml(match.scheduledTime)}</strong>, ${escapeHtml(match.fieldNumber)}.</p>`
+        : '<p>This match will not be played at its scheduled time.</p><p>Payment refunds are handled manually by the administrator.</p>';
+    let delivered = 0;
+    const failed: string[] = [];
+    for (const to of recipients) {
+      try {
+        await sendAppEmail({
+          to,
+          subject,
+          html: `<p>Important update for <strong>${escapeHtml(match.homeTeamName)} vs ${escapeHtml(match.awayTeamName)}</strong>.</p><p>${escapeHtml(message)}</p>${scheduleDetails}`,
+        });
+        delivered += 1;
+      } catch (error) {
+        console.error(`Match schedule alert failed for ${match.id} to ${to}.`, error);
+        failed.push(to);
+      }
+    }
+    const notification =
+      failed.length === 0
+        ? { delivered, failed: 0 }
+        : { delivered, failed: failed.length, failedRecipients: failed };
+    if (failed.length > 0) {
+      return res.status(502).json({
+        db,
+        notification,
+        error: `Schedule updated, but email delivery failed for ${failed.length} recipient(s).`,
+      });
+    }
+    return res.json({ db, notification });
   });
 
   app.patch('/api/teams/:id', (req, res) => {
@@ -5805,11 +6198,12 @@ export async function createApp() {
 
   // Early-Bird Waitlist
   app.post('/api/waitlist', (req, res) => {
-    const { leagueId, name, email, entryType } = req.body as {
+    const { leagueId, name, email, entryType, position } = req.body as {
       leagueId?: string;
       name?: string;
       email?: string;
       entryType?: 'Team Captain' | 'Solo Player';
+      position?: Player['position'];
     };
     if (
       typeof name !== 'string' ||
@@ -5817,7 +6211,8 @@ export async function createApp() {
       typeof email !== 'string' ||
       !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ||
       (leagueId !== undefined && typeof leagueId !== 'string') ||
-      (entryType !== undefined && entryType !== 'Team Captain' && entryType !== 'Solo Player')
+      (entryType !== undefined && entryType !== 'Team Captain' && entryType !== 'Solo Player') ||
+      (position !== undefined && !['GK', 'DEF', 'MID', 'FWD'].includes(position))
     ) {
       return res.status(400).json({ error: 'Enter your name, a valid email address, and a valid waitlist type.' });
     }
@@ -5833,16 +6228,61 @@ export async function createApp() {
     ) {
       return res.status(409).json({ error: 'This event waitlist is open to free agents only.' });
     }
+    const normalizedEmail = email.trim().toLowerCase();
+    if (
+      targetLeague &&
+      db.players.some(
+        (player) =>
+          player.leagueId === targetLeague.id &&
+          !player.registrationCancelledAt &&
+          !db.teams.find((team) => team.id === player.teamId)?.registrationUnavailable &&
+          player.email.trim().toLowerCase() === normalizedEmail
+      )
+    ) {
+      return res.status(409).json({ error: 'You are already registered for this competition.' });
+    }
+    const waitlistEntryType: WaitlistEntry['entryType'] =
+      targetLeague?.tournamentEventFormat === 'pickup-soccer' ? 'Solo Player' : entryType || 'Solo Player';
+    const waitlistPosition =
+      targetLeague?.tournamentEventFormat === 'pickup-soccer'
+        ? position || 'MID'
+        : undefined;
+    const hasCapacityWaitlist = Boolean(
+      targetLeague &&
+        (targetLeague.tournamentEventFormat === 'pickup-soccer'
+          ? pickupCapacityReached(targetLeague, waitlistPosition)
+          : teamCapacityCount(targetLeague.id) >= Math.max(0, targetLeague.maxTeams))
+    );
+    if (
+      db.waitlist.some(
+        (entry) =>
+          entry.leagueId === (targetLeague?.id || '') &&
+          entry.email.trim().toLowerCase() === normalizedEmail &&
+          entry.kind === (hasCapacityWaitlist ? 'capacity' : 'interest') &&
+          entry.status !== 'registered'
+      )
+    ) {
+      return res.status(409).json({ error: 'This email is already on the waitlist for this competition.' });
+    }
     db.waitlist.unshift({
       id: uid('wl'),
-      leagueId: leagueId || '',
+      leagueId: targetLeague?.id || '',
       name: name.trim(),
-      email: email.trim().toLowerCase(),
-      entryType: entryType || 'Solo Player',
+      email: normalizedEmail,
+      entryType: waitlistEntryType,
+      kind: hasCapacityWaitlist ? 'capacity' : 'interest',
+      status: hasCapacityWaitlist ? 'waiting' : undefined,
+      position: waitlistPosition,
       createdAt: new Date().toISOString(),
     });
     saveDatabase(db);
-    res.json(db);
+    res.json({
+      db,
+      waitlist: {
+        kind: hasCapacityWaitlist ? 'capacity' : 'interest',
+        entryType: waitlistEntryType,
+      },
+    });
   });
 
   app.post('/api/register/team', async (req, res) => {
@@ -5891,6 +6331,8 @@ export async function createApp() {
     const existingRegistration = db.players.find(
       (player) =>
         player.leagueId === league.id &&
+        !player.registrationCancelledAt &&
+        !db.teams.find((team) => team.id === player.teamId)?.registrationUnavailable &&
         player.email.trim().toLowerCase() === identity.email
     );
     if (existingRegistration) {
@@ -5955,6 +6397,8 @@ export async function createApp() {
         db.players.some(
           (player) =>
             player.leagueId === league.id &&
+            !player.registrationCancelledAt &&
+            !db.teams.find((entry) => entry.id === player.teamId)?.registrationUnavailable &&
             player.email.trim().toLowerCase() === invite.email
         )
       )
@@ -5974,6 +6418,7 @@ export async function createApp() {
       }[competitionCategory(league)];
       return res.status(409).json({
         error: `This ${categoryLabel} is no longer available. Please choose another ${categoryLabel}.`,
+        canJoinWaitlist: true,
       });
     }
 
@@ -6313,6 +6758,9 @@ export async function createApp() {
       (t) => t.splitPayCode.toLowerCase() === splitPayCode.trim().toLowerCase()
     );
     if (!team) return res.status(404).json({ error: 'Split-pay team code not found' });
+    if (team.registrationUnavailable) {
+      return res.status(409).json({ error: 'This team registration is no longer available.' });
+    }
     const league = db.leagues.find((l) => l.id === team.leagueId);
     if (!league) return res.status(404).json({ error: 'League not found' });
     if (league.registrationAudience === 'free-agents-only') {
@@ -6336,6 +6784,8 @@ export async function createApp() {
     if (db.players.some(
       (player) =>
         player.leagueId === league.id &&
+        !player.registrationCancelledAt &&
+        !db.teams.find((team) => team.id === player.teamId)?.registrationUnavailable &&
         player.email.trim().toLowerCase() === identity.email
     )) {
       return res.status(409).json({ error: 'You are already registered for this competition. Use your existing player profile.' });
@@ -6559,6 +7009,8 @@ export async function createApp() {
     const existingPlayer = db.players.find(
       (entry) =>
         entry.leagueId === league.id &&
+        !entry.registrationCancelledAt &&
+        !db.teams.find((team) => team.id === entry.teamId)?.registrationUnavailable &&
         entry.email.trim().toLowerCase() === identity.email
     );
     if (existingPlayer) {
@@ -6594,8 +7046,18 @@ export async function createApp() {
       }
     }
 
+    if (
+      league.tournamentEventFormat === 'pickup-soccer' &&
+      pickupCapacityReached(league, position || 'MID')
+    ) {
+      return res.status(409).json({
+        error: 'This pickup session has reached the player or position limit.',
+        canJoinWaitlist: true,
+      });
+    }
+
     let houseTeam = db.teams.find((t) => {
-      if (t.leagueId !== leagueId || t.stripeCustomerId) return false;
+      if (t.leagueId !== leagueId || t.stripeCustomerId || t.registrationUnavailable) return false;
       const squad = db.players.filter((p) => p.teamId === t.id);
       const ev = evaluateTeamRosterAddition(
         t,
@@ -7005,6 +7467,9 @@ export async function createApp() {
     if (!identity) return;
     const team = db.teams.find((t) => t.id === req.params.id);
     if (!team) return res.status(404).json({ error: 'Team not found' });
+    if (team.registrationUnavailable) {
+      return res.status(409).json({ error: 'This team registration is no longer available.' });
+    }
     if (team.stripeCustomerId || team.registrationPaymentsRequireStripe) {
       return res.status(409).json({ error: 'This team accepts new players through paid email invitations.' });
     }
@@ -7244,8 +7709,12 @@ export async function createApp() {
     }
 
     setTeamConfirmation(team, league);
+    const capacityWaitlistNotification =
+      league.tournamentEventFormat === 'pickup-soccer'
+        ? await notifyCapacityWaitlistForLeague(league, target.position)
+        : 'none';
     saveDatabase(db);
-    res.json({ db, promotedName, opening });
+    res.json({ db, promotedName, opening, capacityWaitlistNotification });
   });
 
   app.post('/api/roster-openings/:id/join', async (req, res) => {
@@ -7557,6 +8026,9 @@ export async function createApp() {
     const team = db.teams.find((entry) => entry.id === req.params.id);
     const league = db.leagues.find((entry) => entry.id === team?.leagueId);
     if (!team || !league) return res.status(404).json({ error: 'Team or league not found.' });
+    if (team.registrationUnavailable) {
+      return res.status(409).json({ error: 'This team registration is no longer available.' });
+    }
     if (team.stripeCustomerId) {
       const identity = await verifiedIdentity(req, res);
       if (!identity) return;
@@ -7703,6 +8175,9 @@ export async function createApp() {
     const team = db.teams.find((t) => t.id === req.params.id);
     const league = db.leagues.find((l) => l.id === team?.leagueId);
     if (!team || !league) return res.status(404).json({ error: 'Team or league not found' });
+    if (team.registrationUnavailable) {
+      return res.status(409).json({ error: 'This team registration is no longer available.' });
+    }
     if (team.stripeCustomerId) {
       return res.status(403).json({ error: 'Use the paid roster invitation flow for this team.' });
     }
@@ -8637,6 +9112,7 @@ export async function createApp() {
       team.leagueId !== leagueId ||
       match.leagueId !== leagueId ||
       match.status !== 'Scheduled' ||
+      match.scheduleAlertStatus === 'Cancelled' ||
       (match.homeTeamId !== teamId && match.awayTeamId !== teamId) ||
       !requester
     ) {
@@ -8716,6 +9192,7 @@ export async function createApp() {
       !match ||
       !team ||
       match.status !== 'Scheduled' ||
+      match.scheduleAlertStatus === 'Cancelled' ||
       (match.stage !== 'Regular' && match.stage !== 'Group') ||
       (match.homeTeamId !== sub.teamId && match.awayTeamId !== sub.teamId) ||
       league.isPlayoffsActive
@@ -9093,6 +9570,7 @@ export async function createApp() {
     if (
       !match ||
       match.status !== 'Scheduled' ||
+      match.scheduleAlertStatus === 'Cancelled' ||
       (match.homeTeamId !== teamId && match.awayTeamId !== teamId) ||
       !player ||
       player.teamId !== teamId
@@ -9219,7 +9697,7 @@ export async function createApp() {
 
   app.post('/api/matches/:id/hype', (req, res) => {
     const match = db.matches.find((entry) => entry.id === req.params.id);
-    if (!match || match.status !== 'Scheduled') {
+    if (!match || match.status !== 'Scheduled' || match.scheduleAlertStatus === 'Cancelled') {
       return res.status(400).json({ error: 'Hype taps are available for scheduled matches.' });
     }
     match.hypeCount = (match.hypeCount || 0) + 1;
@@ -9927,6 +10405,9 @@ export async function createApp() {
       (entry) => entry.id === req.params.matchId && entry.leagueId === manager.leagueId
     );
     if (!match) return res.status(404).json({ error: 'Match not found in your assigned league.' });
+    if (match.scheduleAlertStatus === 'Cancelled') {
+      return res.status(409).json({ error: 'This match was cancelled and cannot receive a score.' });
+    }
     if (match.homeTeamId.startsWith('pending:') || match.awayTeamId.startsWith('pending:')) {
       return res.status(409).json({ error: 'Both teams must be determined before entering a score.' });
     }
@@ -10097,6 +10578,9 @@ export async function createApp() {
   app.post('/api/matches/:id/submit-result', async (req, res) => {
     const match = db.matches.find((m) => m.id === req.params.id);
     if (!match) return res.status(404).json({ error: 'Match not found' });
+    if (match.scheduleAlertStatus === 'Cancelled') {
+      return res.status(409).json({ error: 'This match was cancelled and cannot receive a score.' });
+    }
     if (match.homeTeamId.startsWith('pending:') || match.awayTeamId.startsWith('pending:')) {
       return res.status(409).json({ error: 'Both teams must be determined before this knockout match can be scored.' });
     }
@@ -10135,6 +10619,9 @@ export async function createApp() {
   app.post('/api/matches/:id/propose-result', async (req, res) => {
     const match = db.matches.find((entry) => entry.id === req.params.id);
     if (!match) return res.status(404).json({ error: 'Match not found.' });
+    if (match.scheduleAlertStatus === 'Cancelled') {
+      return res.status(409).json({ error: 'This match was cancelled and cannot receive a score.' });
+    }
     if (match.status === 'Final') {
       return res.status(409).json({ error: 'This match already has a final score.' });
     }
@@ -10182,6 +10669,9 @@ export async function createApp() {
   app.post('/api/matches/:id/respond-to-result', async (req, res) => {
     const match = db.matches.find((entry) => entry.id === req.params.id);
     if (!match) return res.status(404).json({ error: 'Match not found.' });
+    if (match.scheduleAlertStatus === 'Cancelled') {
+      return res.status(409).json({ error: 'This match was cancelled and cannot receive a score.' });
+    }
     if (match.status === 'Final') {
       return res.status(409).json({ error: 'This match already has a final score.' });
     }

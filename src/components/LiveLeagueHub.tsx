@@ -73,7 +73,12 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
     league?.tournamentEventFormat === 'pickup-soccer' ||
     league?.tournamentEventFormat === 'two-team-event';
   const leagueTeams = useMemo(
-    () => (league ? db.teams.filter((team) => team.leagueId === league.id) : []),
+    () =>
+      league
+        ? db.teams.filter(
+            (team) => team.leagueId === league.id && !team.registrationUnavailable
+          )
+        : [],
     [league, db.teams]
   );
   const currentScheduleTeamId = scheduleTeamId || leagueTeams[0]?.id || '';
@@ -254,7 +259,9 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
     );
   }
 
-  const teamCount = db.teams.filter((t) => t.leagueId === league.id).length;
+  const teamCount = db.teams.filter(
+    (team) => team.leagueId === league.id && !team.registrationUnavailable
+  ).length;
   const prizeInfo = computeDynamicPrizeDisplay(league, teamCount);
   const transferOpen =
     !league.rosterLocked &&
@@ -710,6 +717,7 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {leagueMatches.map((m) => {
+                const matchCancelled = m.scheduleAlertStatus === 'Cancelled';
                 const clock = computeMatchClockBreakdown(
                   m.scheduledTime,
                   m.firstHalfMins ?? 25,
@@ -729,6 +737,7 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
                       <span className="font-semibold text-emerald-400">
                         Week {m.week} · Assigned Field: {m.fieldNumber}
+                        {matchCancelled && <span className="ml-2 text-rose-300">Cancelled</span>}
                       </span>
                       <span className="font-mono-num text-slate-300">
                         {m.scheduledDate} · {clock.kickoff} – {clock.fullTime}
@@ -746,8 +755,14 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
                         {m.awayTeamName}
                       </div>
                     </div>
+                    {m.scheduleAlertStatus && (
+                      <div className="rounded-lg border border-rose-400/20 bg-rose-500/5 px-3 py-2 text-xs text-rose-200">
+                        {m.scheduleAlertStatus === 'Cancelled' ? 'Match cancelled' : 'Match rescheduled'}
+                        {m.scheduleAlertMessage ? `: ${m.scheduleAlertMessage}` : ''}
+                      </div>
+                    )}
 
-                    {acceptedSubs.length > 0 && (
+                    {acceptedSubs.length > 0 && !matchCancelled && (
                       <div className="space-y-2 rounded-lg border border-emerald-400/20 bg-emerald-500/5 p-3">
                         {acceptedSubs.map((request) => (
                           <div key={request.id} className="text-xs">
@@ -765,16 +780,24 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pt-2 border-t border-white/5">
                       <span
                         className={
-                          m.status === 'Final' ? 'text-emerald-400 font-medium' : 'text-amber-400 font-medium'
+                          m.status === 'Final'
+                            ? 'text-emerald-400 font-medium'
+                            : matchCancelled
+                              ? 'text-rose-300 font-medium'
+                              : 'text-amber-400 font-medium'
                         }
                       >
-                        {m.status === 'Final' ? 'Final Score Verified' : 'Scheduled Fixture'}
+                        {m.status === 'Final'
+                          ? 'Final Score Verified'
+                          : matchCancelled
+                            ? 'Cancelled'
+                            : 'Scheduled Fixture'}
                       </span>
                       <span className="font-mono-num text-slate-400">
                         {clock.timelineLabel}
                       </span>
                     </div>
-                    {m.status === 'Scheduled' && !m.scoreProposal && (
+                    {m.status === 'Scheduled' && !matchCancelled && !m.scoreProposal && (
                       <div className="space-y-2 rounded-lg border border-white/10 bg-[#090D12] p-3">
                         {auth.isSignedIn ? (
                           <form
@@ -878,7 +901,7 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
                         )}
                       </div>
                     )}
-                    {m.status === 'Scheduled' && m.scoreProposal && (
+                    {m.status === 'Scheduled' && !matchCancelled && m.scoreProposal && (
                       <div className="space-y-2 rounded-lg border border-amber-400/25 bg-amber-400/5 p-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-xs font-semibold text-amber-200">
@@ -960,7 +983,7 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
                         {scoreFeedback && <p role="status" className="text-xs text-amber-200">{scoreFeedback}</p>}
                       </div>
                     )}
-                    {m.status === 'Scheduled' && (
+                    {m.status === 'Scheduled' && !matchCancelled && (
                       <div className="flex items-center justify-between gap-2">
                         <div className="text-xs text-amber-300">
                           {hypeByMatch[m.id]?.matchOfNight || m.matchOfNight

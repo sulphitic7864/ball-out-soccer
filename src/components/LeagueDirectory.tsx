@@ -67,10 +67,15 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
     () =>
       new Map(
         db.players
-          .filter((player) => player.email.trim().toLowerCase() === normalizedUserEmail)
+          .filter(
+            (player) =>
+              player.email.trim().toLowerCase() === normalizedUserEmail &&
+              !player.registrationCancelledAt &&
+              !db.teams.find((team) => team.id === player.teamId)?.registrationUnavailable
+          )
           .map((player) => [player.leagueId, player])
       ),
-    [db.players, normalizedUserEmail]
+    [db.players, db.teams, normalizedUserEmail]
   );
 
   // Become a Partner form
@@ -131,7 +136,16 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
         const canRegisterTeam =
           lg.status !== 'COMPLETED' &&
           lg.registrationAudience !== 'free-agents-only' &&
-          db.teams.filter((team) => team.leagueId === lg.id).length < lg.maxTeams;
+          db.teams.filter(
+            (team) =>
+              team.leagueId === lg.id &&
+              !team.registrationUnavailable &&
+              !(
+                team.registrationStatus === 'Pending Payment' &&
+                team.captainRegistrationSessionId &&
+                (team.amountPaid || 0) <= 0
+              )
+          ).length < lg.maxTeams;
         const registrationTypeAvailable = registrationFilters.some((registrationType) => {
           if (lg.status === 'COMPLETED') return false;
           if (registrationType === 'team') return canRegisterTeam;
@@ -655,6 +669,26 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
           {filteredLeagues.map((league: League) => {
             const venue = db.venues.find((v) => v.id === league.venueId);
             const userRegistration = userRegistrationsByLeague.get(league.id);
+            const isPickup = league.tournamentEventFormat === 'pickup-soccer';
+            const activeTeamCount = db.teams.filter(
+              (team) =>
+                team.leagueId === league.id &&
+                !team.registrationUnavailable &&
+                !(
+                  team.registrationStatus === 'Pending Payment' &&
+                  team.captainRegistrationSessionId &&
+                  (team.amountPaid || 0) <= 0
+                )
+            ).length;
+            const playerCount = db.players.filter(
+              (player) =>
+                player.leagueId === league.id &&
+                !player.registrationCancelledAt &&
+                !db.teams.find((team) => team.id === player.teamId)?.registrationUnavailable
+            ).length;
+            const capacityReached = isPickup
+              ? playerCount >= (league.maxPlayers ?? 14)
+              : activeTeamCount >= league.maxTeams;
             const registrationComplete =
               userRegistration?.registrationStatus === 'Complete' && userRegistration.waiverSigned;
 
@@ -759,9 +793,11 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
                       onClick={() =>
                         userRegistration
                           ? onOpenAccount()
+                          : capacityReached
+                            ? onRegisterLeague(league.id, 'waitlist')
                           : onRegisterLeague(
                               league.id,
-                              league.tournamentEventFormat === 'pickup-soccer' ? 'solo' : 'team'
+                              isPickup ? 'solo' : 'team'
                             )
                       }
                       style={{ backgroundColor: db.brand.primaryColor }}
@@ -771,13 +807,15 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
                         ? registrationComplete
                           ? 'Already in league · View schedule'
                           : 'Registration in progress · View account'
-                        : league.tournamentEventFormat === 'pickup-soccer'
+                        : capacityReached
+                          ? 'Join Waitlist'
+                          : isPickup
                           ? 'Join Pickup'
                           : league.tournamentEventFormat === 'two-team-event'
                             ? 'Join Event'
                             : 'Register'}
                     </button>
-                    {!userRegistration && (
+                    {!userRegistration && !capacityReached && (
                       <button
                         type="button"
                         onClick={() => onRegisterLeague(league.id, 'waitlist')}

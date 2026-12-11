@@ -491,15 +491,21 @@ export const LeagueManagerPortal: React.FC<LeagueManagerPortalProps> = ({ onData
                   <div>
                     <p className="text-sm font-semibold text-white">{match.homeTeamName} <span className="text-slate-500">vs</span> {match.awayTeamName}</p>
                     <p className="mt-1 text-xs text-slate-400">{match.scheduledDate} · {match.scheduledTime} · {match.fieldNumber}</p>
+                    {match.scheduleAlertStatus && (
+                      <p className="mt-1 text-xs text-rose-300">
+                        {match.scheduleAlertStatus === 'Cancelled' ? 'Match cancelled' : 'Match rescheduled'}
+                        {match.scheduleAlertMessage ? `: ${match.scheduleAlertMessage}` : ''}
+                      </p>
+                    )}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <input aria-label={`${match.homeTeamName} score`} type="number" min={0} max={99} value={draft.home} onChange={(event) => setScoreDrafts((current) => ({ ...current, [match.id]: { ...draft, home: event.target.value } }))} className="w-16 rounded-lg border border-white/15 bg-[#090D12] px-2 py-2 text-center text-sm text-white" />
+                    <input disabled={match.scheduleAlertStatus === 'Cancelled'} aria-label={`${match.homeTeamName} score`} type="number" min={0} max={99} value={draft.home} onChange={(event) => setScoreDrafts((current) => ({ ...current, [match.id]: { ...draft, home: event.target.value } }))} className="w-16 rounded-lg border border-white/15 bg-[#090D12] px-2 py-2 text-center text-sm text-white disabled:opacity-40" />
                     <span className="text-slate-500">–</span>
-                    <input aria-label={`${match.awayTeamName} score`} type="number" min={0} max={99} value={draft.away} onChange={(event) => setScoreDrafts((current) => ({ ...current, [match.id]: { ...draft, away: event.target.value } }))} className="w-16 rounded-lg border border-white/15 bg-[#090D12] px-2 py-2 text-center text-sm text-white" />
-                    <button type="button" disabled={workingId !== '' || draft.home === '' || draft.away === ''} onClick={() => void saveScore(match)} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-emerald-500 px-3 text-xs font-bold text-slate-950 disabled:opacity-50">
+                    <input disabled={match.scheduleAlertStatus === 'Cancelled'} aria-label={`${match.awayTeamName} score`} type="number" min={0} max={99} value={draft.away} onChange={(event) => setScoreDrafts((current) => ({ ...current, [match.id]: { ...draft, away: event.target.value } }))} className="w-16 rounded-lg border border-white/15 bg-[#090D12] px-2 py-2 text-center text-sm text-white disabled:opacity-40" />
+                    <button type="button" disabled={match.scheduleAlertStatus === 'Cancelled' || workingId !== '' || draft.home === '' || draft.away === ''} onClick={() => void saveScore(match)} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-emerald-500 px-3 text-xs font-bold text-slate-950 disabled:opacity-50">
                       <Save className="h-3.5 w-3.5" aria-hidden="true" /> {workingId === match.id ? 'Saving…' : match.status === 'Final' ? 'Update score' : 'Save score'}
                     </button>
-                    {match.status === 'Scheduled' && parseKickoff(match.scheduledDate, match.scheduledTime) && (
+                    {match.status === 'Scheduled' && match.scheduleAlertStatus !== 'Cancelled' && parseKickoff(match.scheduledDate, match.scheduledTime) && (
                       <button type="button" onClick={() => downloadCalendarEvent(match, portal.league.gameDurationMins || 55)} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-white/15 px-3 text-xs font-semibold text-slate-200">
                         <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" /> Add to calendar
                       </button>

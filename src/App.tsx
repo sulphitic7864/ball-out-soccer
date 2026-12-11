@@ -241,6 +241,7 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     const joinCode = params.get('join');
     const registrationLeagueId = params.get('register');
+    const registrationMode = params.get('mode');
     void fetchState().then((loadedDb) => {
       if (!loadedDb || (!joinCode && !registrationLeagueId)) return;
       const splitTeam = joinCode
@@ -254,6 +255,8 @@ export default function App() {
       const existingRegistration = loadedDb.players.find(
         (player) =>
           player.leagueId === targetLeagueId &&
+          !player.registrationCancelledAt &&
+          !loadedDb.teams.find((team) => team.id === player.teamId)?.registrationUnavailable &&
           player.email.trim().toLowerCase() === accountEmail
       );
       if (existingRegistration) {
@@ -266,7 +269,7 @@ export default function App() {
         setRegModalOpen(true);
       } else if (registrationLeagueId) {
         setRegLeagueId(registrationLeagueId);
-        setRegMode('team');
+        setRegMode(registrationMode === 'solo' ? 'solo' : 'team');
         setRegModalOpen(true);
       }
     });
