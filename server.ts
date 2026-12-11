@@ -1005,7 +1005,7 @@ export async function createApp() {
         accountEmail: player.email.trim().toLowerCase(),
         accountId,
       },
-      success_url: `${appBaseUrl()}/programs?registrationPayment=success`,
+      success_url: `${appBaseUrl()}/programs?registrationPayment=success&registrationPlayerId=${encodeURIComponent(player.id)}`,
       cancel_url: `${appBaseUrl()}/programs?registrationPayment=cancelled`,
     });
     if (!session.url) throw new Error('Stripe did not return a registration payment URL.');
@@ -6095,8 +6095,27 @@ export async function createApp() {
           ? 'complete'
           : 'pending',
       competitionName: league.name,
+      leagueId: league.id,
       category,
       alternatives,
+    });
+  });
+
+  app.get('/api/register/player-status/:playerId', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const player = db.players.find((entry) => entry.id === req.params.playerId);
+    if (!player || player.email.trim().toLowerCase() !== identity.email) {
+      return res.status(404).json({ error: 'Registration not found.' });
+    }
+    const league = db.leagues.find((entry) => entry.id === player.leagueId);
+    if (!league) return res.status(404).json({ error: 'Registration not found.' });
+    return res.json({
+      status: player.registrationStatus === 'Complete' ? 'complete' : 'pending',
+      competitionName: league.name,
+      leagueId: league.id,
+      category: competitionCategory(league),
+      alternatives: [],
     });
   });
 

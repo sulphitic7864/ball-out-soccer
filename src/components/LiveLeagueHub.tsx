@@ -101,6 +101,23 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
         : undefined,
     [auth.isSignedIn, auth.emailVerified, accountEmail, db.players]
   );
+  const currentLeaguePlayer = useMemo(
+    () =>
+      auth.isSignedIn && auth.emailVerified && accountEmail && league
+        ? db.players
+            .filter(
+              (player) =>
+                player.leagueId === league.id &&
+                player.email.trim().toLowerCase() === accountEmail
+            )
+            .sort((a, b) =>
+              (b.registrationCompletedAt || b.joinedTeamAt).localeCompare(
+                a.registrationCompletedAt || a.joinedTeamAt
+              )
+            )[0]
+        : undefined,
+    [auth.isSignedIn, auth.emailVerified, accountEmail, db.players, league]
+  );
   const standingsRows = useMemo<{ row: StandingRow; isOpenSlot: boolean }[]>(() => {
     if (!league) return [];
     const rows = standings.map((row) => ({ row, isOpenSlot: false }));
@@ -131,15 +148,16 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
     }
     return rows;
   }, [league, standings]);
-  const paidPlayerTeam =
-    paidPlayer?.leagueId === league?.id
-      ? db.teams.find((team) => team.id === paidPlayer.teamId)
-      : undefined;
-  const paidPlayerStanding = paidPlayerTeam
-    ? standings.find((row) => row.teamId === paidPlayerTeam.id)
+  const currentLeaguePlayerTeam = currentLeaguePlayer
+    ? db.teams.find((team) => team.id === currentLeaguePlayer.teamId)
+    : undefined;
+  const paidPlayerStanding =
+    currentLeaguePlayer?.registrationStatus === 'Complete' && currentLeaguePlayerTeam
+    ? standings.find((row) => row.teamId === currentLeaguePlayerTeam?.id)
     : undefined;
   useEffect(() => {
     if (!auth.isLoaded) return;
+    if (currentLeaguePlayer) return;
     if (!paidPlayer) {
       autoSelectedMembershipRef.current = '';
       return;
@@ -345,6 +363,34 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
         </div>
       </div>
 
+      {currentLeaguePlayer && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`rounded-xl border px-4 py-3 text-sm ${
+            currentLeaguePlayer.registrationStatus === 'Complete'
+              ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-100'
+              : 'border-amber-400/30 bg-amber-500/10 text-amber-100'
+          }`}
+        >
+          <span className="font-semibold">
+            {currentLeaguePlayer.registrationStatus === 'Complete'
+              ? `You’re registered for ${league.name}`
+              : `Registration for ${league.name} is pending payment`}
+          </span>
+          <span className="ml-2 text-xs opacity-80">
+            {currentLeaguePlayerTeam
+              ? `Player: ${currentLeaguePlayer.name} · Team: ${currentLeaguePlayerTeam.name}`
+              : `Player: ${currentLeaguePlayer.name}`}
+          </span>
+          {currentLeaguePlayer.registrationStatus !== 'Complete' && (
+            <span className="mt-1 block text-xs opacity-80">
+              Complete your payment to confirm registration.
+            </span>
+          )}
+        </div>
+      )}
+
       {/* Pre-Season 0-0-0 Testing Preview Callout */}
       {isTestingPreview && (
         <div className="rounded-xl border border-amber-400/30 bg-amber-400/10 px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
@@ -370,10 +416,12 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
               </div>
               <p className="mt-1 text-xs text-slate-400">
                 Official ranks update from finalized results. Open slots reflect the team capacity configured in Admin.
-                {paidPlayer?.leagueId === league.id
-                  ? paidPlayerStanding
-                    ? ` Your team, ${paidPlayerTeam?.name}, is ranked #${paidPlayerStanding.rank}.`
-                    : ` Your registration is linked to ${league.name}; its official rank appears when your team is confirmed.`
+                {currentLeaguePlayer
+                  ? currentLeaguePlayer.registrationStatus !== 'Complete'
+                    ? ` Your registration for ${league.name} is pending payment.`
+                    : paidPlayerStanding
+                      ? ` Your team, ${currentLeaguePlayerTeam?.name}, is ranked #${paidPlayerStanding.rank}.`
+                      : ` Your registration is linked to ${league.name}; its official rank appears when your team is confirmed.`
                   : ''}
               </p>
             </div>
@@ -427,7 +475,9 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
                 <tbody className="divide-y divide-white/5 text-sm">
                   {standingsRows.map(({ row, isOpenSlot }) => {
                     const chemistry = chemistryByTeam.get(row.teamId);
-                    const isUserTeam = row.teamId === paidPlayerTeam?.id;
+                    const isUserTeam =
+                      currentLeaguePlayer?.registrationStatus === 'Complete' &&
+                      row.teamId === currentLeaguePlayerTeam?.id;
                     return (
                     <tr
                       key={row.teamId}

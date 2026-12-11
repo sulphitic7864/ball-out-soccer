@@ -18,6 +18,7 @@ interface RegistrationModalProps {
   initialSplitCode?: string;
   onDatabaseUpdate: (db: LeagueDatabase) => void;
   onGoToClubhouse: (teamId: string) => void;
+  onGoToHub: (leagueId: string) => void;
 }
 
 function formatMoney(amount: number): string {
@@ -48,6 +49,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   initialSplitCode = '',
   onDatabaseUpdate,
   onGoToClubhouse,
+  onGoToHub,
 }) => {
   const auth = useAppAuth();
   const [mode, setMode] = useState<'team' | 'split' | 'solo' | 'waitlist'>(initialMode);
@@ -891,6 +893,18 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center justify-end gap-3">
+              {mode !== 'waitlist' && activeTargetLeague && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onGoToHub(activeTargetLeague.id);
+                    onClose();
+                  }}
+                  className="min-h-[42px] rounded-lg border border-emerald-400/40 px-4 py-2 text-sm font-semibold text-emerald-300 hover:bg-emerald-500/10 cursor-pointer"
+                >
+                  View {activeTargetLeague.name} Hub
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onClose}

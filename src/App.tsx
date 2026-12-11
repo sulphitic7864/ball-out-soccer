@@ -89,6 +89,7 @@ export default function App() {
   const [registrationPaymentNotice, setRegistrationPaymentNotice] = useState<{
     status: 'pending' | 'complete' | 'unavailable';
     competitionName: string;
+    leagueId?: string;
     category: string;
     alternatives: Array<{ id: string; name: string; href: string }>;
   } | null>(null);
@@ -246,7 +247,8 @@ export default function App() {
 
   useEffect(() => {
     const teamId = new URLSearchParams(window.location.search).get('registrationTeamId');
-    if (!teamId || !auth.isSignedIn) return;
+    const playerId = new URLSearchParams(window.location.search).get('registrationPlayerId');
+    if ((!teamId && !playerId) || !auth.isSignedIn) return;
     let active = true;
     let timer: number | undefined;
     let attempts = 0;
@@ -255,7 +257,10 @@ export default function App() {
       try {
         const token = await auth.getToken();
         if (!token || !active) return;
-        const response = await fetch(`/api/register/team-status/${encodeURIComponent(teamId)}`, {
+        const statusPath = teamId
+          ? `/api/register/team-status/${encodeURIComponent(teamId)}`
+          : `/api/register/player-status/${encodeURIComponent(playerId!)}`;
+        const response = await fetch(statusPath, {
           headers: { Authorization: `Bearer ${token}` },
         });
         const data = await response.json();
@@ -271,6 +276,7 @@ export default function App() {
           setRegistrationPaymentNotice({
             status: 'pending',
             competitionName: 'Your registration',
+            leagueId: undefined,
             category: 'competition',
             alternatives: [],
           });
@@ -396,6 +402,19 @@ export default function App() {
               )}
             </div>
           )}
+          {registrationPaymentNotice.leagueId &&
+            registrationPaymentNotice.status !== 'unavailable' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedLeagueId(registrationPaymentNotice.leagueId!);
+                  navigateToTab('hub');
+                }}
+                className="mt-3 min-h-[40px] rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
+              >
+                View {registrationPaymentNotice.competitionName} Hub
+              </button>
+            )}
         </section>
       )}
 
@@ -589,6 +608,10 @@ export default function App() {
         onGoToClubhouse={(teamId) => {
           setSelectedTeamId(teamId);
           navigateToTab('clubhouse');
+        }}
+        onGoToHub={(leagueId) => {
+          setSelectedLeagueId(leagueId);
+          navigateToTab('hub');
         }}
       />
     </div>
