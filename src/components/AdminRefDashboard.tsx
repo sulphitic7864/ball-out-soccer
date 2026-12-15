@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ShieldCheck,
   Lock,
@@ -506,6 +506,8 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const [rosterPlayerPosition, setRosterPlayerPosition] = useState<Player['position']>('MID');
   const [rosterNotice, setRosterNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [removingParticipantId, setRemovingParticipantId] = useState('');
+  const [participantPendingRemoval, setParticipantPendingRemoval] = useState<Player | null>(null);
+  const participantCancelButtonRef = useRef<HTMLButtonElement>(null);
   const [adminTeamLeagueId, setAdminTeamLeagueId] = useState(db.leagues[0]?.id || '');
   const [adminTeamName, setAdminTeamName] = useState('');
   const [adminTeamCaptainName, setAdminTeamCaptainName] = useState('');
@@ -515,6 +517,18 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   );
   const [adminTeamCaptainPosition, setAdminTeamCaptainPosition] =
     useState<Player['position']>('MID');
+
+  useEffect(() => {
+    if (!participantPendingRemoval) return;
+    if (!removingParticipantId) participantCancelButtonRef.current?.focus();
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !removingParticipantId) {
+        setParticipantPendingRemoval(null);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [participantPendingRemoval, removingParticipantId]);
 
   const handleChangeAdminPassword = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -711,11 +725,6 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   };
 
   const handleAdminRemoveParticipant = async (player: Player) => {
-    const confirmed = window.confirm(
-      `Remove ${player.name} from ${rosterManagerLeague?.name || 'this competition'}? This does not automatically refund payments. Historical match records will be retained.`
-    );
-    if (!confirmed) return;
-
     setRemovingParticipantId(player.id);
     setRosterNotice(null);
     try {
@@ -734,6 +743,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Could not remove this participant.');
       onDatabaseUpdate(result.db);
+      setParticipantPendingRemoval(null);
       setRosterNotice({
         type: 'success',
         message: `${player.name} was removed from ${rosterManagerLeague?.name || 'the competition'}.${result.waitlistNotification === 'sent' ? ' The next eligible pickup waitlist player was emailed.' : result.waitlistNotification === 'not-configured' ? ' SMTP is not configured, so no waitlist email was sent.' : result.waitlistNotification === 'failed' ? ' The waitlist email failed; review server logs.' : ''}`,
@@ -5663,7 +5673,10 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                       </div>
                       <button
                         type="button"
-                        onClick={() => void handleAdminRemoveParticipant(player)}
+                        onClick={() => {
+                          setRosterNotice(null);
+                          setParticipantPendingRemoval(player);
+                        }}
                         disabled={removingParticipantId !== ''}
                         aria-label={`Remove ${player.name} from ${rosterManagerLeague.name}`}
                         className="min-h-9 shrink-0 rounded-lg border border-rose-400/25 px-3 py-2 text-xs font-semibold text-rose-200 hover:bg-rose-500/10 disabled:cursor-not-allowed disabled:opacity-50"
@@ -6361,6 +6374,59 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
         </div>
       )}
         </div>
+      {participantPendingRemoval && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <section
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="remove-participant-title"
+            aria-describedby="remove-participant-description"
+            className="w-full max-w-md rounded-2xl border border-white/10 bg-[#111821] p-6 shadow-2xl"
+          >
+            <div className="flex items-start gap-4">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-rose-400/25 bg-rose-500/10 text-rose-300">
+                <AlertTriangle className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <div>
+                <h2 id="remove-participant-title" className="font-display text-xl font-bold text-white">
+                  Delete participant?
+                </h2>
+                <p id="remove-participant-description" className="mt-2 text-sm leading-relaxed text-slate-300">
+                  Are you sure you want to delete <strong className="text-white">{participantPendingRemoval.name}</strong> from the roster for{' '}
+                  <strong className="text-white">{rosterManagerLeague?.name || 'this competition'}</strong>?
+                </p>
+                <p className="mt-2 text-xs leading-relaxed text-slate-400">
+                  This does not automatically refund payments. Historical match records will be retained.
+                </p>
+              </div>
+            </div>
+            {rosterNotice?.type === 'error' && (
+              <p role="alert" className="mt-4 rounded-lg border border-rose-400/20 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                {rosterNotice.message}
+              </p>
+            )}
+            <div className="mt-6 flex justify-end gap-3">
+              <button
+                ref={participantCancelButtonRef}
+                type="button"
+                disabled={removingParticipantId !== ''}
+                onClick={() => setParticipantPendingRemoval(null)}
+                className="min-h-10 rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-white/5 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={removingParticipantId !== ''}
+                onClick={() => void handleAdminRemoveParticipant(participantPendingRemoval)}
+                className="min-h-10 rounded-lg bg-rose-500 px-4 py-2 text-sm font-bold text-white hover:bg-rose-400 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {removingParticipantId === participantPendingRemoval.id ? 'Deleting…' : 'Delete participant'}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
       </div>
     </div>
   );
