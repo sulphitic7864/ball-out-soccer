@@ -75,8 +75,14 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
   const [recruitGenderFilter, setRecruitGenderFilter] = useState<'All' | 'Male' | 'Female'>('All');
   const [recruitPosFilter, setRecruitPosFilter] = useState<'All' | Player['position']>('All');
   const [subMatchId, setSubMatchId] = useState('');
-  const [subPosition, setSubPosition] = useState<Player['position'] | 'ANY'>('ANY');
-  const [subFee, setSubFee] = useState('Free / Covered by Team');
+  const [subPositionCounts, setSubPositionCounts] = useState<Record<Player['position'], number>>({
+    GK: 0,
+    DEF: 0,
+    MID: 0,
+    FWD: 0,
+  });
+  const [subVisibility, setSubVisibility] = useState<'league-only' | 'open-network'>('league-only');
+  const [subFee, setSubFee] = useState<'Free to Sub' | '$10 Drop-In Sub Fee'>('Free to Sub');
   const [subBusy, setSubBusy] = useState(false);
 
   // Locker Room states
@@ -160,7 +166,8 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
               (match) =>
                 match.leagueId === league.id &&
                 match.status === 'Scheduled' &&
-                (match.stage === 'Regular' || match.stage === 'Group') &&
+                (league.blockSubRequestsDuringPlayoffs === false ||
+                  (match.stage === 'Regular' || match.stage === 'Group')) &&
                 (match.homeTeamId === team.id || match.awayTeamId === team.id)
             )
             .sort((a, b) => new Date(a.scheduledDate).getTime() - new Date(b.scheduledDate).getTime())
@@ -176,6 +183,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
 
   useEffect(() => {
     if (team && subTab === 'studio' && !isActingRosterCaptain) setSubTab('locker');
+    if (team && subTab === 'sub-request' && !isActingRosterCaptain) setSubTab('locker');
   }, [isActingRosterCaptain, subTab, team]);
 
   useEffect(() => {
@@ -606,7 +614,13 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
     }
     const match = teamSubMatches.find((entry) => entry.id === subMatchId);
     if (!match) {
-      setStatusFeedback('Choose an upcoming regular-season match before posting a sub request.');
+      setStatusFeedback('Choose an upcoming match before posting a sub request.');
+      return;
+    }
+    const positionsNeeded = (Object.entries(subPositionCounts) as [Player['position'], number][])
+      .flatMap(([position, count]) => Array.from({ length: Math.max(0, Math.floor(count)) }, () => position));
+    if (!positionsNeeded.length || positionsNeeded.length > 10) {
+      setStatusFeedback('Choose between 1 and 10 substitutes and assign each a position.');
       return;
     }
     const token = await auth.getToken();
@@ -629,14 +643,20 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
           matchId: match.id,
           teamId: team.id,
           requestedByPlayerId: actingPlayer.id,
-          positionNeeded: subPosition,
+          positionsNeeded,
+          subVisibility,
           subFee,
         }),
       });
       const data = (await response.json()) as LeagueDatabase & { error?: string };
       if (!response.ok) throw new Error(data.error || 'Could not post the sub request.');
       onDatabaseUpdate(data);
-      setStatusFeedback('Sub request posted. Eligible players can accept it in Community.');
+      setSubPositionCounts({ GK: 0, DEF: 0, MID: 0, FWD: 0 });
+      setStatusFeedback(
+        positionsNeeded.length === 1
+          ? 'Sub request posted. Eligible players can accept it in Community.'
+          : `${positionsNeeded.length} sub requests posted for the selected match.`
+      );
     } catch (error) {
       setStatusFeedback(error instanceof Error ? error.message : 'Could not post the sub request.');
     } finally {
@@ -840,7 +860,9 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
             { id: 'roster' as const, label: 'Team Roster & Fees', icon: <Users className="h-4 w-4" /> },
             { id: 'studio' as const, label: 'Team Studio & QR', icon: <Palette className="h-4 w-4" /> },
           ]
-            .filter((tab) => tab.id !== 'studio' || isActingRosterCaptain)
+            .filter((tab) =>
+              !['studio', 'sub-request'].includes(tab.id) || isActingRosterCaptain
+            )
             .map((tab) => (
             <button
               key={tab.id}
@@ -892,12 +914,12 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
         </div>
       )}
 
-      {subTab === 'sub-request' && (
+      {subTab === 'sub-request' && isActingRosterCaptain && (
         <section className="max-w-3xl rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
           <div className="mb-4">
             <h2 className="font-display text-xl font-bold text-white">Request a Sub</h2>
             <p className="mt-1 text-sm text-slate-400">
-              Post a player opening for an upcoming match. Eligible players can accept it from Community.
+              Choose the positions needed, then decide whether only league players or verified players across Ball Out can apply.
             </p>
             {actingPlayer.registrationStatus !== 'Complete' && (
               <p className="mt-2 text-xs text-amber-300">
@@ -919,34 +941,65 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                   <option key={match.id} value={match.id}>
                     {match.scheduledDate} · {match.homeTeamName} vs {match.awayTeamName}
                   </option>
-                )) : <option value="">No upcoming regular-season matches</option>}
+                )) : <option value="">No upcoming matches permitted by the host settings</option>}
               </select>
             </label>
+            <fieldset className="rounded-xl border border-white/10 p-3">
+              <legend className="px-1 text-xs font-semibold text-slate-300">Subs needed by position</legend>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                {(['GK', 'DEF', 'MID', 'FWD'] as const).map((position) => (
+                  <label key={position} className="text-xs font-semibold text-slate-300">
+                    {position}
+                    <input
+                      type="number"
+                      min="0"
+                      max="10"
+                      value={subPositionCounts[position]}
+                      onChange={(event) => setSubPositionCounts((counts) => ({
+                        ...counts,
+                        [position]: Number(event.target.value),
+                      }))}
+                      className="mt-1.5 block min-h-10 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white"
+                    />
+                  </label>
+                ))}
+              </div>
+            </fieldset>
             <label className="block text-xs font-semibold text-slate-300">
-              Position needed
+              Who can see this request?
               <select
-                value={subPosition}
-                onChange={(event) => setSubPosition(event.target.value as Player['position'] | 'ANY')}
+                value={subVisibility}
+                onChange={(event) => setSubVisibility(event.target.value as typeof subVisibility)}
                 className="mt-1.5 block min-h-11 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white"
               >
-                {(['ANY', 'GK', 'DEF', 'MID', 'FWD'] as const).map((position) => (
-                  <option key={position} value={position}>{position}</option>
-                ))}
+                <option value="league-only">League-only — registered players and free agents in this league</option>
+                <option value="open-network" disabled={!league?.allowCrossLeagueSubs}>
+                  Open Network — verified players across Ball Out{!league?.allowCrossLeagueSubs ? ' (disabled by host)' : ''}
+                </option>
               </select>
             </label>
             <label className="block text-xs font-semibold text-slate-300">
-              Fee or team coverage
-              <input
+              Sub fee
+              <select
                 value={subFee}
-                onChange={(event) => setSubFee(event.target.value)}
-                maxLength={80}
+                onChange={(event) => setSubFee(event.target.value as typeof subFee)}
                 className="mt-1.5 block min-h-11 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white"
-              />
+              >
+                <option value="Free to Sub">Free to Sub</option>
+                <option value="$10 Drop-In Sub Fee">$10 Drop-In Sub Fee</option>
+              </select>
             </label>
             <div className="flex flex-wrap gap-3">
               <button
                 type="submit"
-                disabled={subBusy || !teamSubMatches.length || actingPlayer.registrationStatus !== 'Complete'}
+                disabled={
+                  subBusy ||
+                  !teamSubMatches.length ||
+                  actingPlayer.registrationStatus !== 'Complete' ||
+                  (subVisibility === 'open-network' && !league?.allowCrossLeagueSubs) ||
+                  Object.values(subPositionCounts).reduce((total, count) => total + count, 0) < 1 ||
+                  Object.values(subPositionCounts).reduce((total, count) => total + count, 0) > 10
+                }
                 className="min-h-11 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50 cursor-pointer"
               >
                 {subBusy ? 'Posting…' : 'Post Sub Request'}

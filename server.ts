@@ -17,6 +17,7 @@ import type {
   LeagueDatabase,
   LeagueDivision,
   PublicRosterOpening,
+  SubBoardEntry,
   HostingPlan,
   HostingSubscription,
   Match,
@@ -700,6 +701,82 @@ function scopeLeagueDatabase(
   const matchIds = new Set(matches.map((match) => match.id));
   const privateContactAllowed = (leagueId: string) =>
     ownedLeagueIds.has(leagueId) || Boolean(identity?.role === 'admin');
+  const identityPlayerIds = new Set(
+    source.players
+      .filter(
+        (player) =>
+          identity &&
+          player.email.trim().toLowerCase() === identity.email.trim().toLowerCase() &&
+          !player.registrationCancelledAt
+      )
+      .map((player) => player.id)
+  );
+  const subRequests: SubRequest[] = source.subRequests.flatMap((entry): SubRequest[] => {
+    const requestLeague = source.leagues.find((league) => league.id === entry.leagueId);
+    if (!requestLeague) return [];
+    const isLeagueParticipant = source.players.some(
+      (player) =>
+        player.leagueId === entry.leagueId &&
+        identityPlayerIds.has(player.id) &&
+        !player.registrationCancelledAt
+    );
+    const isLeagueOwner = ownedLeagueIds.has(entry.leagueId);
+    const isCaptain = source.teams.some(
+      (team) => team.id === entry.teamId && identityPlayerIds.has(team.captainId)
+    );
+    const canReviewApplications =
+      isLeagueOwner ||
+      isCaptain;
+    const canSeeLeagueRequest = isLeagueParticipant || isLeagueOwner;
+    const canSeeOpenNetworkRequest =
+      entry.visibility === 'open-network' && requestLeague.allowCrossLeagueSubs === true;
+    if (!canSeeLeagueRequest && !canSeeOpenNetworkRequest) return [];
+
+    const ownApplication = entry.applications?.find(
+      (application) =>
+        application.accountHash === hashAuthValue(identity?.userId || '') ||
+        identityPlayerIds.has(application.playerId)
+    );
+    const visibleApplications = canReviewApplications
+      ? entry.applications
+      : ownApplication
+        ? [ownApplication]
+        : [];
+    const sanitizedApplications = visibleApplications?.map(
+      ({ accountHash: _accountHash, ...application }) => application
+    );
+    if (canSeeLeagueRequest) {
+      return [{
+        ...entry,
+        applications: sanitizedApplications,
+        myApplicationStatus: ownApplication?.status,
+        matchdayPassAvailable:
+          ownApplication?.status === 'Accepted' &&
+          entry.claimedByAccountHash === hashAuthValue(identity?.userId || ''),
+        isCaptain,
+      }];
+    }
+
+    return [{
+      ...entry,
+      fieldLocation: '',
+      applications: sanitizedApplications,
+      claimedByPlayerId:
+        entry.claimedByAccountHash === hashAuthValue(identity?.userId || '')
+          ? entry.claimedByPlayerId
+          : undefined,
+      claimedByName:
+        entry.claimedByAccountHash === hashAuthValue(identity?.userId || '')
+          ? entry.claimedByName
+          : undefined,
+      claimedByAccountHash: undefined,
+      myApplicationStatus: ownApplication?.status,
+      matchdayPassAvailable:
+        ownApplication?.status === 'Accepted' &&
+        entry.claimedByAccountHash === hashAuthValue(identity?.userId || ''),
+      isCaptain: false,
+    }];
+  });
 
   return {
     ...source,
@@ -745,7 +822,7 @@ function scopeLeagueDatabase(
     ),
     opponentMessages: source.opponentMessages.filter((entry) => matchIds.has(entry.matchId)),
     mutedPlayerIds: source.mutedPlayerIds.filter((playerId) => playerIds.has(playerId)),
-    subRequests: source.subRequests.filter((entry) => visibleLeagueIds.has(entry.leagueId)),
+    subRequests,
     motmVotes: source.motmVotes.filter(
       (entry) => teamIds.has(entry.teamId) && matchIds.has(entry.matchId)
     ),
@@ -1210,6 +1287,32 @@ export async function createApp() {
     return Boolean(
       league &&
       (league.visibility !== 'private' || league.allowPublicFreeAgentApplications)
+    );
+  };
+  const isOpenNetworkSubApplication = (req: express.Request): boolean => {
+    const path = apiRequestPath(req);
+    if (req.method !== 'POST' || !/^\/api\/subs\/[^/]+\/apply$/.test(path)) {
+      return false;
+    }
+    const subId = path.split('/')[3];
+    const sub = db.subRequests.find((entry) => entry.id === subId);
+    const league = db.leagues.find((entry) => entry.id === sub?.leagueId);
+    return Boolean(sub?.visibility === 'open-network' && league?.allowCrossLeagueSubs === true);
+  };
+  const isAuthorizedSubMatchdayPass = (
+    req: express.Request,
+    identity: AuthIdentity | null
+  ): boolean => {
+    const path = apiRequestPath(req);
+    if (!identity || req.method !== 'GET' || !/^\/api\/subs\/[^/]+\/matchday-pass$/.test(path)) {
+      return false;
+    }
+    const subId = path.split('/')[3];
+    const sub = db.subRequests.find((entry) => entry.id === subId);
+    return Boolean(
+      sub?.visibility === 'open-network' &&
+      sub.status === 'Claimed' &&
+      sub.claimedByAccountHash === hashAuthValue(identity.userId)
     );
   };
   const isPlatformOwnerRoute = (req: express.Request): boolean => {
@@ -2968,6 +3071,8 @@ export async function createApp() {
           identity?.role !== 'admin' &&
           !isPrivateAccessRequest(req) &&
           !isPublicRosterApplication(req) &&
+          !isOpenNetworkSubApplication(req) &&
+          !isAuthorizedSubMatchdayPass(req, identity) &&
           Array.from(requestLeagueIds(req)).some((leagueId) => !visibleLeagueIds.has(leagueId))
         ) {
           await finishTransaction(false);
@@ -5435,6 +5540,71 @@ export async function createApp() {
     res.json({ openings });
   });
 
+  app.get('/api/sub-board', async (req, res) => {
+    const identity = await optionalIdentity(req);
+    const identityPlayerIds = new Set(
+      identity
+        ? db.players
+            .filter(
+              (player) =>
+                player.email.trim().toLowerCase() === identity.email.trim().toLowerCase() &&
+                !player.registrationCancelledAt
+            )
+            .map((player) => player.id)
+        : []
+    );
+    const accountHash = identity ? hashAuthValue(identity.userId) : '';
+    const requests: SubBoardEntry[] = db.subRequests.flatMap((sub) => {
+      const league = db.leagues.find((entry) => entry.id === sub.leagueId);
+      if (
+        !league ||
+        league.allowCrossLeagueSubs !== true ||
+        sub.visibility !== 'open-network'
+      ) {
+        return [];
+      }
+      const team = db.teams.find((entry) => entry.id === sub.teamId);
+      const isCaptain = Boolean(team && identityPlayerIds.has(team.captainId));
+      const isOwner = Boolean(identity && league.ownerUserId === identity.userId);
+      const ownApplication = sub.applications?.find(
+        (application) =>
+          application.accountHash === accountHash ||
+          identityPlayerIds.has(application.playerId)
+      );
+      if (
+        sub.status !== 'Open' &&
+        !(ownApplication?.status === 'Accepted' && sub.claimedByAccountHash === accountHash)
+      ) {
+        return [];
+      }
+      const canReviewApplications = isCaptain || isOwner || identity?.role === 'admin';
+      const visibleApplications = canReviewApplications
+        ? sub.applications
+        : ownApplication
+          ? [ownApplication]
+          : [];
+      return [{
+        ...sub,
+        fieldLocation: '',
+        applications: visibleApplications?.map(
+          ({ accountHash: _accountHash, ...application }) => application
+        ),
+        claimedByName:
+          sub.claimedByAccountHash === accountHash ? sub.claimedByName : undefined,
+        claimedByPlayerId:
+          sub.claimedByAccountHash === accountHash ? sub.claimedByPlayerId : undefined,
+        claimedByAccountHash: undefined,
+        myApplicationStatus: ownApplication?.status,
+        matchdayPassAvailable:
+          ownApplication?.status === 'Accepted' &&
+          sub.claimedByAccountHash === accountHash,
+        leagueName: league.name,
+        isCaptain,
+      }];
+    });
+    res.json({ requests });
+  });
+
   app.post(
     '/api/admin/league-images',
     async (req, res, next) => {
@@ -5741,6 +5911,18 @@ export async function createApp() {
     ) {
       return res.status(400).json({ error: 'Choose whether public free agents can apply to this competition.' });
     }
+    if (
+      body.allowCrossLeagueSubs !== undefined &&
+      typeof body.allowCrossLeagueSubs !== 'boolean'
+    ) {
+      return res.status(400).json({ error: 'Choose whether cross-league substitutes are allowed.' });
+    }
+    if (
+      body.blockSubRequestsDuringPlayoffs !== undefined &&
+      typeof body.blockSubRequestsDuringPlayoffs !== 'boolean'
+    ) {
+      return res.status(400).json({ error: 'Choose whether sub requests are blocked during playoffs.' });
+    }
     if (body.primaryColor !== undefined && !/^#[0-9a-f]{6}$/i.test(body.primaryColor)) {
       return res.status(400).json({ error: 'Enter a valid six-digit hex color for the league theme.' });
     }
@@ -5933,6 +6115,8 @@ export async function createApp() {
       ownerUserId,
       visibility: body.visibility || 'public',
       allowPublicFreeAgentApplications: Boolean(body.allowPublicFreeAgentApplications),
+      allowCrossLeagueSubs: Boolean(body.allowCrossLeagueSubs),
+      blockSubRequestsDuringPlayoffs: body.blockSubRequestsDuringPlayoffs !== false,
       primaryColor: body.primaryColor || undefined,
       logoUrl: body.logoUrl || undefined,
       name: body.name.trim(),
@@ -6026,6 +6210,18 @@ export async function createApp() {
       typeof body.allowPublicFreeAgentApplications !== 'boolean'
     ) {
       return res.status(400).json({ error: 'Choose whether public free agents can apply to this competition.' });
+    }
+    if (
+      body.allowCrossLeagueSubs !== undefined &&
+      typeof body.allowCrossLeagueSubs !== 'boolean'
+    ) {
+      return res.status(400).json({ error: 'Choose whether cross-league substitutes are allowed.' });
+    }
+    if (
+      body.blockSubRequestsDuringPlayoffs !== undefined &&
+      typeof body.blockSubRequestsDuringPlayoffs !== 'boolean'
+    ) {
+      return res.status(400).json({ error: 'Choose whether sub requests are blocked during playoffs.' });
     }
     if (body.primaryColor !== undefined && !/^#[0-9a-f]{6}$/i.test(body.primaryColor)) {
       return res.status(400).json({ error: 'Enter a valid six-digit hex color for the league theme.' });
@@ -10110,16 +10306,87 @@ export async function createApp() {
     res.json(db);
   });
 
+  app.get('/api/subs/:id/matchday-pass', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const sub = db.subRequests.find((entry) => entry.id === req.params.id);
+    if (!sub || sub.visibility !== 'open-network') {
+      return res.status(404).json({ error: 'Matchday pass not found.' });
+    }
+    const accountHash = hashAuthValue(identity.userId);
+    const approvedApplication = (sub.applications || []).some(
+      (application) =>
+        application.accountHash === accountHash && application.status === 'Accepted'
+    );
+    if (
+      !approvedApplication ||
+      sub.status !== 'Claimed' ||
+      sub.claimedByAccountHash !== accountHash
+    ) {
+      return res.status(403).json({ error: 'The captain must approve your sub request before match details are available.' });
+    }
+    const league = db.leagues.find((entry) => entry.id === sub.leagueId);
+    const match = db.matches.find((entry) => entry.id === sub.matchId);
+    const team = db.teams.find((entry) => entry.id === sub.teamId);
+    if (
+      !league ||
+      !match ||
+      !team ||
+      match.status !== 'Scheduled' ||
+      match.scheduleAlertStatus === 'Cancelled'
+    ) {
+      return res.status(410).json({ error: 'This matchday pass is no longer active.' });
+    }
+    const opponentTeamId = match.homeTeamId === team.id ? match.awayTeamId : match.homeTeamId;
+    const opponent = db.teams.find((entry) => entry.id === opponentTeamId);
+    const venue = db.venues.find((entry) => entry.id === league.venueId);
+    res.json({
+      pass: {
+        matchId: match.id,
+        leagueName: league.name,
+        scheduledDate: match.scheduledDate,
+        scheduledTime: match.scheduledTime,
+        fieldNumber: match.fieldNumber,
+        venueName: venue?.name || league.locationName,
+        venueAddress: venue?.address || '',
+        mapsUrl: venue?.mapsUrl || '',
+        teamName: team.name,
+        kitColor: team.kitColor,
+        opponentName: opponent?.name || (match.homeTeamId === team.id ? match.awayTeamName : match.homeTeamName),
+        opponentKitColor: opponent?.kitColor || '',
+        lobbyMessages: db.opponentMessages
+          .filter((entry) => entry.matchId === match.id)
+          .map(({ senderName, teamName, text, timestamp }) => ({
+            senderName,
+            teamName,
+            text,
+            timestamp,
+          })),
+      },
+    });
+  });
+
   // Emergency Sub Request Board
   app.post('/api/subs', async (req, res) => {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
-    const { leagueId, matchId, teamId, requestedByPlayerId, positionNeeded, subFee } = req.body as {
+    const {
+      leagueId,
+      matchId,
+      teamId,
+      requestedByPlayerId,
+      positionNeeded,
+      positionsNeeded,
+      subVisibility,
+      subFee,
+    } = req.body as {
       leagueId: string;
       matchId: string;
       teamId: string;
       requestedByPlayerId?: string;
-      positionNeeded: SubRequest['positionNeeded'];
+      positionNeeded?: SubRequest['positionNeeded'];
+      positionsNeeded?: Player['position'][];
+      subVisibility?: SubRequest['visibility'];
       subFee: string;
     };
     const league = db.leagues.find((l) => l.id === leagueId);
@@ -10144,16 +10411,55 @@ export async function createApp() {
     if (requester.email.trim().toLowerCase() !== identity.email) {
       return res.status(403).json({ error: 'Sign in with the team player account that is posting this request.' });
     }
+    if (!requester.isCaptain || team.captainId !== requester.id) {
+      return res.status(403).json({ error: 'Only the team captain can post substitute requests.' });
+    }
     if (requester.registrationStatus !== 'Complete') {
       return res.status(403).json({ error: 'Only players with completed registration can post sub requests.' });
     }
-    if (league.isPlayoffsActive || (match.stage !== 'Regular' && match.stage !== 'Group')) {
+    if (
+      (subVisibility !== undefined && subVisibility !== 'league-only' && subVisibility !== 'open-network') ||
+      (subVisibility === 'open-network' && league.allowCrossLeagueSubs !== true)
+    ) {
+      return res.status(400).json({ error: 'Cross-league subs are disabled by this league host.' });
+    }
+    const isPlayoffMatch = league.isPlayoffsActive || (match.stage !== 'Regular' && match.stage !== 'Group');
+    if (isPlayoffMatch && league.blockSubRequestsDuringPlayoffs !== false) {
       return res.status(400).json({
-        error: 'Cash-prize anti-ringer guardrail: Emergency sub requests are disabled during playoffs.',
+        error: 'Sub requests are blocked during playoffs by this league host.',
       });
     }
+    const allowedPositions = new Set<Player['position']>(['GK', 'DEF', 'MID', 'FWD']);
+    if (
+      positionsNeeded !== undefined &&
+      (!Array.isArray(positionsNeeded) || positionsNeeded.length === 0)
+    ) {
+      return res.status(400).json({ error: 'Choose at least one substitute position.' });
+    }
+    const requestedPositions =
+      Array.isArray(positionsNeeded) && positionsNeeded.length
+        ? positionsNeeded
+        : positionNeeded && positionNeeded !== 'ANY'
+          ? [positionNeeded]
+          : ['ANY' as const];
+    if (
+      requestedPositions.length > 10 ||
+      requestedPositions.some((position) => position !== 'ANY' && !allowedPositions.has(position))
+    ) {
+      return res.status(400).json({ error: 'Choose between 1 and 10 valid positions for the requested substitutes.' });
+    }
+    const validSubFees = new Set([
+      'Free to Sub',
+      '$10 Drop-In Sub Fee',
+      'Free / Covered by Team',
+    ]);
+    if (subFee !== undefined && (typeof subFee !== 'string' || !validSubFees.has(subFee))) {
+      return res.status(400).json({ error: 'Choose Free to Sub or the $10 Drop-In Sub Fee.' });
+    }
+    const normalizedSubFee = subFee || 'Free to Sub';
     const venue = db.venues.find((v) => v.id === league.venueId);
-    db.subRequests.unshift({
+    const createdAt = new Date().toISOString();
+    const requests: SubRequest[] = requestedPositions.map((position) => ({
       id: uid('sub'),
       leagueId,
       matchId,
@@ -10167,13 +10473,15 @@ export async function createApp() {
       city: league.city,
       venue: venue?.name || league.locationName,
       division: league.division,
-      positionNeeded: positionNeeded || 'ANY',
+      positionNeeded: position,
+      visibility: subVisibility || 'league-only',
       skillLevel: league.skillLevel,
-      subFee: subFee || 'Free / Covered by Team',
+      subFee: normalizedSubFee,
       status: 'Open',
       applications: [],
-      createdAt: new Date().toISOString(),
-    });
+      createdAt,
+    }));
+    db.subRequests.unshift(...requests);
     saveDatabase(db);
     res.json(db);
   });
@@ -10210,6 +10518,11 @@ export async function createApp() {
     if (player && player.availableToSub !== true) {
       return res.status(400).json({ error: 'Turn on Available to Sub in your profile before accepting a request.' });
     }
+    if (!player || player.leagueId !== sub.leagueId) {
+      return res.status(403).json({
+        error: 'Players outside this league must apply to an open-network request and wait for captain approval.',
+      });
+    }
     const claimantName = player?.name || (typeof guestName === 'string' ? guestName.trim() : '');
     const claimantPosition = player?.position || guestPosition;
     if (!claimantName || claimantName.length > 80 || !['GK', 'DEF', 'MID', 'FWD'].includes(String(claimantPosition))) {
@@ -10224,11 +10537,11 @@ export async function createApp() {
       !team ||
       match.status !== 'Scheduled' ||
       match.scheduleAlertStatus === 'Cancelled' ||
-      (match.stage !== 'Regular' && match.stage !== 'Group') ||
       (match.homeTeamId !== sub.teamId && match.awayTeamId !== sub.teamId) ||
-      league.isPlayoffsActive
+      ((league.isPlayoffsActive || (match.stage !== 'Regular' && match.stage !== 'Group')) &&
+        league.blockSubRequestsDuringPlayoffs !== false)
     ) {
-      return res.status(409).json({ error: 'This sub request is no longer valid for an upcoming regular-season match.' });
+      return res.status(409).json({ error: 'This sub request is no longer valid for an upcoming match.' });
     }
     if (sub.positionNeeded !== 'ANY' && claimantPosition !== sub.positionNeeded) {
       return res.status(400).json({ error: `This request is for a ${sub.positionNeeded} player.` });
@@ -10295,17 +10608,51 @@ export async function createApp() {
     if (player.email.trim().toLowerCase() !== identity.email) {
       return res.status(403).json({ error: 'Sign in with the player account applying for this sub request.' });
     }
-    if (player.leagueId !== sub.leagueId) {
-      return res.status(403).json({ error: 'Apply only to sub requests in your league.' });
+    const league = db.leagues.find((entry) => entry.id === sub.leagueId);
+    const match = db.matches.find((entry) => entry.id === sub.matchId);
+    const team = db.teams.find((entry) => entry.id === sub.teamId && entry.leagueId === sub.leagueId);
+    const crossLeague = player.leagueId !== sub.leagueId;
+    if (
+      crossLeague &&
+      (sub.visibility !== 'open-network' || league?.allowCrossLeagueSubs !== true)
+    ) {
+      return res.status(403).json({ error: 'This sub request is limited to players in its league.' });
     }
     if (player.teamId === sub.teamId) {
       return res.status(400).json({ error: 'Players on the requesting team cannot apply.' });
     }
-    if (player.suspendedNextMatch) {
-      return res.status(400).json({ error: 'Suspended players cannot apply for a sub spot.' });
+    if (player.suspendedNextMatch || player.availableToSub !== true || player.registrationCancelledAt) {
+      return res.status(400).json({ error: 'Enable Available to Sub and make sure your registration is active.' });
+    }
+    if (
+      !league ||
+      !match ||
+      !team ||
+      match.status !== 'Scheduled' ||
+      match.scheduleAlertStatus === 'Cancelled' ||
+      (match.homeTeamId !== sub.teamId && match.awayTeamId !== sub.teamId) ||
+      ((league.isPlayoffsActive || (match.stage !== 'Regular' && match.stage !== 'Group')) &&
+        league.blockSubRequestsDuringPlayoffs !== false)
+    ) {
+      return res.status(409).json({ error: 'This sub request is no longer valid for an upcoming match.' });
+    }
+    if (sub.positionNeeded !== 'ANY' && player.position !== sub.positionNeeded) {
+      return res.status(400).json({ error: `This request is for a ${sub.positionNeeded} player.` });
+    }
+    if (
+      db.players.some(
+        (entry) =>
+          entry.email.trim().toLowerCase() === identity.email &&
+          (entry.teamId === match.homeTeamId || entry.teamId === match.awayTeamId)
+      )
+    ) {
+      return res.status(400).json({ error: 'A player already scheduled in this match cannot apply for its sub request.' });
     }
     sub.applications = sub.applications || [];
-    const existingApplication = sub.applications.find((entry) => entry.playerId === player.id);
+    const accountHash = hashAuthValue(identity.userId);
+    const existingApplication = sub.applications.find(
+      (entry) => entry.playerId === player.id || entry.accountHash === accountHash
+    );
     if (existingApplication) {
       return res.status(409).json({ error: 'You have already applied to this sub request.' });
     }
@@ -10313,6 +10660,8 @@ export async function createApp() {
       playerId: player.id,
       playerName: player.name,
       status: 'Pending',
+      accountHash,
+      crossLeague,
       createdAt: new Date().toISOString(),
     });
     saveDatabase(db);
@@ -10349,10 +10698,26 @@ export async function createApp() {
       (entry) => entry.playerId === applicantPlayerId && entry.status === 'Pending'
     );
     if (!application) return res.status(404).json({ error: 'Pending application not found.' });
-    const applicant = db.players.find(
-      (entry) => entry.id === application.playerId && entry.leagueId === sub.leagueId
-    );
-    if (!applicant || applicant.teamId === sub.teamId || applicant.suspendedNextMatch) {
+    const applicant = db.players.find((entry) => entry.id === application.playerId);
+    const league = db.leagues.find((entry) => entry.id === sub.leagueId);
+    const match = db.matches.find((entry) => entry.id === sub.matchId);
+    if (
+      !applicant ||
+      !league ||
+      !match ||
+      match.status !== 'Scheduled' ||
+      match.scheduleAlertStatus === 'Cancelled' ||
+      ((league.isPlayoffsActive || (match.stage !== 'Regular' && match.stage !== 'Group')) &&
+        league.blockSubRequestsDuringPlayoffs !== false) ||
+      applicant.teamId === sub.teamId ||
+      applicant.suspendedNextMatch ||
+      applicant.availableToSub !== true ||
+      applicant.registrationCancelledAt ||
+      (application.crossLeague &&
+        (sub.visibility !== 'open-network' ||
+          league.allowCrossLeagueSubs !== true ||
+          !application.accountHash))
+    ) {
       application.status = 'Declined';
       saveDatabase(db);
       return res.status(409).json({ error: 'This player is no longer eligible for the sub request.' });
@@ -10363,10 +10728,38 @@ export async function createApp() {
       return res.json(db);
     }
 
+    if (
+      db.players.some(
+        (entry) =>
+          entry.email.trim().toLowerCase() === applicant.email.trim().toLowerCase() &&
+          (entry.teamId === match.homeTeamId || entry.teamId === match.awayTeamId)
+      ) ||
+      (sub.positionNeeded !== 'ANY' && applicant.position !== sub.positionNeeded) ||
+      db.subRequests.some(
+        (entry) =>
+          entry.id !== sub.id &&
+          entry.matchId === match.id &&
+          entry.status === 'Claimed' &&
+          (entry.claimedByPlayerId === applicant.id ||
+            (application.accountHash && entry.claimedByAccountHash === application.accountHash))
+      )
+    ) {
+      application.status = 'Declined';
+      saveDatabase(db);
+      return res.status(409).json({ error: 'This player is no longer eligible for the selected match.' });
+    }
+
     application.status = 'Accepted';
     sub.status = 'Claimed';
     sub.claimedByPlayerId = applicant.id;
     sub.claimedByName = applicant.name;
+    sub.claimedByPosition = applicant.position;
+    sub.claimedByAccountHash = application.accountHash;
+    for (const otherApplication of sub.applications || []) {
+      if (otherApplication.playerId !== applicant.id && otherApplication.status === 'Pending') {
+        otherApplication.status = 'Declined';
+      }
+    }
     db.doneDeals.unshift({
       id: uid('dd'),
       leagueId: sub.leagueId,

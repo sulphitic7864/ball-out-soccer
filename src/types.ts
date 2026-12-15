@@ -71,6 +71,8 @@ export interface League {
   ownerUserId?: string;
   visibility?: 'public' | 'private';
   allowPublicFreeAgentApplications?: boolean;
+  allowCrossLeagueSubs?: boolean;
+  blockSubRequestsDuringPlayoffs?: boolean;
   inviteCodeHash?: string;
   primaryColor?: string;
   logoUrl?: string;
@@ -589,6 +591,7 @@ export interface SubRequest {
   venue?: string;
   division?: LeagueDivision;
   positionNeeded: PlayerPosition | 'ANY';
+  visibility?: 'league-only' | 'open-network';
   skillLevel: SkillLevel;
   subFee: string;
   status: 'Open' | 'Claimed';
@@ -597,7 +600,14 @@ export interface SubRequest {
   claimedByName?: string;
   claimedByPosition?: PlayerPosition;
   claimedByAccountHash?: string;
+  myApplicationStatus?: SubRequestApplication['status'];
+  matchdayPassAvailable?: boolean;
+  isCaptain?: boolean;
   createdAt: string;
+}
+
+export interface SubBoardEntry extends SubRequest {
+  leagueName: string;
 }
 
 export interface PublicRosterOpening {
@@ -609,6 +619,8 @@ export interface SubRequestApplication {
   playerId: string;
   playerName: string;
   status: 'Pending' | 'Accepted' | 'Declined';
+  accountHash?: string;
+  crossLeague?: boolean;
   createdAt: string;
 }
 

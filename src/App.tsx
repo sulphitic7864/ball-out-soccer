@@ -647,6 +647,10 @@ export default function App() {
             db={db}
             onDatabaseUpdate={handleDatabaseUpdate}
             onBrowseLeagues={() => navigateToLeagueType('All')}
+            onOpenLeague={(leagueId) => {
+              setSelectedLeagueId(leagueId);
+              navigateToTab('hub');
+            }}
             onOpenMarket={(tab, leagueId) => {
               setSelectedLeagueId(leagueId);
               setMarketSubTab(tab);
@@ -661,7 +665,7 @@ export default function App() {
             db={db}
             onDatabaseUpdate={handleDatabaseUpdate}
             onOpenSchedule={() => navigateToTab('hub')}
-            onOpenCommunity={() => navigateToCommunity('subs')}
+            onOpenCommunity={(section) => navigateToCommunity(section)}
             onOpenTeam={(teamId, clubhouseTab = 'locker') => {
               setSelectedClubhouseTab(clubhouseTab);
               setSelectedTeamId(teamId);

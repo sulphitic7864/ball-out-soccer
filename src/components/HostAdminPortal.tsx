@@ -94,6 +94,8 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
   const [busyAction, setBusyAction] = useState('');
   const [visibilityDraft, setVisibilityDraft] = useState<'public' | 'private'>('public');
   const [publicApplicationsDraft, setPublicApplicationsDraft] = useState(false);
+  const [allowCrossLeagueSubsDraft, setAllowCrossLeagueSubsDraft] = useState(false);
+  const [blockPlayoffSubsDraft, setBlockPlayoffSubsDraft] = useState(true);
   const [primaryColorDraft, setPrimaryColorDraft] = useState('#10B981');
 
   const activeSubscription = db.hostingSubscriptions.find((subscription) => {
@@ -144,6 +146,8 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
     if (!activeLeague) return;
     setVisibilityDraft(activeLeague.visibility === 'private' ? 'private' : 'public');
     setPublicApplicationsDraft(Boolean(activeLeague.allowPublicFreeAgentApplications));
+    setAllowCrossLeagueSubsDraft(Boolean(activeLeague.allowCrossLeagueSubs));
+    setBlockPlayoffSubsDraft(activeLeague.blockSubRequestsDuringPlayoffs !== false);
     setPrimaryColorDraft(activeLeague.primaryColor || '#10B981');
     setSelectedTeamId((current) =>
       leagueTeams.some((team) => team.id === current) ? current : leagueTeams[0]?.id || ''
@@ -241,6 +245,8 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
         visibility: visibilityDraft,
         allowPublicFreeAgentApplications:
           visibilityDraft === 'private' && publicApplicationsDraft,
+        allowCrossLeagueSubs: allowCrossLeagueSubsDraft,
+        blockSubRequestsDuringPlayoffs: blockPlayoffSubsDraft,
         primaryColor: primaryColorDraft,
       }, 'PATCH');
       setFeedback('Competition visibility and theme saved.');
@@ -582,6 +588,26 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                     </label>
                     <label className="text-xs text-slate-400">League color
                       <input type="color" value={primaryColorDraft} onChange={(event) => setPrimaryColorDraft(event.target.value)} className="mt-1 h-10 w-full rounded-lg border border-white/10 bg-[#090D12] p-1" />
+                    </label>
+                  </div>
+                  <div className="space-y-3 rounded-xl border border-white/10 bg-[#090D12] p-3">
+                    <label className="flex items-start gap-2 text-xs text-slate-300">
+                      <input
+                        type="checkbox"
+                        checked={allowCrossLeagueSubsDraft}
+                        onChange={(event) => setAllowCrossLeagueSubsDraft(event.target.checked)}
+                        className="mt-0.5"
+                      />
+                      <span>Allow Open Network subs from verified players in other leagues</span>
+                    </label>
+                    <label className="flex items-start gap-2 text-xs text-slate-300">
+                      <input
+                        type="checkbox"
+                        checked={blockPlayoffSubsDraft}
+                        onChange={(event) => setBlockPlayoffSubsDraft(event.target.checked)}
+                        className="mt-0.5"
+                      />
+                      <span>Block sub requests during playoffs and knockout rounds (anti-ringer rule)</span>
                     </label>
                   </div>
                   <div className="flex flex-wrap gap-2">

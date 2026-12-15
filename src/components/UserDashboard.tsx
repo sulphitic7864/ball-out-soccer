@@ -17,7 +17,7 @@ interface UserDashboardProps {
   db: LeagueDatabase;
   onDatabaseUpdate: (db: LeagueDatabase) => void;
   onOpenSchedule: () => void;
-  onOpenCommunity: () => void;
+  onOpenCommunity: (section: 'my-leagues' | 'rosters' | 'subs') => void;
   onOpenTeam: (
     teamId: string,
     tab?: 'locker' | 'rides' | 'roster'
@@ -352,6 +352,23 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
         </div>
       </header>
 
+      <nav aria-label="Player portal" className="grid gap-2 sm:grid-cols-3">
+        {([
+          ['my-leagues', 'My Leagues'],
+          ['rosters', 'Open Roster Spots'],
+          ['subs', 'Sub Requests'],
+        ] as const).map(([section, label]) => (
+          <button
+            key={section}
+            type="button"
+            onClick={() => onOpenCommunity(section)}
+            className="min-h-11 rounded-lg border border-white/15 bg-[#111821] px-4 py-2 text-sm font-semibold text-slate-200 hover:border-emerald-400/40 hover:text-white"
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
+
       <TeamRegistrationInvites
         onDatabaseUpdate={onDatabaseUpdate}
         rulesSummary={db.brand.rulesSummary}
@@ -417,7 +434,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
             </button>
             <button
               type="button"
-              onClick={onOpenCommunity}
+              onClick={() => onOpenCommunity('subs')}
               className="flex min-h-16 items-center gap-3 rounded-xl border border-white/10 bg-[#111821] p-4 text-left hover:border-emerald-500/30 hover:bg-white/5"
             >
               <Users className="h-5 w-5 shrink-0 text-emerald-400" aria-hidden="true" />

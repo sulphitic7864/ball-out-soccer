@@ -63,6 +63,12 @@ export const TopBar: React.FC<TopBarProps> = ({
       onClick: () => onSelectLeagueType('All'),
     },
     {
+      label: 'Players',
+      href: '/player',
+      isActive: activeTab === 'account' || activePath === '/player',
+      onClick: () => onNavigateToPage('/player'),
+    },
+    {
       label: 'Admin Hosting',
       href: '/admin',
       isActive: activePath === '/admin',
