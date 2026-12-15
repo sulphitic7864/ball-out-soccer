@@ -10,7 +10,10 @@ import { AdminRefDashboard, type AdminSection } from './components/AdminRefDashb
 import { RegistrationModal } from './components/RegistrationModal.tsx';
 import { UserDashboard } from './components/UserDashboard.tsx';
 import { LeagueManagerPortal } from './components/LeagueManagerPortal.tsx';
+import { PublicPages } from './components/PublicPages.tsx';
+import { HostAdminPortal } from './components/HostAdminPortal.tsx';
 import { useAppAuth } from './auth/AuthProvider.tsx';
+import { getPrivateAccessHeaders, savePrivateAccessToken } from './utils/privateLeagueAccess.ts';
 
 function getRouteState(): {
   tab: AppTab;
@@ -31,9 +34,10 @@ function getRouteState(): {
     'rosters',
     'payments',
     'managers',
+    'plans',
   ];
 
-  if (pathname === '/admin' || pathname.startsWith('/admin/')) {
+  if (pathname === '/admin' || pathname.startsWith('/admin/') || pathname === '/super-admin') {
     return {
       tab: 'admin',
       leagueType: 'All',
@@ -46,6 +50,7 @@ function getRouteState(): {
   if (pathname === '/community') return { tab: 'community', leagueType: 'All', adminSection: 'leagues' };
   if (pathname === '/market') return { tab: 'market', leagueType: 'All', adminSection: 'leagues' };
   if (pathname === '/dashboard') return { tab: 'account', leagueType: 'All', adminSection: 'leagues' };
+  if (pathname === '/player') return { tab: 'account', leagueType: 'All', adminSection: 'leagues' };
   return {
     tab: 'leagues',
     leagueType:
@@ -120,6 +125,26 @@ export default function App() {
     window.scrollTo({ top: 0 });
   };
 
+  const unlockPrivateLeague = async (code: string) => {
+    const response = await fetch('/api/private-leagues/invite-access', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code }),
+    });
+    const data = (await response.json()) as {
+      accessToken?: string;
+      leagueId?: string;
+      error?: string;
+    };
+    if (!response.ok || !data.accessToken || !data.leagueId) {
+      throw new Error(data.error || 'Could not unlock this private competition.');
+    }
+
+    savePrivateAccessToken(data.leagueId, data.accessToken);
+    setSelectedLeagueId(data.leagueId);
+    await fetchState();
+  };
+
   const navigateToCommunity = (section: CommunitySection = 'chat') => {
     setCommunitySection(section);
     navigateToTab('community');
@@ -159,6 +184,29 @@ export default function App() {
     setActiveTab('admin');
     if (window.location.pathname !== nextPath) window.history.pushState({}, '', nextPath);
     setCurrentPath(nextPath);
+    window.scrollTo({ top: 0 });
+  };
+
+  const navigateToPage = (path: string) => {
+    if (window.location.pathname !== path) window.history.pushState({}, '', path);
+    setCurrentPath(path);
+    if (path === '/admin' || path.startsWith('/admin/') || path === '/super-admin') {
+      const section = path.split('/')[2] as AdminSection | undefined;
+      const validSections: AdminSection[] = [
+        'referee', 'leagues', 'supercup', 'customizer', 'staff', 'ops', 'community',
+        'venues', 'rosters', 'payments', 'managers', 'plans',
+      ];
+      setActiveTab('admin');
+      setActiveAdminSection(section && validSections.includes(section) ? section : 'leagues');
+    } else if (path === '/player' || path === '/dashboard') {
+      setActiveTab('account');
+    } else if (['/schedule', '/teams', '/community', '/market'].includes(path)) {
+      const route = getRouteState();
+      setActiveTab(route.tab);
+      setSelectedLeagueType(route.leagueType);
+    } else {
+      setActiveTab('leagues');
+    }
     window.scrollTo({ top: 0 });
   };
 
@@ -216,7 +264,9 @@ export default function App() {
     setLoading(true);
     setLoadError('');
     try {
-      const res = await fetch('/api/state');
+      const res = await fetch('/api/state', {
+        headers: getPrivateAccessHeaders(),
+      });
       if (!res.ok) {
         const errorBody = await res.json().catch(() => null);
         const message =
@@ -397,12 +447,30 @@ export default function App() {
           brand={db.brand}
           activeTab={activeTab}
           activePath={currentPath}
-          selectedLeagueType={selectedLeagueType}
           onSelectTab={navigateToTab}
           onSelectLeagueType={navigateToLeagueType}
-          onNavigateToPartnerships={navigateToPartnerships}
+          onNavigateToPage={navigateToPage}
           onNavigateToDashboard={() => navigateToTab('account')}
           onOpenLogin={auth.openSignIn}
+          onGetStarted={() => auth.openRegister('player')}
+          playerLeagues={
+            auth.isSignedIn
+              ? Array.from(new Set(
+                  db.players
+                    .filter(
+                      (player) =>
+                        player.email.trim().toLowerCase() === auth.email?.trim().toLowerCase() &&
+                        !player.registrationCancelledAt
+                    )
+                    .map((player) => player.leagueId)
+                ))
+                  .map((leagueId) => db.leagues.find((league) => league.id === leagueId))
+                  .filter((league): league is NonNullable<typeof league> => Boolean(league))
+                  .map((league) => ({ id: league.id, name: league.name }))
+              : []
+          }
+          selectedLeagueId={selectedLeagueId}
+          onSelectLeague={setSelectedLeagueId}
         />
       )}
 
@@ -465,7 +533,42 @@ export default function App() {
       )}
 
       <main className="flex-1">
-        {activeTab === 'leagues' && (
+        {currentPath === '/what-are-we' && (
+          <PublicPages
+            page="what-are-we"
+            plans={db.hostingPlans}
+            onBrowseLeagues={() => navigateToLeagueType('All')}
+            onHostSignUp={() => navigateToPage('/admin')}
+          />
+        )}
+        {currentPath === '/plans' && (
+          <PublicPages
+            page="plans"
+            plans={db.hostingPlans}
+            onBrowseLeagues={() => navigateToLeagueType('All')}
+            onHostSignUp={() => navigateToPage('/admin')}
+          />
+        )}
+        {currentPath === '/help' && (
+          <PublicPages
+            page="help"
+            plans={db.hostingPlans}
+            onBrowseLeagues={() => navigateToLeagueType('All')}
+            onHostSignUp={() => navigateToPage('/admin')}
+          />
+        )}
+        {activeTab === 'admin' && auth.isHostAdmin && (
+          <HostAdminPortal
+            db={db}
+            onDatabaseUpdate={handleDatabaseUpdate}
+            onBrowseLeagues={() => navigateToLeagueType('All')}
+            onViewPlans={() => navigateToPage('/plans')}
+            onSignOut={() => {
+              void auth.signOut().then(() => navigateToPage('/'));
+            }}
+          />
+        )}
+        {!['/what-are-we', '/plans', '/help'].includes(currentPath) && activeTab === 'leagues' && (
           <LeagueDirectory
             db={db}
             selectedLeagueType={selectedLeagueType}
@@ -480,6 +583,7 @@ export default function App() {
             }
             onOpenAccount={() => navigateToTab('account')}
             onDatabaseUpdate={handleDatabaseUpdate}
+            onUnlockPrivateLeague={unlockPrivateLeague}
           />
         )}
 
@@ -572,7 +676,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'admin' && (
+        {activeTab === 'admin' && !auth.isHostAdmin && (
           <AdminRefDashboard
             db={db}
             initialSection={activeAdminSection}

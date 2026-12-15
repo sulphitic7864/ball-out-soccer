@@ -23,6 +23,29 @@ export interface BrandConfig {
   bannerText: string;
 }
 
+export interface HostingPlan {
+  id: 'starter' | 'league' | 'club';
+  name: string;
+  description: string;
+  monthlyPriceCad: number | null;
+  perSeasonPriceCad: number | null;
+  perEventPriceCad: number | null;
+  features: string[];
+  active: boolean;
+}
+
+export interface HostingSubscription {
+  userId: string;
+  planId: HostingPlan['id'];
+  billingCycle: 'monthly' | 'season' | 'event';
+  status: 'pending' | 'active' | 'past_due' | 'cancelled';
+  stripeCustomerId?: string;
+  stripeCheckoutSessionId?: string;
+  stripeSubscriptionId?: string;
+  currentPeriodEnd?: string;
+  expiresAt?: string;
+}
+
 export interface Venue {
   id: string;
   city: string;
@@ -45,6 +68,12 @@ export interface PrizeTier {
 
 export interface League {
   id: string;
+  ownerUserId?: string;
+  visibility?: 'public' | 'private';
+  allowPublicFreeAgentApplications?: boolean;
+  inviteCodeHash?: string;
+  primaryColor?: string;
+  logoUrl?: string;
   name: string;
   city: string;
   region?: string;
@@ -308,6 +337,8 @@ export interface TeamRosterOpening {
   status: 'Open' | 'Filled' | 'Closed';
   createdAt: string;
   filledByPlayerId?: string;
+  replacementPlayerId?: string;
+  feeHandling?: 'remaining-balance' | 'free';
 }
 
 export interface MatchPressConference {
@@ -554,6 +585,9 @@ export interface SubRequest {
   matchDate: string;
   matchTime: string;
   fieldLocation: string;
+  city?: string;
+  venue?: string;
+  division?: LeagueDivision;
   positionNeeded: PlayerPosition | 'ANY';
   skillLevel: SkillLevel;
   subFee: string;
@@ -564,6 +598,11 @@ export interface SubRequest {
   claimedByPosition?: PlayerPosition;
   claimedByAccountHash?: string;
   createdAt: string;
+}
+
+export interface PublicRosterOpening {
+  opening: Omit<TeamRosterOpening, 'replacementPlayerId'>;
+  league: Pick<League, 'id' | 'name' | 'city' | 'region' | 'division' | 'visibility'>;
 }
 
 export interface SubRequestApplication {
@@ -682,6 +721,8 @@ export interface FreeAgentFriendInvite {
 
 export interface LeagueDatabase {
   brand: BrandConfig;
+  hostingPlans: HostingPlan[];
+  hostingSubscriptions: HostingSubscription[];
   cities: string[];
   venues: Venue[];
   leagues: League[];

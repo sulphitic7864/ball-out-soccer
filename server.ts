@@ -16,6 +16,9 @@ import type {
   League,
   LeagueDatabase,
   LeagueDivision,
+  PublicRosterOpening,
+  HostingPlan,
+  HostingSubscription,
   Match,
   MatchEvent,
   MatchScoreProposal,
@@ -211,6 +214,41 @@ function getBoardObjective(rank: number): { title: string; description: string; 
   };
 }
 
+function createDefaultHostingPlans(): HostingPlan[] {
+  return [
+    {
+      id: 'starter',
+      name: 'Starter',
+      description: 'A simple home for a new organizer.',
+      monthlyPriceCad: null,
+      perSeasonPriceCad: null,
+      perEventPriceCad: null,
+      features: ['Public or private listings', 'Registration and rosters', 'Schedule and standings'],
+      active: true,
+    },
+    {
+      id: 'league',
+      name: 'League',
+      description: 'Tools for organizers running full seasons.',
+      monthlyPriceCad: null,
+      perSeasonPriceCad: null,
+      perEventPriceCad: null,
+      features: ['Everything in Starter', 'Multi-season management', 'Player market and community'],
+      active: true,
+    },
+    {
+      id: 'club',
+      name: 'Club',
+      description: 'A multi-competition workspace for growing clubs.',
+      monthlyPriceCad: null,
+      perSeasonPriceCad: null,
+      perEventPriceCad: null,
+      features: ['Everything in League', 'Multiple leagues and events', 'Priority organizer support'],
+      active: true,
+    },
+  ];
+}
+
 function createEmptyDatabase(): LeagueDatabase {
   const brand: BrandConfig = {
     siteName: 'Ball Out Soccer',
@@ -274,6 +312,8 @@ function createEmptyDatabase(): LeagueDatabase {
 
   return {
     brand,
+    hostingPlans: createDefaultHostingPlans(),
+    hostingSubscriptions: [],
     cities,
     venues,
     leagues,
@@ -342,6 +382,13 @@ function getMariaDbPool(): Pool {
 }
 
 function normalizeLeagueDatabase(state: LeagueDatabase): LeagueDatabase {
+  state.hostingPlans =
+    Array.isArray(state.hostingPlans) && state.hostingPlans.length > 0
+      ? state.hostingPlans
+      : createDefaultHostingPlans();
+  state.hostingSubscriptions = Array.isArray(state.hostingSubscriptions)
+    ? state.hostingSubscriptions
+    : [];
   delete (state.brand as BrandConfig & { adminPin?: string }).adminPin;
   state.leagues = (state.leagues || []).map((league) => {
     const defaultMinimum =
@@ -445,6 +492,16 @@ async function ensureMariaDbSchema(pool: Pool): Promise<void> {
       INDEX idx_league_manager_sessions_expiry (expires_at),
       CONSTRAINT fk_league_manager_sessions_manager
         FOREIGN KEY (manager_id) REFERENCES ball_out_league_managers(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
+  );
+  await pool.query(
+    `CREATE TABLE IF NOT EXISTS ball_out_private_league_access (
+      token_hash CHAR(64) NOT NULL PRIMARY KEY,
+      league_id VARCHAR(80) NOT NULL,
+      expires_at DATETIME NOT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_private_league_access_league (league_id),
+      INDEX idx_private_league_access_expiry (expires_at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
   );
   await pool.query(
@@ -611,7 +668,114 @@ function isEligibleAdultBirthDate(value: unknown): value is string {
 interface AuthIdentity {
   userId: string;
   email: string;
-  role: 'user' | 'admin';
+  role: 'user' | 'host-admin' | 'admin';
+}
+
+function scopeLeagueDatabase(
+  source: LeagueDatabase,
+  visibleLeagueIds: Set<string>,
+  identity: AuthIdentity | null
+): LeagueDatabase {
+  if (identity?.role === 'admin') return source;
+
+  const leagues = source.leagues.filter((league) => visibleLeagueIds.has(league.id));
+  const ownedLeagueIds = new Set(
+    leagues
+      .filter((league) => league.ownerUserId === identity?.userId)
+      .map((league) => league.id)
+  );
+  const teams = source.teams.filter((team) => visibleLeagueIds.has(team.leagueId));
+  const teamIds = new Set(teams.map((team) => team.id));
+  const players = source.players
+    .filter((player) => visibleLeagueIds.has(player.leagueId))
+    .map((player) => {
+      const isSelf = Boolean(
+        identity && player.email.trim().toLowerCase() === identity.email.trim().toLowerCase()
+      );
+      if (isSelf || ownedLeagueIds.has(player.leagueId)) return player;
+      return { ...player, email: '', dateOfBirth: undefined, waiverSignatureName: undefined };
+    });
+  const playerIds = new Set(players.map((player) => player.id));
+  const matches = source.matches.filter((match) => visibleLeagueIds.has(match.leagueId));
+  const matchIds = new Set(matches.map((match) => match.id));
+  const privateContactAllowed = (leagueId: string) =>
+    ownedLeagueIds.has(leagueId) || Boolean(identity?.role === 'admin');
+
+  return {
+    ...source,
+    leagues: leagues.map((league) => {
+      if (privateContactAllowed(league.id)) return { ...league, inviteCodeHash: undefined };
+      return {
+        ...league,
+        ownerUserId: undefined,
+        inviteCodeHash: undefined,
+      };
+    }),
+    venues: source.venues.filter((venue) => leagues.some((league) => league.venueId === venue.id)),
+    teams,
+    players,
+    matches,
+    transfers: source.transfers.filter((entry) => visibleLeagueIds.has(entry.leagueId)),
+    doneDeals: source.doneDeals.filter((entry) => visibleLeagueIds.has(entry.leagueId)),
+    staff: [],
+    promoCodes: [],
+    waitlist: source.waitlist
+      .filter((entry) => visibleLeagueIds.has(entry.leagueId))
+      .map((entry) =>
+        ownedLeagueIds.has(entry.leagueId) ||
+        Boolean(identity && entry.email.trim().toLowerCase() === identity.email.trim().toLowerCase())
+          ? entry
+          : { ...entry, email: '' }
+      ),
+    rides: source.rides.filter((entry) => visibleLeagueIds.has(entry.leagueId)),
+    teamMessages: source.teamMessages.filter((entry) => teamIds.has(entry.teamId)),
+    directMessages: source.directMessages.filter(
+      (entry) => playerIds.has(entry.fromPlayerId) && playerIds.has(entry.toPlayerId)
+    ),
+    rsvps: source.rsvps.filter(
+      (entry) => teamIds.has(entry.teamId) && playerIds.has(entry.playerId) && matchIds.has(entry.matchId)
+    ),
+    polls: source.polls.filter(
+      (entry) =>
+        teamIds.has(entry.teamId) &&
+        (entry.leagueId === undefined || visibleLeagueIds.has(entry.leagueId))
+    ),
+    newsPosts: source.newsPosts.filter(
+      (entry) => entry.isGlobal === true || visibleLeagueIds.has(entry.leagueId)
+    ),
+    opponentMessages: source.opponentMessages.filter((entry) => matchIds.has(entry.matchId)),
+    mutedPlayerIds: source.mutedPlayerIds.filter((playerId) => playerIds.has(playerId)),
+    subRequests: source.subRequests.filter((entry) => visibleLeagueIds.has(entry.leagueId)),
+    motmVotes: source.motmVotes.filter(
+      (entry) => teamIds.has(entry.teamId) && matchIds.has(entry.matchId)
+    ),
+    championsCup: {
+      ...source.championsCup,
+      linkedLeagueIds: source.championsCup.linkedLeagueIds.filter((id) => visibleLeagueIds.has(id)),
+      matches: source.championsCup.matches.filter(
+        (match) => teamIds.has(match.homeTeamId) && teamIds.has(match.awayTeamId)
+      ),
+      enabled:
+        source.championsCup.enabled &&
+        source.championsCup.linkedLeagueIds.some((id) => visibleLeagueIds.has(id)),
+    },
+    teamInvites: source.teamInvites
+      .filter((entry) => visibleLeagueIds.has(entry.leagueId))
+      .map((entry) =>
+        ownedLeagueIds.has(entry.leagueId) ||
+        Boolean(identity && entry.invitedEmail?.trim().toLowerCase() === identity.email.trim().toLowerCase())
+          ? entry
+          : { ...entry, invitedEmail: undefined, invitedDateOfBirth: undefined }
+      ),
+    freeAgentInvites: source.freeAgentInvites.filter((entry) => visibleLeagueIds.has(entry.leagueId)),
+    rosterOpenings: (source.rosterOpenings || []).filter((entry) => visibleLeagueIds.has(entry.leagueId)),
+    pressConferences: (source.pressConferences || []).filter((entry) => matchIds.has(entry.matchId)),
+    matchReactions: (source.matchReactions || []).filter((entry) => matchIds.has(entry.matchId)),
+    teamAchievements: (source.teamAchievements || []).filter((entry) => visibleLeagueIds.has(entry.leagueId)),
+    hostingSubscriptions: source.hostingSubscriptions.filter(
+      (subscription) => subscription.userId === identity?.userId
+    ),
+  };
 }
 
 interface AuthIdentityRow extends RowDataPacket {
@@ -691,8 +855,10 @@ function isAdminEmail(email: string): boolean {
   return allowedEmails.includes(email.toLowerCase());
 }
 
-function getAccountRole(email: string, storedRole: string): 'user' | 'admin' {
-  return storedRole === 'admin' || isAdminEmail(email) ? 'admin' : 'user';
+function getAccountRole(email: string, storedRole: string): 'user' | 'host-admin' | 'admin' {
+  if (isAdminEmail(email)) return 'admin';
+  if (storedRole === 'admin') return 'user';
+  return storedRole === 'host-admin' ? 'host-admin' : 'user';
 }
 
 async function findSessionIdentity(token: string): Promise<AuthIdentity | null> {
@@ -853,6 +1019,8 @@ export async function createApp() {
       'checkoutSessionId',
       'paymentIntentId',
       'stripeProcessedEventIds',
+      'inviteCodeHash',
+      'stripeCheckoutSessionId',
     ].includes(key)
       ? undefined
       : value
@@ -886,6 +1054,198 @@ export async function createApp() {
       res.status(503).json({ error: 'Could not verify your account right now.' });
       return null;
     }
+  };
+  const optionalIdentity = async (req: express.Request): Promise<AuthIdentity | null> => {
+    const token = getSessionTokenFromRequest(req, true);
+    if (!token) return null;
+    try {
+      return await findSessionIdentity(token);
+    } catch (error) {
+      console.error('Unable to verify an optional account session.', error);
+      return null;
+    }
+  };
+  const hasActiveHostingEntitlement = (userId: string): boolean =>
+    db.hostingSubscriptions.some((subscription) => {
+      if (subscription.userId !== userId || subscription.status !== 'active') return false;
+      const expiry = subscription.expiresAt || subscription.currentPeriodEnd;
+      return !expiry || Date.parse(expiry) > Date.now();
+    });
+  const canManageLeague = (identity: AuthIdentity, leagueId: string): boolean =>
+    identity.role === 'admin' ||
+    (identity.role === 'host-admin' &&
+      hasActiveHostingEntitlement(identity.userId) &&
+      db.leagues.some(
+        (league) => league.id === leagueId && league.ownerUserId === identity.userId
+      ));
+  const findHostUserId = async (email: string): Promise<string | undefined> => {
+    if (!email) return undefined;
+    const [rows] = await getMariaDbPool().execute<RowDataPacket[]>(
+      `SELECT id FROM ball_out_users
+       WHERE LOWER(email) = ? AND role = 'host-admin' AND email_verified_at IS NOT NULL
+       LIMIT 1`,
+      [email.trim().toLowerCase()]
+    );
+    return rows[0] ? String(rows[0].id) : undefined;
+  };
+  const privateLeagueIdsForRequest = async (req: express.Request): Promise<Set<string>> => {
+    const tokens = (req.header('x-private-league-access') || '')
+      .split(',')
+      .map((token) => token.trim())
+      .filter((token) => /^[A-Za-z0-9_-]{32,100}$/.test(token))
+      .slice(0, 20);
+    if (tokens.length === 0) return new Set();
+    try {
+      const placeholders = tokens.map(() => '?').join(', ');
+      const [rows] = await getMariaDbPool().execute<RowDataPacket[]>(
+        `SELECT DISTINCT league_id AS leagueId
+         FROM ball_out_private_league_access
+         WHERE token_hash IN (${placeholders}) AND expires_at > UTC_TIMESTAMP()`,
+        tokens.map(hashAuthValue)
+      );
+      return new Set(rows.map((row) => String(row.leagueId)));
+    } catch (error) {
+      console.error('Unable to verify private league access.', error);
+      return new Set();
+    }
+  };
+  const visibleLeagueIdsForRequest = async (
+    req: express.Request,
+    identity: AuthIdentity | null
+  ): Promise<Set<string>> => {
+    if (identity?.role === 'admin') return new Set(db.leagues.map((league) => league.id));
+    const visible = new Set(
+      db.leagues
+        .filter((league) => league.visibility !== 'private')
+        .map((league) => league.id)
+    );
+    if (identity) {
+      for (const league of db.leagues) {
+        if (league.ownerUserId === identity.userId) visible.add(league.id);
+      }
+      for (const player of db.players) {
+        if (
+          player.email.trim().toLowerCase() === identity.email.trim().toLowerCase() &&
+          !player.registrationCancelledAt
+        ) {
+          visible.add(player.leagueId);
+        }
+      }
+    }
+    for (const leagueId of await privateLeagueIdsForRequest(req)) visible.add(leagueId);
+    return visible;
+  };
+  const apiRequestPath = (req: express.Request): string =>
+    req.originalUrl.split('?')[0] || '/';
+  const requestLeagueIds = (req: express.Request): Set<string> => {
+    const leagueIds = new Set<string>();
+    const addLeagueId = (value: unknown) => {
+      if (typeof value === 'string' && value.trim()) leagueIds.add(value.trim());
+    };
+    const body = req.body as Record<string, unknown> | undefined;
+    if (body && typeof body === 'object') {
+      addLeagueId(body.leagueId);
+      addLeagueId(body.targetLeagueId);
+      for (const key of ['teamId', 'playerId', 'matchId', 'openingId', 'inviteId']) {
+        const value = body[key];
+        if (typeof value !== 'string') continue;
+        const league =
+          db.leagues.find((entry) => entry.id === value) ||
+          db.teams.find((entry) => entry.id === value) ||
+          db.players.find((entry) => entry.id === value) ||
+          db.matches.find((entry) => entry.id === value) ||
+          db.rosterOpenings?.find((entry) => entry.id === value) ||
+          db.teamInvites.find((entry) => entry.id === value) ||
+          db.freeAgentInvites.find((entry) => entry.id === value);
+        if (league && 'leagueId' in league) addLeagueId(league.leagueId);
+        else if (league && 'id' in league) addLeagueId(league.id);
+      }
+      for (const key of ['teamIds', 'playerIds', 'matchIds']) {
+        const values = body[key];
+        if (!Array.isArray(values)) continue;
+        for (const value of values) {
+          if (typeof value !== 'string') continue;
+          const item =
+            db.teams.find((entry) => entry.id === value) ||
+            db.players.find((entry) => entry.id === value) ||
+            db.matches.find((entry) => entry.id === value);
+          if (item && 'leagueId' in item) addLeagueId(item.leagueId);
+        }
+      }
+    }
+
+    const parts = apiRequestPath(req).split('/').filter(Boolean);
+    if (parts[1] === 'admin' && parts[2] === 'leagues' && parts[3]) addLeagueId(parts[3]);
+    if (parts[1] === 'leagues' && parts[2] && parts[2] !== 'invite-access') {
+      if (db.leagues.some((league) => league.id === parts[2])) addLeagueId(parts[2]);
+    }
+    if (parts[1] === 'matches' && parts[2]) {
+      addLeagueId(db.matches.find((match) => match.id === parts[2])?.leagueId);
+    }
+    if (parts[1] === 'teams' && parts[2]) {
+      addLeagueId(db.teams.find((team) => team.id === parts[2])?.leagueId);
+    }
+    if (parts[1] === 'players' && parts[2]) {
+      addLeagueId(db.players.find((player) => player.id === parts[2])?.leagueId);
+    }
+    if (parts[1] === 'subs' && parts[2]) {
+      addLeagueId(db.subRequests.find((sub) => sub.id === parts[2])?.leagueId);
+    }
+    if (parts[1] === 'roster-openings' && parts[2]) {
+      addLeagueId(db.rosterOpenings?.find((opening) => opening.id === parts[2])?.leagueId);
+    }
+    if (parts[1] === 'roster-applications' && parts[2]) {
+      addLeagueId(db.teamInvites.find((invite) => invite.id === parts[2])?.leagueId);
+    }
+    return leagueIds;
+  };
+  const isPublicRosterApplication = (req: express.Request): boolean => {
+    const path = apiRequestPath(req);
+    if (req.method !== 'POST' || !/^\/api\/roster-openings\/[^/]+\/join$/.test(path)) {
+      return false;
+    }
+    const openingId = path.split('/')[3];
+    const opening = db.rosterOpenings?.find((entry) => entry.id === openingId);
+    const league = db.leagues.find((entry) => entry.id === opening?.leagueId);
+    return Boolean(
+      league &&
+      (league.visibility !== 'private' || league.allowPublicFreeAgentApplications)
+    );
+  };
+  const isPlatformOwnerRoute = (req: express.Request): boolean => {
+    const path = apiRequestPath(req);
+    if (path.startsWith('/api/admin/')) {
+      return !(
+        path === '/api/admin/rosters' ||
+        path === '/api/admin/teams' ||
+        /^\/api\/admin\/leagues\/[^/]+\/(participants\/[^/]+|teams\/[^/]+\/cancel-registration)$/.test(path)
+      );
+    }
+    if (path === '/api/partners' && req.method === 'POST') return false;
+    return ['/api/brand', '/api/cities', '/api/venues', '/api/staff', '/api/partners', '/api/promos', '/api/super-cup']
+      .some((route) => {
+        const matches = path === route || path.startsWith(`${route}/`);
+        return matches && !(route === '/api/partners' && req.method === 'POST');
+      });
+  };
+  const isOwnerOrHostOnlyRoute = (req: express.Request): boolean => {
+    const path = apiRequestPath(req);
+    return (path === '/api/leagues' && req.method === 'POST') ||
+    (/^\/api\/leagues\/[^/]+$/.test(path) && ['PATCH', 'DELETE'].includes(req.method)) ||
+    (/^\/api\/leagues\/[^/]+\/(duplicate|generate-schedule|generate-knockout)$/.test(path) &&
+      req.method === 'POST') ||
+    (/^\/api\/teams\/[^/]+$/.test(path) && req.method === 'PATCH') ||
+    (/^\/api\/matches\/[^/]+$/.test(path) && req.method === 'PATCH') ||
+    (/^\/api\/matches\/[^/]+\/submit-result$/.test(path) && req.method === 'POST') ||
+    (/^\/api\/players\/[^/]+\/clear-suspension$/.test(path) && req.method === 'POST') ||
+    (['/api/admin/rosters', '/api/admin/teams'].includes(path) && req.method === 'POST') ||
+    (/^\/api\/admin\/leagues\/[^/]+\/(participants\/[^/]+|teams\/[^/]+\/cancel-registration)$/.test(path) &&
+      ['DELETE', 'POST'].includes(req.method));
+  };
+  const isPrivateAccessRequest = (req: express.Request): boolean => {
+    const path = apiRequestPath(req);
+    return path.match(/^\/api\/leagues\/[^/]+\/invite-access$/) !== null ||
+      path === '/api/private-leagues/invite-access';
   };
   const verifiedLeagueManager = async (
     req: express.Request,
@@ -1272,8 +1632,14 @@ export async function createApp() {
     excludedInviteId?: string,
     fillingOpeningId?: string
   ): Pick<Player, 'gender'>[] => {
+    const replacementPlayerIds = new Set(
+      (db.rosterOpenings || [])
+        .filter((opening) => opening.teamId === teamId && opening.status === 'Open')
+        .map((opening) => opening.replacementPlayerId)
+        .filter((playerId): playerId is string => Boolean(playerId))
+    );
     const roster: Pick<Player, 'gender'>[] = db.players
-      .filter((player) => player.teamId === teamId)
+      .filter((player) => player.teamId === teamId && !replacementPlayerIds.has(player.id))
       .map((player) => ({ gender: player.gender }));
     const pendingInvites = db.teamInvites.filter(
       (invite) =>
@@ -1303,6 +1669,35 @@ export async function createApp() {
         }
       });
     return roster;
+  };
+  const canReplaceInactivePlayer = (player: Player, team: Team, league: League): boolean => {
+    const completedMatches = db.matches
+      .filter(
+        (match) =>
+          match.leagueId === league.id &&
+          match.status === 'Final' &&
+          (match.stage === 'Regular' || match.stage === 'Group') &&
+          (match.homeTeamId === team.id || match.awayTeamId === team.id)
+      )
+      .sort((left, right) => right.week - left.week);
+    if (player.gamesPlayed === 0 && completedMatches.length >= 1) return true;
+    const latestTwo = completedMatches.slice(0, 2);
+    return latestTwo.length === 2 && latestTwo.every(
+      (match) => !db.rsvps.some((rsvp) => rsvp.matchId === match.id && rsvp.playerId === player.id)
+    );
+  };
+  const releaseReplacedPlayer = (opening: TeamRosterOpening, team: Team, now: string): void => {
+    if (!opening.replacementPlayerId) return;
+    const replacedPlayer = db.players.find(
+      (player) => player.id === opening.replacementPlayerId && player.teamId === team.id
+    );
+    if (!replacedPlayer) return;
+    replacedPlayer.teamId = '';
+    replacedPlayer.isFreeAgent = true;
+    replacedPlayer.isCaptain = false;
+    replacedPlayer.isViceCaptain = false;
+    replacedPlayer.registrationCancelledAt = now;
+    markTeamRosterChanged(team, now);
   };
   const teamBalanceChargeLocks = new Set<string>();
   const collectLeagueTeamBalances = async (
@@ -1567,7 +1962,14 @@ export async function createApp() {
     if (!MARIADB_CONFIGURED) {
       return res.status(503).json({ error: 'Database authentication is not configured.' });
     }
-    const { email, password } = req.body as { email?: string; password?: string };
+    const { email, password, accountType } = req.body as {
+      email?: string;
+      password?: string;
+      accountType?: 'player' | 'host';
+    };
+    if (accountType !== undefined && accountType !== 'player' && accountType !== 'host') {
+      return res.status(400).json({ error: 'Choose a valid account type.' });
+    }
     const normalizedEmail = email?.trim().toLowerCase();
     if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
       return res.status(400).json({ error: 'Enter a valid email address.' });
@@ -1620,7 +2022,11 @@ export async function createApp() {
           normalizedEmail,
           passwordHash,
           hashAuthValue(code),
-          isAdminEmail(normalizedEmail) ? 'admin' : 'user',
+          isAdminEmail(normalizedEmail)
+            ? 'admin'
+            : accountType === 'host'
+              ? 'host-admin'
+              : 'user',
         ]
       );
       let deliveryMethod: VerificationDeliveryMethod;
@@ -2389,6 +2795,11 @@ export async function createApp() {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
       return res.status(400).json({ error: 'Enter a valid email address.' });
     }
+    if (!isAdminEmail(email)) {
+      return res.status(403).json({
+        error: 'Super Admin accounts are limited to addresses configured in the server ADMIN_EMAILS allowlist.',
+      });
+    }
     if (password.length < 12 || password.length > 128) {
       return res.status(400).json({ error: 'Use an admin password between 12 and 128 characters.' });
     }
@@ -2449,7 +2860,7 @@ export async function createApp() {
   });
 
   if (MARIADB_CONFIGURED) {
-    app.use('/api', async (_req, res, next) => {
+    app.use('/api', async (req, res, next) => {
       let client: PoolConnection | undefined;
       let transactionOpen = false;
       let released = false;
@@ -2483,6 +2894,86 @@ export async function createApp() {
         db = normalizeLeagueDatabase(JSON.parse(rows[0].payload) as LeagueDatabase);
         mariaDbWritePending = false;
 
+        const identity = await optionalIdentity(req);
+        const visibleLeagueIds = await visibleLeagueIdsForRequest(req, identity);
+        if (isPlatformOwnerRoute(req) && identity?.role !== 'admin') {
+          await finishTransaction(false);
+          return res.status(identity ? 403 : 401).json({
+            error: identity
+              ? 'Only the platform owner (Super Admin) can perform this action.'
+              : 'Sign in with the Super Admin account to continue.',
+          });
+        }
+        if (
+          isOwnerOrHostOnlyRoute(req) &&
+          identity?.role !== 'admin' &&
+          identity?.role !== 'host-admin'
+        ) {
+          await finishTransaction(false);
+          return res.status(identity ? 403 : 401).json({
+            error: identity
+              ? 'This account cannot manage competitions.'
+              : 'Sign in with an organizer account to continue.',
+          });
+        }
+
+        const path = apiRequestPath(req);
+        const isHostingCheckout = path === '/api/hosting/checkout' && req.method === 'POST';
+        const isHostingStatus = path === '/api/hosting/status' && req.method === 'GET';
+        if ((isHostingCheckout || isHostingStatus) && identity?.role !== 'host-admin') {
+          await finishTransaction(false);
+          return res.status(identity ? 403 : 401).json({
+            error: 'Sign in with an organizer account to manage hosting access.',
+          });
+        }
+
+        if (identity?.role === 'host-admin') {
+          if (
+            isHostingCheckout ||
+            isHostingStatus ||
+            path === '/api/state' ||
+            path === '/api/private-leagues/invite-access'
+          ) {
+            if (isHostingCheckout && !db.hostingPlans.some((plan) => plan.active)) {
+              await finishTransaction(false);
+              return res.status(503).json({ error: 'No organizer plans are currently available.' });
+            }
+          } else {
+            const targetLeagueIds = requestLeagueIds(req);
+            const isCreatingLeague = path === '/api/leagues' && req.method === 'POST';
+            const entitled = hasActiveHostingEntitlement(identity.userId);
+            if (!entitled) {
+              await finishTransaction(false);
+              return res.status(402).json({ error: 'Choose and pay for a hosting plan before managing competitions.' });
+            }
+            if (
+              isCreatingLeague ||
+              (targetLeagueIds.size > 0 &&
+                Array.from(targetLeagueIds).every((leagueId) =>
+                  db.leagues.some((league) => league.id === leagueId && league.ownerUserId === identity.userId)
+                ))
+            ) {
+              if (!isCreatingLeague && targetLeagueIds.size === 0) {
+                await finishTransaction(false);
+                return res.status(403).json({ error: 'A competition must be selected for this action.' });
+              }
+            } else {
+              await finishTransaction(false);
+              return res.status(403).json({ error: 'Organizer access is limited to competitions assigned to your account.' });
+            }
+          }
+        }
+
+        if (
+          identity?.role !== 'admin' &&
+          !isPrivateAccessRequest(req) &&
+          !isPublicRosterApplication(req) &&
+          Array.from(requestLeagueIds(req)).some((leagueId) => !visibleLeagueIds.has(leagueId))
+        ) {
+          await finishTransaction(false);
+          return res.status(404).json({ error: 'Competition not found or invite access is required.' });
+        }
+
         const sendJson = res.json.bind(res);
         let responseStarted = false;
         res.once('finish', () => {
@@ -2501,9 +2992,26 @@ export async function createApp() {
           if (responseStarted) return res;
           responseStarted = true;
           void (async () => {
+            const responseLeagueIds = await visibleLeagueIdsForRequest(req, identity);
+            const scopeValue = (value: unknown): unknown => {
+              if (!value || typeof value !== 'object') return value;
+              if ('leagues' in value && Array.isArray((value as LeagueDatabase).leagues)) {
+                return scopeLeagueDatabase(value as LeagueDatabase, responseLeagueIds, identity);
+              }
+              if ('db' in value) {
+                const record = value as Record<string, unknown>;
+                return { ...record, db: scopeValue(record.db) };
+              }
+              if ('state' in value) {
+                const record = value as Record<string, unknown>;
+                return { ...record, state: scopeValue(record.state) };
+              }
+              return value;
+            };
+            const scopedBody = scopeValue(body);
             await finishTransaction(true);
             mariaDbWritePending = false;
-            sendJson(body);
+            sendJson(scopedBody);
           })().catch(async (error: unknown) => {
             console.error('Failed to persist league state to MariaDB.', error);
             mariaDbWritePending = false;
@@ -2955,6 +3463,47 @@ export async function createApp() {
       if (event.type === 'checkout.session.completed') {
         const session = event.data.object as Stripe.Checkout.Session;
         const metadata = session.metadata || {};
+        if (metadata.purpose === 'hosting_subscription') {
+          const pending = db.hostingSubscriptions.find(
+            (entry) =>
+              entry.userId === metadata.userId &&
+              entry.planId === metadata.planId &&
+              entry.billingCycle === metadata.billingCycle &&
+              entry.stripeCheckoutSessionId === session.id &&
+              entry.status === 'pending'
+          );
+          if (!pending) throw new Error('Organizer checkout does not match an active pending purchase.');
+
+          let subscriptionId: string | undefined;
+          let currentPeriodEnd: string | undefined;
+          if (session.mode === 'subscription') {
+            subscriptionId =
+              typeof session.subscription === 'string'
+                ? session.subscription
+                : session.subscription?.id;
+            if (!subscriptionId) throw new Error('Organizer subscription checkout has no subscription.');
+            const stripeSubscription = await stripe.subscriptions.retrieve(subscriptionId);
+            if (!['active', 'trialing'].includes(stripeSubscription.status)) {
+              throw new Error('Organizer subscription is not active in Stripe.');
+            }
+            const periodEnd = stripeSubscription.items.data[0]?.current_period_end;
+            if (!periodEnd) throw new Error('Organizer subscription has no billing period end.');
+            currentPeriodEnd = new Date(periodEnd * 1000).toISOString();
+          } else if (session.mode !== 'payment' || session.payment_status !== 'paid') {
+            throw new Error('Organizer one-time checkout has not been paid.');
+          }
+
+          const customerId =
+            typeof session.customer === 'string' ? session.customer : session.customer?.id;
+          pending.status = 'active';
+          pending.stripeCustomerId = customerId;
+          pending.stripeSubscriptionId = subscriptionId;
+          pending.currentPeriodEnd = currentPeriodEnd;
+          pending.expiresAt =
+            pending.billingCycle === 'monthly'
+              ? currentPeriodEnd
+              : metadata.expiresAt || pending.expiresAt;
+        }
         if (metadata.purpose === 'captain_payment_method' && session.mode === 'setup') {
           const team = db.teams.find((entry) => entry.id === metadata.teamId);
           const setupIntentId =
@@ -3306,7 +3855,11 @@ export async function createApp() {
               invite.paymentIntentId = paymentIntentId;
             } else if (
               !evaluation.allowed ||
-              db.players.some((player) => player.email.toLowerCase() === invite.invitedEmail?.toLowerCase()) ||
+              db.players.some(
+                (player) =>
+                  player.leagueId === invite.leagueId &&
+                  player.email.trim().toLowerCase() === invite.invitedEmail?.trim().toLowerCase()
+              ) ||
               !openingHasSpace ||
               !isEligibleAdultBirthDate(invite.invitedDateOfBirth) ||
               !invite.waiverSignedAt ||
@@ -3339,6 +3892,7 @@ export async function createApp() {
               }
               const player = registrationInvitePlayer(invite, team, league, nowIso);
               db.players.push(player);
+              if (opening) releaseReplacedPlayer(opening, team, nowIso);
               closeRosterOpeningSlotForInvite(invite, player.id);
               if (team.seasonFeeSettled) {
                 if (captainRefund > 0 && team.captainPaymentIntentId) {
@@ -3358,6 +3912,30 @@ export async function createApp() {
               setTeamConfirmation(team, league);
             }
           }
+        }
+      } else if (event.type.startsWith('customer.subscription.')) {
+        const stripeSubscription = event.data.object as Stripe.Subscription;
+        const hostingSubscription = db.hostingSubscriptions.find(
+          (entry) => entry.stripeSubscriptionId === stripeSubscription.id
+        );
+        if (hostingSubscription) {
+          hostingSubscription.status =
+            stripeSubscription.status === 'active' || stripeSubscription.status === 'trialing'
+              ? 'active'
+              : stripeSubscription.status === 'canceled'
+                ? 'cancelled'
+                : stripeSubscription.status === 'past_due' || stripeSubscription.status === 'unpaid'
+                  ? 'past_due'
+                  : hostingSubscription.status;
+          const periodEnd = stripeSubscription.items.data
+            .map((item) => item.current_period_end)
+            .filter((timestamp) => timestamp > 0)
+            .sort((a, b) => a - b)[0];
+          hostingSubscription.currentPeriodEnd =
+            periodEnd
+              ? new Date(periodEnd * 1000).toISOString()
+              : hostingSubscription.currentPeriodEnd;
+          hostingSubscription.expiresAt = hostingSubscription.currentPeriodEnd;
         }
       }
 
@@ -3820,7 +4398,11 @@ export async function createApp() {
     const evaluation = evaluateTeamRosterAddition(team, league, reservedRoster, invite.invitedGender);
     if (
       !evaluation.allowed ||
-      db.players.some((player) => player.email.trim().toLowerCase() === identity.email)
+      db.players.some(
+        (player) =>
+          player.leagueId === invite.leagueId &&
+          player.email.trim().toLowerCase() === identity.email
+      )
     ) {
       return res.status(409).json({ error: evaluation.reason || 'The team roster is full.' });
     }
@@ -3949,7 +4531,11 @@ export async function createApp() {
     const evaluation = evaluateTeamRosterAddition(team, league, roster, invite.invitedGender);
     if (
       !evaluation.allowed ||
-      db.players.some((player) => player.email.toLowerCase() === invite.invitedEmail?.toLowerCase())
+      db.players.some(
+        (player) =>
+          player.leagueId === invite.leagueId &&
+          player.email.trim().toLowerCase() === invite.invitedEmail?.trim().toLowerCase()
+      )
     ) {
       return res.status(409).json({ error: evaluation.reason || 'The team roster is full.' });
     }
@@ -3959,6 +4545,7 @@ export async function createApp() {
     invite.waiverSignedAt = nowIso;
     const player = registrationInvitePlayer(invite, team, league, nowIso);
     db.players.push(player);
+    if (opening) releaseReplacedPlayer(opening, team, nowIso);
     closeRosterOpeningSlotForInvite(invite, player.id);
     invite.status = 'Accepted';
     markTeamRosterChanged(team, nowIso);
@@ -4033,9 +4620,6 @@ export async function createApp() {
   app.post('/api/admin/rosters', async (req, res) => {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
-    if (identity.role !== 'admin') {
-      return res.status(403).json({ error: 'Only a database administrator can add roster players.' });
-    }
 
     const body = req.body as Record<string, unknown> | null;
     if (!body || typeof body !== 'object') {
@@ -4076,6 +4660,9 @@ export async function createApp() {
     const team = db.teams.find((entry) => entry.id === teamId && entry.leagueId === leagueId);
     if (!league || !team) {
       return res.status(404).json({ error: 'The selected team was not found in that league.' });
+    }
+    if (!canManageLeague(identity, league.id)) {
+      return res.status(403).json({ error: 'Only the platform owner or assigned host can manage this roster.' });
     }
     if (team.registrationUnavailable) {
       return res.status(409).json({ error: 'Roster changes are disabled for a cancelled team registration.' });
@@ -4144,9 +4731,6 @@ export async function createApp() {
   app.post('/api/admin/teams', async (req, res) => {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
-    if (identity.role !== 'admin') {
-      return res.status(403).json({ error: 'Only a database administrator can create a team.' });
-    }
 
     const body = req.body as Record<string, unknown> | null;
     if (!body || typeof body !== 'object') {
@@ -4182,6 +4766,9 @@ export async function createApp() {
 
     const league = db.leagues.find((entry) => entry.id === leagueId);
     if (!league) return res.status(404).json({ error: 'League not found.' });
+    if (!canManageLeague(identity, league.id)) {
+      return res.status(403).json({ error: 'Only the platform owner or assigned host can manage this league.' });
+    }
     if (db.teams.some(
       (team) => team.leagueId === league.id && team.name.trim().toLowerCase() === normalizedTeamName.toLowerCase()
     )) {
@@ -4296,12 +4883,11 @@ export async function createApp() {
   app.delete('/api/admin/leagues/:leagueId/participants/:playerId', async (req, res) => {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
-    if (identity.role !== 'admin') {
-      return res.status(403).json({ error: 'Only a database administrator can remove league participants.' });
-    }
-
     const league = db.leagues.find((entry) => entry.id === req.params.leagueId);
     if (!league) return res.status(404).json({ error: 'League, tournament, pickup session, or event not found.' });
+    if (!canManageLeague(identity, league.id)) {
+      return res.status(403).json({ error: 'Only the platform owner or assigned host can manage this competition.' });
+    }
     const player = db.players.find(
       (entry) => entry.id === req.params.playerId && entry.leagueId === league.id
     );
@@ -4434,14 +5020,14 @@ export async function createApp() {
   app.post('/api/admin/leagues/:leagueId/teams/:teamId/cancel-registration', async (req, res) => {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
-    if (identity.role !== 'admin') {
-      return res.status(403).json({ error: 'Only an administrator can cancel team registrations.' });
-    }
     const league = db.leagues.find((entry) => entry.id === req.params.leagueId);
     const team = db.teams.find(
       (entry) => entry.id === req.params.teamId && entry.leagueId === req.params.leagueId
     );
     if (!league || !team) return res.status(404).json({ error: 'Team or competition not found.' });
+    if (!canManageLeague(identity, league.id)) {
+      return res.status(403).json({ error: 'Only the platform owner or assigned host can manage this competition.' });
+    }
     if (league.tournamentEventFormat === 'pickup-soccer') {
       return res.status(409).json({ error: 'Remove pickup participants individually to release player capacity.' });
     }
@@ -4535,9 +5121,318 @@ export async function createApp() {
     return res.json({ db, waitlistNotification, refundRequiresManualReview: team.amountPaid > 0 });
   });
 
+  app.patch('/api/admin/hosting-plans', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Only the platform owner can configure organizer plans.' });
+    }
+
+    const plans = req.body?.plans;
+    if (!Array.isArray(plans) || plans.length !== 3) {
+      return res.status(400).json({ error: 'Submit all three organizer plans.' });
+    }
+
+    const expectedIds = new Set(['starter', 'league', 'club']);
+    const normalizedPlans: HostingPlan[] = [];
+    for (const plan of plans) {
+      if (
+        !plan ||
+        typeof plan !== 'object' ||
+        !expectedIds.delete(String(plan.id)) ||
+        typeof plan.name !== 'string' ||
+        !plan.name.trim() ||
+        plan.name.trim().length > 80 ||
+        typeof plan.description !== 'string' ||
+        plan.description.length > 500 ||
+        !Array.isArray(plan.features) ||
+        plan.features.length > 30 ||
+        plan.features.some(
+          (feature: unknown) => typeof feature !== 'string' || !feature.trim() || feature.length > 160
+        ) ||
+        typeof plan.active !== 'boolean'
+      ) {
+        return res.status(400).json({ error: 'One or more organizer plan fields are invalid.' });
+      }
+
+      const prices: Array<number | null> = [
+        plan.monthlyPriceCad,
+        plan.perSeasonPriceCad,
+        plan.perEventPriceCad,
+      ];
+      if (
+        prices.some(
+          (price) =>
+            price !== null &&
+            (typeof price !== 'number' || !Number.isFinite(price) || price < 0 || price > 100000)
+        )
+      ) {
+        return res.status(400).json({ error: 'Plan prices must be between $0 and $100,000 CAD, or unset.' });
+      }
+
+      normalizedPlans.push({
+        id: plan.id,
+        name: plan.name.trim(),
+        description: plan.description.trim(),
+        monthlyPriceCad: plan.monthlyPriceCad,
+        perSeasonPriceCad: plan.perSeasonPriceCad,
+        perEventPriceCad: plan.perEventPriceCad,
+        features: plan.features.map((feature: string) => feature.trim()),
+        active: plan.active,
+      });
+    }
+    if (expectedIds.size > 0) {
+      return res.status(400).json({ error: 'Submit each organizer plan exactly once.' });
+    }
+
+    db.hostingPlans = normalizedPlans;
+    res.json(db);
+  });
+
+  app.post('/api/hosting/checkout', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'host-admin') {
+      return res.status(403).json({ error: 'Only organizer accounts can purchase hosting plans.' });
+    }
+
+    const plan = db.hostingPlans.find(
+      (entry) => entry.id === req.body?.planId && entry.active
+    );
+    const billingCycle = req.body?.billingCycle as HostingSubscription['billingCycle'] | undefined;
+    if (!plan || !billingCycle || !['monthly', 'season', 'event'].includes(billingCycle)) {
+      return res.status(400).json({ error: 'Choose an available organizer plan and billing cycle.' });
+    }
+    const price =
+      billingCycle === 'monthly'
+        ? plan.monthlyPriceCad
+        : billingCycle === 'season'
+          ? plan.perSeasonPriceCad
+          : plan.perEventPriceCad;
+    if (price === null || price === undefined || !Number.isFinite(price) || price <= 0) {
+      return res.status(409).json({ error: 'The platform owner has not configured a payable price for this option.' });
+    }
+
+    let expiresAt: string | undefined;
+    if (billingCycle !== 'monthly') {
+      const endDate = req.body?.accessEndsAt;
+      if (
+        typeof endDate !== 'string' ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(endDate) ||
+        !Number.isFinite(Date.parse(`${endDate}T23:59:59Z`)) ||
+        Date.parse(`${endDate}T23:59:59Z`) <= Date.now() ||
+        Date.parse(`${endDate}T23:59:59Z`) > Date.now() + 2 * 366 * 24 * 60 * 60 * 1000
+      ) {
+        return res.status(400).json({ error: 'Choose an access end date within the next two years for season or event billing.' });
+      }
+      expiresAt = new Date(`${endDate}T23:59:59Z`).toISOString();
+    }
+
+    const paymentClient = requireStripe(res);
+    if (!paymentClient) return;
+    const pending = db.hostingSubscriptions.find(
+      (subscription) =>
+        subscription.userId === identity.userId &&
+        subscription.planId === plan.id &&
+        subscription.billingCycle === billingCycle &&
+        subscription.status === 'pending' &&
+        subscription.expiresAt === expiresAt &&
+        subscription.stripeCheckoutSessionId
+    );
+    if (pending?.stripeCheckoutSessionId) {
+      const priorSession = await paymentClient.checkout.sessions.retrieve(
+        pending.stripeCheckoutSessionId
+      );
+      if (priorSession.status === 'open' && priorSession.url) {
+        return res.json({ checkoutUrl: priorSession.url });
+      }
+      if (priorSession.status === 'complete') {
+        return res.status(409).json({ error: 'Your payment is processing. Refresh the organizer portal shortly.' });
+      }
+    }
+
+    try {
+      const metadata = {
+        purpose: 'hosting_subscription',
+        userId: identity.userId,
+        planId: plan.id,
+        billingCycle,
+        expiresAt: expiresAt || '',
+      };
+      const checkout = await paymentClient.checkout.sessions.create({
+        mode: billingCycle === 'monthly' ? 'subscription' : 'payment',
+        customer_email: identity.email,
+        line_items: [
+          {
+            quantity: 1,
+            price_data: {
+              currency: 'cad',
+              unit_amount: Math.round(price * 100),
+              product_data: { name: `${plan.name} organizer hosting (${billingCycle})` },
+              ...(billingCycle === 'monthly' ? { recurring: { interval: 'month' as const } } : {}),
+            },
+          },
+        ],
+        metadata,
+        ...(billingCycle === 'monthly'
+          ? { subscription_data: { metadata } }
+          : {}),
+        success_url: `${appBaseUrl()}/admin?hosting=success`,
+        cancel_url: `${appBaseUrl()}/admin?hosting=cancelled`,
+      });
+      if (!checkout.url) throw new Error('Stripe did not return a hosting checkout URL.');
+      db.hostingSubscriptions = db.hostingSubscriptions.filter(
+        (subscription) =>
+          !(
+            subscription.userId === identity.userId &&
+            subscription.planId === plan.id &&
+            subscription.billingCycle === billingCycle &&
+            subscription.status === 'pending'
+          )
+      );
+      db.hostingSubscriptions.push({
+        userId: identity.userId,
+        planId: plan.id,
+        billingCycle,
+        status: 'pending',
+        stripeCheckoutSessionId: checkout.id,
+        expiresAt,
+      });
+      saveDatabase(db);
+      return res.json({ checkoutUrl: checkout.url });
+    } catch (error) {
+      console.error(`Unable to create organizer checkout for ${identity.userId}.`, error);
+      return res.status(502).json({ error: 'Could not start hosting checkout. Please try again.' });
+    }
+  });
+
+  app.get('/api/hosting/status', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'host-admin') {
+      return res.status(403).json({ error: 'Only organizer accounts can view hosting access.' });
+    }
+    res.json({
+      hasActiveEntitlement: hasActiveHostingEntitlement(identity.userId),
+      subscriptions: db.hostingSubscriptions.filter((entry) => entry.userId === identity.userId),
+    });
+  });
+
+  app.post('/api/leagues/:id/invite-code', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const league = db.leagues.find((entry) => entry.id === req.params.id);
+    if (!league) return res.status(404).json({ error: 'Competition not found.' });
+    if (identity.role !== 'admin' && league.ownerUserId !== identity.userId) {
+      return res.status(403).json({ error: 'Only the platform owner or competition host can create an invite code.' });
+    }
+    const code = randomBytes(5).toString('hex').toUpperCase();
+    if (code.length < 8) return res.status(500).json({ error: 'Could not generate an invite code.' });
+    league.visibility = 'private';
+    league.inviteCodeHash = hashAuthValue(code);
+    saveDatabase(db);
+    res.json({ code, leagueId: league.id });
+  });
+
+  app.post('/api/leagues/:id/invite-access', async (req, res) => {
+    const league = db.leagues.find((entry) => entry.id === req.params.id);
+    if (!league || league.visibility !== 'private' || !league.inviteCodeHash) {
+      return res.status(404).json({ error: 'Private competition not found or invite access is not configured.' });
+    }
+    const submittedCode = typeof req.body?.code === 'string' ? req.body.code.trim().toUpperCase() : '';
+    if (!/^[A-Z0-9]{8,20}$/.test(submittedCode)) {
+      return res.status(400).json({ error: 'Enter a valid invite code.' });
+    }
+    const expectedHash = Buffer.from(league.inviteCodeHash, 'hex');
+    const submittedHash = Buffer.from(hashAuthValue(submittedCode), 'hex');
+    if (expectedHash.length !== submittedHash.length || !timingSafeEqual(expectedHash, submittedHash)) {
+      return res.status(403).json({ error: 'That invite code is not valid for this competition.' });
+    }
+    const accessToken = randomBytes(32).toString('base64url');
+    try {
+      await getMariaDbPool().execute(
+        `INSERT INTO ball_out_private_league_access (token_hash, league_id, expires_at)
+         VALUES (?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 7 DAY))`,
+        [hashAuthValue(accessToken), league.id]
+      );
+      res.json({ accessToken, leagueId: league.id, expiresInDays: 7 });
+    } catch (error) {
+      console.error(`Unable to grant private invite access for league ${league.id}.`, error);
+      res.status(503).json({ error: 'Could not grant private competition access. Try again.' });
+    }
+  });
+
+  app.post('/api/private-leagues/invite-access', async (req, res) => {
+    const submittedCode = typeof req.body?.code === 'string' ? req.body.code.trim().toUpperCase() : '';
+    if (!/^[A-Z0-9]{8,20}$/.test(submittedCode)) {
+      return res.status(400).json({ error: 'Enter a valid invite code.' });
+    }
+    const submittedHash = Buffer.from(hashAuthValue(submittedCode), 'hex');
+    const league = db.leagues.find((entry) => {
+      if (entry.visibility !== 'private' || !entry.inviteCodeHash) return false;
+      const expectedHash = Buffer.from(entry.inviteCodeHash, 'hex');
+      return expectedHash.length === submittedHash.length && timingSafeEqual(expectedHash, submittedHash);
+    });
+    if (!league) {
+      return res.status(403).json({ error: 'That invite code is not valid for a private competition.' });
+    }
+    const accessToken = randomBytes(32).toString('base64url');
+    try {
+      await getMariaDbPool().execute(
+        `INSERT INTO ball_out_private_league_access (token_hash, league_id, expires_at)
+         VALUES (?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 7 DAY))`,
+        [hashAuthValue(accessToken), league.id]
+      );
+      res.json({ accessToken, leagueId: league.id, expiresInDays: 7 });
+    } catch (error) {
+      console.error(`Unable to grant private invite access for league ${league.id}.`, error);
+      res.status(503).json({ error: 'Could not grant private competition access. Try again.' });
+    }
+  });
+
   app.get('/api/state', (_req, res) => {
     if (pruneExpiredCommunityPosts()) saveDatabase(db);
     res.json(db);
+  });
+
+  app.get('/api/open-roster-board', async (req, res) => {
+    const identity = await optionalIdentity(req);
+    const visibleLeagueIds = await visibleLeagueIdsForRequest(req, identity);
+    const openings: PublicRosterOpening[] = (db.rosterOpenings || [])
+      .filter((opening) => opening.status === 'Open')
+      .flatMap((opening) => {
+        const league = db.leagues.find((entry) => entry.id === opening.leagueId);
+        if (
+          !league ||
+          (league.visibility === 'private' &&
+            !league.allowPublicFreeAgentApplications &&
+            !visibleLeagueIds.has(league.id))
+        ) {
+          return [];
+        }
+        const pending = db.teamInvites.filter(
+          (invite) =>
+            invite.rosterOpeningId === opening.id &&
+            (invite.source === 'open-roster' ||
+              invite.source === 'open-roster-application') &&
+            (invite.status === 'Pending' || invite.status === 'Payment Pending')
+        ).length;
+        const joined = opening.playersJoined ?? (opening.filledByPlayerId ? 1 : 0);
+        if (joined + pending >= Math.max(1, opening.playersNeeded ?? 1)) return [];
+        const { replacementPlayerId: _replacementPlayerId, ...publicOpening } = opening;
+        return [{
+          opening: publicOpening,
+          league: {
+            id: league.id,
+            name: league.name,
+            city: league.city,
+            region: league.region,
+            division: league.division,
+            visibility: league.visibility || 'public',
+          },
+        }];
+      });
+    res.json({ openings });
   });
 
   app.post(
@@ -4823,6 +5718,8 @@ export async function createApp() {
 
   // Create League or Monthly Tournament (Requires manual venue name typing — no pre-loaded defaults)
   app.post('/api/leagues', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
     const body = req.body as Partial<League> & {
       venueName?: string;
       venueAddress?: string;
@@ -4835,12 +5732,27 @@ export async function createApp() {
     if (body.managedByBallOut !== undefined && typeof body.managedByBallOut !== 'boolean') {
       return res.status(400).json({ error: 'Choose whether Ball Out Soccer manages this league.' });
     }
+    if (body.visibility !== undefined && body.visibility !== 'public' && body.visibility !== 'private') {
+      return res.status(400).json({ error: 'Choose public or private visibility for this competition.' });
+    }
+    if (
+      body.allowPublicFreeAgentApplications !== undefined &&
+      typeof body.allowPublicFreeAgentApplications !== 'boolean'
+    ) {
+      return res.status(400).json({ error: 'Choose whether public free agents can apply to this competition.' });
+    }
+    if (body.primaryColor !== undefined && !/^#[0-9a-f]{6}$/i.test(body.primaryColor)) {
+      return res.status(400).json({ error: 'Enter a valid six-digit hex color for the league theme.' });
+    }
     const managedByBallOut = body.managedByBallOut !== false;
     const hostEmail = typeof body.hostEmail === 'string' ? body.hostEmail.trim().toLowerCase() : '';
     const hostSocialUrl = typeof body.hostSocialUrl === 'string' ? body.hostSocialUrl.trim() : '';
     if (!isValidPublicContactEmail(hostEmail)) {
       return res.status(400).json({ error: 'Enter a valid host contact email address.' });
     }
+    const ownerUserId = identity.role === 'host-admin'
+      ? identity.userId
+      : await findHostUserId(hostEmail);
     if (
       hostSocialUrl.length > 2048 ||
       (!managedByBallOut && hostSocialUrl !== '' && !isValidPublicHttpUrl(hostSocialUrl))
@@ -5018,6 +5930,11 @@ export async function createApp() {
 
     const newLeague: League = {
       id: uid('lg'),
+      ownerUserId,
+      visibility: body.visibility || 'public',
+      allowPublicFreeAgentApplications: Boolean(body.allowPublicFreeAgentApplications),
+      primaryColor: body.primaryColor || undefined,
+      logoUrl: body.logoUrl || undefined,
       name: body.name.trim(),
       city: cityName,
       region: String(body.region || '').trim() || undefined,
@@ -5088,6 +6005,8 @@ export async function createApp() {
   app.patch('/api/leagues/:id', async (req, res) => {
     const league = db.leagues.find((l) => l.id === req.params.id);
     if (!league) return res.status(404).json({ error: 'League not found' });
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
     const previousStatus = league.status;
     const previousDivision = league.division;
     const previousMaxTeams = league.maxTeams;
@@ -5099,6 +6018,18 @@ export async function createApp() {
       venueFields?: string[];
       entryFeeDeposit?: number;
     };
+    if (body.visibility !== undefined && body.visibility !== 'public' && body.visibility !== 'private') {
+      return res.status(400).json({ error: 'Choose public or private visibility for this competition.' });
+    }
+    if (
+      body.allowPublicFreeAgentApplications !== undefined &&
+      typeof body.allowPublicFreeAgentApplications !== 'boolean'
+    ) {
+      return res.status(400).json({ error: 'Choose whether public free agents can apply to this competition.' });
+    }
+    if (body.primaryColor !== undefined && !/^#[0-9a-f]{6}$/i.test(body.primaryColor)) {
+      return res.status(400).json({ error: 'Enter a valid six-digit hex color for the league theme.' });
+    }
     if (
       body.imageUrl !== undefined &&
       (typeof body.imageUrl !== 'string' ||
@@ -5318,10 +6249,14 @@ export async function createApp() {
       venueFields,
       entryFeeDeposit: _ignoredDeposit,
       teamBalanceDueDate: _ignoredBalanceDueDate,
+      ownerUserId: requestedOwnerUserId,
+      inviteCodeHash: _ignoredInviteCodeHash,
       ...leagueFields
     } = body;
     void _ignoredDeposit;
     void _ignoredBalanceDueDate;
+    void _ignoredInviteCodeHash;
+    void requestedOwnerUserId;
     Object.assign(league, leagueFields, {
       division: updatedDivision,
       competitionStructure: updatedCompetitionStructure,
@@ -5346,6 +6281,11 @@ export async function createApp() {
         ? { hostSocialUrl: nextManagedByBallOut ? undefined : hostSocialUrl || undefined }
         : {}),
     });
+    if (identity.role === 'admin' && body.hostEmail !== undefined) {
+      league.ownerUserId = await findHostUserId(hostEmail);
+    } else if (identity.role === 'host-admin') {
+      league.ownerUserId = identity.userId;
+    }
     if (body.tournamentEventDates !== undefined && league.leagueType === 'Tournament') {
       if (body.tournamentEventDates[0]) league.startDate = body.tournamentEventDates[0];
       for (const match of db.matches) {
@@ -7728,9 +8668,6 @@ export async function createApp() {
     const team = db.teams.find((entry) => entry.id === opening.teamId);
     const league = db.leagues.find((entry) => entry.id === opening.leagueId);
     if (!team || !league) return res.status(404).json({ error: 'Team or league not found.' });
-    if (team.stripeCustomerId) {
-      return res.status(403).json({ error: 'This roster spot is filled through a secure email invitation from the captain.' });
-    }
     const gamesRemaining = remainingTeamGames(team.id, league.id);
     if (gamesRemaining < 4) {
       opening.status = 'Closed';
@@ -7757,8 +8694,8 @@ export async function createApp() {
     if (!isEligibleAdultBirthDate(dateOfBirth)) {
       return res.status(400).json({ error: 'Participants must be 18 or older. Enter a valid date of birth.' });
     }
-    if (opening.fee > 0) {
-      return res.status(402).json({ error: 'Paid roster spots require an invitation from the team captain.' });
+    if (opening.fee > 0 && !team.stripeCustomerId) {
+      return res.status(409).json({ error: 'This paid replacement spot is not configured for secure payment.' });
     }
     if (!waiverSigned || !waiverSignatureName?.trim()) {
       return res.status(400).json({ error: 'Digital liability waiver signature is required.' });
@@ -7823,14 +8760,14 @@ export async function createApp() {
       invitedDateOfBirth: dateOfBirth,
       invitedGender: playerGender,
       position: position || opening.position,
-      isPaidInFullFreeJoin: true,
+      isPaidInFullFreeJoin: opening.fee === 0,
       status: 'Pending',
       createdAt: new Date().toISOString(),
       source: 'open-roster-application',
       rosterOpeningId: opening.id,
       waiverSignatureName: waiverSignatureName.trim(),
       waiverSignedAt: new Date().toISOString(),
-      feeDue: 0,
+      feeDue: opening.fee,
     };
     db.teamInvites.unshift(application);
     saveDatabase(db);
@@ -7885,7 +8822,6 @@ export async function createApp() {
     ).length;
     if (
       opening.status !== 'Open' ||
-      opening.fee > 0 ||
       (opening.playersJoined ?? (opening.filledByPlayerId ? 1 : 0)) + otherOpeningReservations >=
         Math.max(1, opening.playersNeeded ?? 1) ||
       remainingTeamGames(team.id, league.id) < 4
@@ -7917,6 +8853,57 @@ export async function createApp() {
     }
 
     const now = new Date().toISOString();
+    if (opening.fee > 0) {
+      if (!team.stripeCustomerId || !stripe) {
+        return res.status(503).json({ error: 'Secure payment is not available for this replacement spot.' });
+      }
+      if (!isSmtpConfigured()) {
+        return res.status(503).json({ error: 'Invitation email delivery is not configured.' });
+      }
+      const invite: TeamInvite = {
+        id: uid('inv'),
+        teamId: team.id,
+        teamName: team.name,
+        leagueId: league.id,
+        leagueName: league.name,
+        invitedPlayerId: application.applicantPlayerId,
+        invitedName: application.invitedName,
+        invitedEmail: application.invitedEmail,
+        invitedDateOfBirth: application.invitedDateOfBirth,
+        invitedGender: application.invitedGender,
+        position: application.position,
+        isPaidInFullFreeJoin: false,
+        status: 'Pending',
+        createdAt: now,
+        source: 'open-roster',
+        rosterOpeningId: opening.id,
+        feeDue: opening.fee,
+        waiverSignatureName: application.waiverSignatureName,
+        waiverSignedAt: application.waiverSignedAt,
+      };
+      db.teamInvites.unshift(invite);
+      try {
+        const inviteUrl = `${appBaseUrl()}/programs?invite=${encodeURIComponent(invite.id)}`;
+        await sendAppEmail({
+          to: invite.invitedEmail || '',
+          subject: `Replacement roster invitation from ${team.name}`,
+          html: `<p>Hi ${escapeHtml(invite.invitedName)},</p><p>Your application to replace an inactive player on ${escapeHtml(team.name)} in ${escapeHtml(league.name)} was approved. The remaining registration balance is $${opening.fee.toFixed(2)}.</p><p><a href="${inviteUrl}">Review invitation and payment</a></p>`,
+        });
+        invite.emailSentAt = now;
+        application.status = 'Accepted';
+        saveDatabase(db);
+        return res.json({ db, application, invite });
+      } catch (error) {
+        invite.status = 'Declined';
+        saveDatabase(db);
+        console.error(`SMTP delivery failed for replacement roster invite ${invite.id}.`, error);
+        return res.status(502).json({
+          error: 'The application was approved but the payment invitation email failed. Check SMTP configuration and try again.',
+          db,
+        });
+      }
+    }
+
     const previousTeam = player ? db.teams.find((entry) => entry.id === player.teamId) : undefined;
     const joiningPlayer: Player = player || {
       id: uid('pl'),
@@ -7968,6 +8955,7 @@ export async function createApp() {
     joiningPlayer.registrationPaidAmount = 0;
     joiningPlayer.jerseyNumber = roster.length + 1;
 
+    releaseReplacedPlayer(opening, team, now);
     if (previousTeam && previousTeam.id !== team.id) markTeamRosterChanged(previousTeam, now);
     markTeamRosterChanged(team, now);
     setTeamConfirmation(team, league);
@@ -8026,47 +9014,80 @@ export async function createApp() {
     const team = db.teams.find((entry) => entry.id === req.params.id);
     const league = db.leagues.find((entry) => entry.id === team?.leagueId);
     if (!team || !league) return res.status(404).json({ error: 'Team or league not found.' });
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
     if (team.registrationUnavailable) {
       return res.status(409).json({ error: 'This team registration is no longer available.' });
     }
     if (team.stripeCustomerId) {
-      const identity = await verifiedIdentity(req, res);
-      if (!identity) return;
       if (team.captainAccountId !== identity.userId) {
         return res.status(403).json({ error: 'Only this team’s verified captain can post roster requests.' });
       }
       if (!requireStripe(res)) return;
     }
-    const { playerId, playersNeeded, fee, position, gender } = req.body as {
-      playerId: string;
+    const { playerId, playersNeeded, fee, feeHandling, position, gender, replacementPlayerId } = req.body as {
+      playerId?: string;
       playersNeeded: number;
       fee: number;
+      feeHandling?: 'remaining-balance' | 'free';
       position?: Player['position'];
       gender?: 'Male' | 'Female';
+      replacementPlayerId?: string;
     };
-    if (!db.players.some((player) => player.id === playerId && player.teamId === team.id && player.isCaptain)) {
+    const selectedFeeHandling = feeHandling === 'free' ? 'free' : 'remaining-balance';
+    const slotFee = selectedFeeHandling === 'free' ? 0 : Number(fee);
+    const requestingCaptain = playerId
+      ? db.players.find((player) => player.id === playerId && player.teamId === team.id && player.isCaptain)
+      : undefined;
+    const isHost = canManageLeague(identity, league.id);
+    if ((!requestingCaptain || requestingCaptain.email.trim().toLowerCase() !== identity.email) && !isHost) {
       return res.status(403).json({ error: 'Only the team captain can post roster openings.' });
     }
-    if (team.amountPaid < team.totalFee) {
+    if (
+      team.amountPaid < team.totalFee &&
+      !(replacementPlayerId && selectedFeeHandling === 'remaining-balance' && slotFee > 0)
+    ) {
       return res.status(400).json({ error: 'The captain must cover the remaining team fee before posting open spots.' });
     }
     const gamesRemaining = remainingTeamGames(team.id, league.id);
     if (gamesRemaining < 4) {
       return res.status(400).json({ error: 'Roster requests require at least 4 scheduled games to remain.' });
     }
-    const roster = db.players.filter((player) => player.teamId === team.id);
     const rosterLimit = Math.min(team.rosterLimit || league.rosterMaxCap, league.rosterMaxCap || 22);
     const simulatedRoster = teamRosterWithReservations(team.id);
+    let replacedPlayer: Player | undefined;
+    if (replacementPlayerId) {
+      replacedPlayer = db.players.find(
+        (player) => player.id === replacementPlayerId && player.teamId === team.id
+      );
+      if (!replacedPlayer || !canReplaceInactivePlayer(replacedPlayer, team, league)) {
+        return res.status(409).json({
+          error: 'Only a player with no appearances after a completed week, or two consecutive un-RSVP’d matches, can be replaced.',
+        });
+      }
+      if (
+        (db.rosterOpenings || []).some(
+          (opening) => opening.replacementPlayerId === replacedPlayer?.id && opening.status === 'Open'
+        )
+      ) {
+        return res.status(409).json({ error: 'A replacement request is already open for this roster slot.' });
+      }
+      const targetIndex = simulatedRoster.findIndex((entry) => entry.gender === replacedPlayer?.gender);
+      if (targetIndex >= 0) simulatedRoster.splice(targetIndex, 1);
+    }
     const slotsAvailable = rosterLimit - simulatedRoster.length;
     const requestedSlots = Math.floor(Number(playersNeeded));
-    const slotFee = Number(fee);
     if (!Number.isInteger(requestedSlots) || requestedSlots < 1 || requestedSlots > slotsAvailable) {
       return res.status(400).json({ error: `Choose between 1 and ${Math.max(0, slotsAvailable)} available roster spots.` });
     }
     if (!Number.isFinite(slotFee) || slotFee < 0 || slotFee > league.entryFeeTeam) {
       return res.status(400).json({ error: `Enter a slot fee from $0 to $${league.entryFeeTeam}.` });
     }
+    if (slotFee > 0 && !team.stripeCustomerId) {
+      return res.status(400).json({ error: 'Connect Stripe to collect a replacement player’s remaining balance.' });
+    }
     const selectedGender = gender === 'Female' ? 'Female' : 'Male';
+    const roster = db.players.filter((player) => player.teamId === team.id);
     const captain = roster.find((player) => player.isCaptain) || roster[0];
     if (!captain) return res.status(400).json({ error: 'A team captain is required before requesting roster spots.' });
     let eligibleSlots = true;
@@ -8095,6 +9116,8 @@ export async function createApp() {
       gamesRemaining,
       status: 'Open',
       createdAt: new Date().toISOString(),
+      replacementPlayerId: replacedPlayer?.id,
+      feeHandling: selectedFeeHandling,
     };
     db.rosterOpenings = db.rosterOpenings || [];
     db.rosterOpenings.unshift(opening);
@@ -9141,6 +10164,9 @@ export async function createApp() {
       fieldLocation: [venue?.name || league.locationName, venue?.address, match.fieldNumber]
         .filter(Boolean)
         .join(' · '),
+      city: league.city,
+      venue: venue?.name || league.locationName,
+      division: league.division,
       positionNeeded: positionNeeded || 'ANY',
       skillLevel: league.skillLevel,
       subFee: subFee || 'Free / Covered by Team',
@@ -9163,8 +10189,13 @@ export async function createApp() {
       guestPosition?: Player['position'];
     };
     const player = playerId
-      ? db.players.find((entry) => entry.id === playerId && entry.leagueId === sub.leagueId)
-      : undefined;
+      ? db.players.find((entry) => entry.id === playerId && entry.email.trim().toLowerCase() === identity.email)
+      : db.players.find(
+          (entry) =>
+            entry.email.trim().toLowerCase() === identity.email &&
+            entry.availableToSub === true &&
+            !entry.registrationCancelledAt
+        );
     if (playerId && !player) return res.status(404).json({ error: 'Player not found in this league.' });
     if (player && player.email.trim().toLowerCase() !== identity.email) {
       return res.status(403).json({ error: 'Sign in with the player account accepting this sub request.' });
@@ -9225,7 +10256,7 @@ export async function createApp() {
     }
 
     sub.status = 'Claimed';
-    sub.claimedByPlayerId = player?.id;
+    sub.claimedByPlayerId = player?.leagueId === sub.leagueId ? player.id : undefined;
     sub.claimedByName = claimantName;
     sub.claimedByPosition = claimantPosition;
     sub.claimedByAccountHash = hashAuthValue(identity.userId);
@@ -10589,8 +11620,8 @@ export async function createApp() {
     }
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
-    if (identity.role !== 'admin') {
-      return res.status(403).json({ error: 'Only an administrator can directly finalize a match result.' });
+    if (!canManageLeague(identity, match.leagueId)) {
+      return res.status(403).json({ error: 'Only the platform owner or assigned host can directly finalize a match result.' });
     }
     const { homeScore, awayScore, events, loanAppearancePlayerIds } = req.body as {
       homeScore: number;

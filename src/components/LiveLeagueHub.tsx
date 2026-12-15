@@ -61,6 +61,8 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
   const [scheduleView, setScheduleView] = useState<'league' | 'team'>('league');
   const [scheduleTeamId, setScheduleTeamId] = useState('');
   const [hypeFeedback, setHypeFeedback] = useState('');
+  const [subFeedback, setSubFeedback] = useState('');
+  const [subClaimBusyId, setSubClaimBusyId] = useState('');
   const [scoreDrafts, setScoreDrafts] = useState<Record<string, { home: string; away: string }>>({});
   const [scoreBusyMatchId, setScoreBusyMatchId] = useState('');
   const [scoreFeedback, setScoreFeedback] = useState('');
@@ -235,6 +237,40 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
       window.clearInterval(timer);
     };
   }, [league, section]);
+
+  const claimMatchSub = async (subRequestId: string) => {
+    if (!currentLeaguePlayer || !accountEmail) {
+      auth.openSignIn();
+      setSubFeedback('Sign in with your registered league-player account to claim this matchday spot.');
+      return;
+    }
+    if (!currentLeaguePlayer.availableToSub) {
+      setSubFeedback('Enable Available to Sub in your player profile before claiming a matchday spot.');
+      return;
+    }
+    setSubClaimBusyId(subRequestId);
+    setSubFeedback('');
+    try {
+      const token = await auth.getToken();
+      if (!token) throw new Error('Your sign-in session has expired. Sign in again.');
+      const response = await fetch(`/api/subs/${subRequestId}/claim`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ playerId: currentLeaguePlayer.id }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Could not claim this matchday spot.');
+      onDatabaseUpdate?.(result as LeagueDatabase);
+      setSubFeedback('Matchday substitute spot claimed.');
+    } catch (error) {
+      setSubFeedback(error instanceof Error ? error.message : 'Could not claim this matchday spot.');
+    } finally {
+      setSubClaimBusyId('');
+    }
+  };
 
   const bracketMatches = useMemo(() => {
     if (!league) return [];
@@ -709,6 +745,9 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
           {hypeFeedback && (
             <div className="text-xs text-amber-300" role="status">{hypeFeedback}</div>
           )}
+          {subFeedback && (
+            <div className="text-xs text-emerald-300" role="status">{subFeedback}</div>
+          )}
 
           {leagueMatches.length === 0 ? (
             <div className="rounded-2xl border border-white/10 bg-[#111821] p-10 text-center text-sm text-slate-400">
@@ -726,6 +765,9 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
                 );
                 const acceptedSubs = db.subRequests.filter(
                   (request) => request.matchId === m.id && request.status === 'Claimed' && request.claimedByName
+                );
+                const openSubs = db.subRequests.filter(
+                  (request) => request.matchId === m.id && request.status === 'Open'
                 );
                 const hypeCount = hypeByMatch[m.id]?.hypeCount ?? m.hypeCount ?? 0;
                 const hypeProgress = Math.min(100, (hypeCount / MATCH_OF_NIGHT_HYPE_THRESHOLD) * 100);
@@ -774,6 +816,51 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
                             </p>
                           </div>
                         ))}
+                      </div>
+                    )}
+
+                    {openSubs.length > 0 && !matchCancelled && (
+                      <div className="space-y-2 rounded-lg border border-amber-400/20 bg-amber-500/5 p-3">
+                        {openSubs.map((request) => {
+                          const alreadyInMatch = Boolean(
+                            currentLeaguePlayer &&
+                            db.players.some(
+                              (player) =>
+                                player.email.trim().toLowerCase() === accountEmail &&
+                                (player.teamId === m.homeTeamId || player.teamId === m.awayTeamId)
+                            )
+                          );
+                          const positionMatches =
+                            request.positionNeeded === 'ANY' ||
+                            currentLeaguePlayer?.position === request.positionNeeded;
+                          const eligibleToClaim =
+                            Boolean(currentLeaguePlayer) &&
+                            currentLeaguePlayer?.availableToSub === true &&
+                            !currentLeaguePlayer.suspendedNextMatch &&
+                            currentLeaguePlayer.teamId !== request.teamId &&
+                            !alreadyInMatch &&
+                            positionMatches;
+                          return (
+                            <div key={request.id} className="flex flex-wrap items-center justify-between gap-3">
+                              <div>
+                                <p className="text-xs font-semibold text-amber-200">
+                                  {request.teamName} needs {request.positionNeeded} · {request.subFee}
+                                </p>
+                                <p className="mt-1 text-[11px] text-slate-400">{request.fieldLocation}</p>
+                              </div>
+                              {eligibleToClaim && (
+                                <button
+                                  type="button"
+                                  disabled={Boolean(subClaimBusyId)}
+                                  onClick={() => void claimMatchSub(request.id)}
+                                  className="rounded-lg bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950 disabled:opacity-50"
+                                >
+                                  {subClaimBusyId === request.id ? 'Claiming…' : 'Claim spot'}
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
                       </div>
                     )}
 

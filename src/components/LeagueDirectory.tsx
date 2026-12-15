@@ -35,6 +35,7 @@ interface LeagueDirectoryProps {
   currentUserEmail?: string;
   onOpenAccount: () => void;
   onDatabaseUpdate: (db: LeagueDatabase) => void;
+  onUnlockPrivateLeague: (code: string) => Promise<void>;
 }
 
 export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
@@ -46,6 +47,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
   currentUserEmail,
   onOpenAccount,
   onDatabaseUpdate,
+  onUnlockPrivateLeague,
 }) => {
   const [typeFilter, setTypeFilter] = useState<DirectoryType>(
     selectedLeagueType === 'Pickup Soccer'
@@ -62,6 +64,9 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
   const [isFilterMenuOpen, setIsFilterMenuOpen] = useState(false);
   const filterMenuRef = useRef<HTMLDivElement>(null);
   const [imgErrors, setImgErrors] = useState<Record<string, boolean>>({});
+  const [privateInviteCode, setPrivateInviteCode] = useState('');
+  const [privateInviteNotice, setPrivateInviteNotice] = useState('');
+  const [unlockingPrivateLeague, setUnlockingPrivateLeague] = useState(false);
   const normalizedUserEmail = currentUserEmail?.trim().toLowerCase();
   const userRegistrationsByLeague = useMemo(
     () =>
@@ -467,6 +472,47 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
 
       {/* Filterable League & Tournament Directory */}
       <section id="programs" className="order-first mx-auto w-full max-w-7xl px-4 sm:px-6 space-y-6 scroll-mt-24">
+        <form
+          onSubmit={async (event) => {
+            event.preventDefault();
+            setUnlockingPrivateLeague(true);
+            setPrivateInviteNotice('');
+            try {
+              await onUnlockPrivateLeague(privateInviteCode.trim());
+              setPrivateInviteCode('');
+              setPrivateInviteNotice('Private competition access granted. Its listing is now available below.');
+            } catch (error) {
+              setPrivateInviteNotice(error instanceof Error ? error.message : 'Could not unlock this competition.');
+            } finally {
+              setUnlockingPrivateLeague(false);
+            }
+          }}
+          className="flex flex-col gap-3 rounded-xl border border-white/10 bg-[#111821] p-4 sm:flex-row sm:items-end"
+        >
+          <label className="flex-1 text-xs font-medium text-slate-300">
+            Have an invite code for a private league or event?
+            <input
+              value={privateInviteCode}
+              onChange={(event) => setPrivateInviteCode(event.target.value.toUpperCase())}
+              autoComplete="off"
+              maxLength={20}
+              required
+              className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white"
+            />
+          </label>
+          <button
+            type="submit"
+            disabled={unlockingPrivateLeague || privateInviteCode.trim().length < 8}
+            className="min-h-10 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50"
+          >
+            {unlockingPrivateLeague ? 'Checking…' : 'Unlock'}
+          </button>
+          {privateInviteNotice && (
+            <p role="status" className="basis-full text-xs text-slate-300 sm:basis-auto">
+              {privateInviteNotice}
+            </p>
+          )}
+        </form>
         <div className="flex flex-col gap-4 border-b border-white/10 pb-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h2 className="font-display text-2xl font-bold leading-tight text-white tracking-tight sm:text-3xl">

@@ -46,6 +46,7 @@ import type {
   StaffMember,
   TournamentEventFormat,
   Venue,
+  HostingPlan,
 } from '../types.ts';
 import {
   calculateSeasonDurationLabel,
@@ -69,7 +70,8 @@ export type AdminSection =
   | 'venues'
   | 'rosters'
   | 'payments'
-  | 'managers';
+  | 'managers'
+  | 'plans';
 
 interface AdminRefDashboardProps {
   db: LeagueDatabase;
@@ -239,6 +241,40 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const [leagueManagers, setLeagueManagers] = useState<LeagueManagerRow[]>([]);
   const [managerActionId, setManagerActionId] = useState('');
   const [managerPasswordDrafts, setManagerPasswordDrafts] = useState<Record<string, string>>({});
+  const [hostingPlansDraft, setHostingPlansDraft] = useState<HostingPlan[]>(db.hostingPlans);
+  const [savingHostingPlans, setSavingHostingPlans] = useState(false);
+  useEffect(() => {
+    setHostingPlansDraft(db.hostingPlans);
+  }, [db.hostingPlans]);
+  const handleSaveHostingPlans = async () => {
+    setSavingHostingPlans(true);
+    setStatusMsg('');
+    try {
+      const token = await account.getToken();
+      if (!token) throw new Error('Sign in with the platform-owner account to save organizer plans.');
+      const response = await fetch('/api/admin/hosting-plans', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ plans: hostingPlansDraft }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not save organizer plans.');
+      onDatabaseUpdate(data as LeagueDatabase);
+      setStatusMsg('Organizer plans and CAD pricing saved.');
+    } catch (error) {
+      setStatusMsg(error instanceof Error ? error.message : 'Could not save organizer plans.');
+    } finally {
+      setSavingHostingPlans(false);
+    }
+  };
+  const updateHostingPlan = (planId: HostingPlan['id'], changes: Partial<HostingPlan>) => {
+    setHostingPlansDraft((plans) =>
+      plans.map((plan) => (plan.id === planId ? { ...plan, ...changes } : plan))
+    );
+  };
   useEffect(() => {
     if (!db.leagues.some((league) => league.id === managerLeagueId)) {
       setManagerLeagueId(db.leagues[0]?.id || '');
@@ -270,6 +306,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
         { id: 'leagues' as const, label: 'Leagues & Profit', icon: <Calculator className="h-4 w-4" />, adminOnly: true, badge: db.leagues.length },
         { id: 'rosters' as const, label: 'Team Rosters', icon: <UserPlus className="h-4 w-4" />, adminOnly: true, badge: db.players.length },
         { id: 'managers' as const, label: 'League Managers', icon: <KeyRound className="h-4 w-4" />, adminOnly: true },
+        { id: 'plans' as const, label: 'Organizer Plans', icon: <CreditCard className="h-4 w-4" />, adminOnly: true },
         { id: 'supercup' as const, label: 'Co-Ed Super Cup', icon: <GitBranch className="h-4 w-4" />, adminOnly: true },
         { id: 'referee' as const, label: 'Ref Scorekeeper', icon: <ShieldCheck className="h-4 w-4" />, adminOnly: false },
       ],
@@ -721,7 +758,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
             </div>
             <div>
               <h1 className="font-display text-2xl font-bold text-white">
-                Admin Console
+                Super Admin Console
               </h1>
               <p className="text-xs text-slate-400">
                 Sign in with the email and password for your administrator account.
@@ -731,7 +768,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
 
           {account.isSignedIn && !account.isAdmin && (
             <p className="rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-xs text-amber-200">
-              Signed in as {account.email}. This account does not have administrator access.
+              Signed in as {account.email}. Host accounts use the organizer portal; only the platform owner can access this console.
             </p>
           )}
 
@@ -789,6 +826,13 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
           </form>
 
           <div className="flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => account.openRegister('host')}
+              className="text-sm font-semibold text-emerald-300 hover:text-emerald-200"
+            >
+              Create an organizer account
+            </button>
             <a
               href="/"
               className="inline-flex items-center gap-2 text-xs font-semibold text-slate-400 hover:text-white"
@@ -4247,7 +4291,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
               </form>
 
               <form onSubmit={handleGrantAdminAccess} className="space-y-3 rounded-xl border border-white/10 bg-[#090D12] p-4">
-                <h3 className="text-sm font-semibold text-white">Give someone admin access</h3>
+                <h3 className="text-sm font-semibold text-white">Provision an allowlisted Super Admin</h3>
                 <input
                   type="text"
                   required
@@ -4283,14 +4327,14 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                   className="w-full rounded-lg border border-white/15 bg-[#111821] px-3 py-2.5 text-sm text-white"
                 />
                 <p className="text-xs text-slate-400">
-                  Creates the account or promotes the existing account, sets this password, and signs out its other sessions. Share the password securely.
+                  The email must already be listed in the server ADMIN_EMAILS allowlist. This creates or resets that Super Admin account and signs out its other sessions.
                 </p>
                 <button
                   type="submit"
                   disabled={adminSecurityBusy}
                   className="w-full rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 disabled:opacity-50 cursor-pointer"
                 >
-                  Create Admin Access
+                  Provision Super Admin
                 </button>
               </form>
             </div>
@@ -5912,6 +5956,98 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
             </div>
           )}
         </div>
+      )}
+
+      {section === 'plans' && authRole === 'admin' && (
+        <section className="space-y-5 rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
+          <div>
+            <h2 className="font-display text-2xl font-bold text-white">Organizer Plans &amp; Pricing</h2>
+            <p className="mt-1 text-sm text-slate-400">
+              Configure the public CAD prices for each billing option. Prices are displayed on Plans &amp; Pricing.
+              Checkout is not enabled until its payment flow is configured.
+            </p>
+          </div>
+          <div className="grid gap-4 xl:grid-cols-3">
+            {hostingPlansDraft.map((plan) => (
+              <article key={plan.id} className="space-y-4 rounded-xl border border-white/10 bg-[#090D12] p-4">
+                <div className="flex items-center justify-between gap-3">
+                  <h3 className="font-display text-lg font-bold text-white">{plan.name}</h3>
+                  <label className="flex items-center gap-2 text-xs text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={plan.active}
+                      onChange={(event) => updateHostingPlan(plan.id, { active: event.target.checked })}
+                    />
+                    Public
+                  </label>
+                </div>
+                <label className="block text-xs text-slate-400">
+                  Plan name
+                  <input
+                    value={plan.name}
+                    maxLength={80}
+                    onChange={(event) => updateHostingPlan(plan.id, { name: event.target.value })}
+                    className="mt-1 w-full rounded-lg border border-white/10 bg-[#111821] px-3 py-2 text-sm text-white"
+                  />
+                </label>
+                <label className="block text-xs text-slate-400">
+                  Description
+                  <textarea
+                    value={plan.description}
+                    maxLength={500}
+                    onChange={(event) => updateHostingPlan(plan.id, { description: event.target.value })}
+                    rows={2}
+                    className="mt-1 w-full resize-y rounded-lg border border-white/10 bg-[#111821] px-3 py-2 text-sm text-white"
+                  />
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {([
+                    ['monthlyPriceCad', 'Monthly'],
+                    ['perSeasonPriceCad', 'Per season'],
+                    ['perEventPriceCad', 'Per event'],
+                  ] as const).map(([field, label]) => (
+                    <label key={field} className="text-xs text-slate-400">
+                      {label} CAD
+                      <input
+                        type="number"
+                        min="0"
+                        max="100000"
+                        step="0.01"
+                        value={plan[field] ?? ''}
+                        onChange={(event) => {
+                          const raw = event.target.value;
+                          updateHostingPlan(plan.id, { [field]: raw === '' ? null : Number(raw) });
+                        }}
+                        className="mt-1 w-full rounded-lg border border-white/10 bg-[#111821] px-2 py-2 text-sm text-white"
+                      />
+                    </label>
+                  ))}
+                </div>
+                <label className="block text-xs text-slate-400">
+                  Features (one per line)
+                  <textarea
+                    value={plan.features.join('\n')}
+                    onChange={(event) =>
+                      updateHostingPlan(plan.id, {
+                        features: event.target.value.split('\n').map((feature) => feature.trim()).filter(Boolean),
+                      })
+                    }
+                    rows={4}
+                    className="mt-1 w-full resize-y rounded-lg border border-white/10 bg-[#111821] px-3 py-2 text-sm text-white"
+                  />
+                </label>
+              </article>
+            ))}
+          </div>
+          <button
+            type="button"
+            disabled={savingHostingPlans}
+            onClick={() => void handleSaveHostingPlans()}
+            className="min-h-11 rounded-lg bg-emerald-500 px-5 py-2.5 text-sm font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+          >
+            {savingHostingPlans ? 'Saving…' : 'Save organizer plans'}
+          </button>
+        </section>
       )}
 
       {/* 7. PAYMENTS LEDGER (PLAYER-FORMED TEAMS) */}

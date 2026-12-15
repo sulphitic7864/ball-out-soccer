@@ -1,0 +1,743 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { ArrowRight, LogOut, ShieldCheck } from 'lucide-react';
+import { useAppAuth } from '../auth/AuthProvider.tsx';
+import type { HostingPlan, League, LeagueDatabase, Player, PlayerPosition } from '../types.ts';
+import { computeStandings } from '../utils/leagueHelpers.ts';
+
+interface HostAdminPortalProps {
+  db: LeagueDatabase;
+  onDatabaseUpdate: (db: LeagueDatabase) => void;
+  onBrowseLeagues: () => void;
+  onViewPlans: () => void;
+  onSignOut: () => void;
+}
+
+interface ApiResult {
+  error?: string;
+  code?: string;
+  checkoutUrl?: string;
+  db?: LeagueDatabase;
+  leagueId?: string;
+  leagues?: League[];
+}
+
+async function postJson(
+  path: string,
+  token: string,
+  body: Record<string, unknown>,
+  method = 'POST'
+): Promise<ApiResult> {
+  const response = await fetch(path, {
+    method,
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(body),
+  });
+  const result = (await response.json()) as ApiResult;
+  if (!response.ok) throw new Error(result.error || 'The organizer request could not be completed.');
+  return result;
+}
+
+function databaseFromResult(result: ApiResult): LeagueDatabase | undefined {
+  if (result.db && Array.isArray(result.db.leagues)) return result.db;
+  if (Array.isArray(result.leagues)) return result as LeagueDatabase;
+  return undefined;
+}
+
+function planPrice(plan: HostingPlan, cycle: 'monthly' | 'season' | 'event'): number | null {
+  if (cycle === 'monthly') return plan.monthlyPriceCad;
+  if (cycle === 'season') return plan.perSeasonPriceCad;
+  return plan.perEventPriceCad;
+}
+
+export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
+  db,
+  onDatabaseUpdate,
+  onBrowseLeagues,
+  onViewPlans,
+  onSignOut,
+}) => {
+  const auth = useAppAuth();
+  const hostedLeagues = db.leagues.filter((league) => league.ownerUserId === auth.userId);
+  const [selectedLeagueId, setSelectedLeagueId] = useState(hostedLeagues[0]?.id || '');
+  const [selectedPlanId, setSelectedPlanId] = useState<HostingPlan['id']>(
+    db.hostingPlans.find((plan) => plan.active)?.id || 'starter'
+  );
+  const [billingCycle, setBillingCycle] = useState<'monthly' | 'season' | 'event'>('monthly');
+  const [accessEndsAt, setAccessEndsAt] = useState(
+    new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  );
+  const [competitionName, setCompetitionName] = useState('');
+  const [competitionCity, setCompetitionCity] = useState('');
+  const [venueName, setVenueName] = useState('');
+  const [competitionKind, setCompetitionKind] = useState<'league' | 'tournament' | 'pickup'>('league');
+  const [privateCompetition, setPrivateCompetition] = useState(false);
+  const [publicApplicationsWhenPrivate, setPublicApplicationsWhenPrivate] = useState(false);
+  const [teamName, setTeamName] = useState('');
+  const [captainName, setCaptainName] = useState('');
+  const [captainEmail, setCaptainEmail] = useState('');
+  const [playerName, setPlayerName] = useState('');
+  const [playerEmail, setPlayerEmail] = useState('');
+  const [playerGender, setPlayerGender] = useState<'Male' | 'Female'>('Male');
+  const [playerPosition, setPlayerPosition] = useState<PlayerPosition>('MID');
+  const [selectedTeamId, setSelectedTeamId] = useState('');
+  const [selectedMatchId, setSelectedMatchId] = useState('');
+  const [scoreDraft, setScoreDraft] = useState({ home: 0, away: 0 });
+  const [replacementPlayerId, setReplacementPlayerId] = useState('');
+  const [replacementFeeHandling, setReplacementFeeHandling] =
+    useState<'remaining-balance' | 'free'>('free');
+  const [replacementFee, setReplacementFee] = useState('');
+  const [inviteCode, setInviteCode] = useState('');
+  const [feedback, setFeedback] = useState('');
+  const [busyAction, setBusyAction] = useState('');
+  const [visibilityDraft, setVisibilityDraft] = useState<'public' | 'private'>('public');
+  const [publicApplicationsDraft, setPublicApplicationsDraft] = useState(false);
+  const [primaryColorDraft, setPrimaryColorDraft] = useState('#10B981');
+
+  const activeSubscription = db.hostingSubscriptions.find((subscription) => {
+    if (subscription.status !== 'active') return false;
+    const expiresAt = subscription.expiresAt || subscription.currentPeriodEnd;
+    return !expiresAt || Date.parse(expiresAt) > Date.now();
+  });
+  const activeLeague = hostedLeagues.find((league) => league.id === selectedLeagueId);
+  const competitionStructure =
+    activeLeague?.competitionStructure ??
+    (activeLeague?.leagueType === 'Tournament' ? 'knockout-only' : 'league-only');
+  const leagueTeams = db.teams.filter((team) => team.leagueId === selectedLeagueId);
+  const leaguePlayers = db.players.filter((player) => player.leagueId === selectedLeagueId);
+  const leagueMatches = db.matches
+    .filter((match) => match.leagueId === selectedLeagueId)
+    .sort((left, right) => left.scheduledDate.localeCompare(right.scheduledDate));
+  const replacementTeam = leagueTeams.find((team) => team.id === selectedTeamId);
+  const completedReplacementMatches = leagueMatches
+    .filter(
+      (match) =>
+        match.status === 'Final' &&
+        (match.stage === 'Regular' || match.stage === 'Group') &&
+        (match.homeTeamId === replacementTeam?.id || match.awayTeamId === replacementTeam?.id)
+    )
+    .sort((left, right) => right.week - left.week);
+  const inactiveReplacementPlayers = leaguePlayers.filter((player) => {
+    if (player.teamId !== replacementTeam?.id) return false;
+    const neverPlayedAfterWeekOne = player.gamesPlayed === 0 && completedReplacementMatches.length > 0;
+    const missedLatestTwo = completedReplacementMatches.length >= 2 &&
+      completedReplacementMatches.slice(0, 2).every(
+        (match) => !db.rsvps.some((rsvp) => rsvp.matchId === match.id && rsvp.playerId === player.id)
+      );
+    return neverPlayedAfterWeekOne || missedLatestTwo;
+  });
+  const standings = useMemo(
+    () => computeStandings(selectedLeagueId, db.teams, db.matches),
+    [db.matches, db.teams, selectedLeagueId]
+  );
+  const selectedPlan = db.hostingPlans.find((plan) => plan.id === selectedPlanId && plan.active);
+
+  useEffect(() => {
+    if (!hostedLeagues.some((league) => league.id === selectedLeagueId)) {
+      setSelectedLeagueId(hostedLeagues[0]?.id || '');
+    }
+  }, [hostedLeagues, selectedLeagueId]);
+
+  useEffect(() => {
+    if (!activeLeague) return;
+    setVisibilityDraft(activeLeague.visibility === 'private' ? 'private' : 'public');
+    setPublicApplicationsDraft(Boolean(activeLeague.allowPublicFreeAgentApplications));
+    setPrimaryColorDraft(activeLeague.primaryColor || '#10B981');
+    setSelectedTeamId((current) =>
+      leagueTeams.some((team) => team.id === current) ? current : leagueTeams[0]?.id || ''
+    );
+    setSelectedMatchId((current) =>
+      leagueMatches.some((match) => match.id === current) ? current : leagueMatches[0]?.id || ''
+    );
+  }, [activeLeague, leagueMatches, leagueTeams]);
+
+  const makeRequest = async (path: string, body: Record<string, unknown>, method = 'POST') => {
+    const token = await auth.getToken();
+    if (!token) throw new Error('Your organizer session has expired. Sign in again.');
+    const result = await postJson(path, token, body, method);
+    const nextDb = databaseFromResult(result);
+    if (nextDb) onDatabaseUpdate(nextDb);
+    return result;
+  };
+
+  const handleCheckout = async () => {
+    if (!selectedPlan) {
+      setFeedback('No active hosting plan is available. Contact the platform owner.');
+      return;
+    }
+    if (planPrice(selectedPlan, billingCycle) === null) {
+      setFeedback('The platform owner has not configured a price for this billing option yet.');
+      return;
+    }
+    setBusyAction('checkout');
+    setFeedback('');
+    try {
+      const result = await makeRequest('/api/hosting/checkout', {
+        planId: selectedPlan.id,
+        billingCycle,
+        ...(billingCycle === 'monthly' ? {} : { accessEndsAt }),
+      });
+      if (!result.checkoutUrl) throw new Error('Stripe did not return a checkout link.');
+      window.location.assign(result.checkoutUrl);
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : 'Could not start hosting checkout.');
+      setBusyAction('');
+    }
+  };
+
+  const handleCreateCompetition = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setBusyAction('create-league');
+    setFeedback('');
+    try {
+      const tournament = competitionKind !== 'league';
+      const result = await makeRequest('/api/leagues', {
+        name: competitionName.trim(),
+        city: competitionCity.trim(),
+        venueName: venueName.trim(),
+        hostEmail: auth.email,
+        managedByBallOut: false,
+        visibility: privateCompetition ? 'private' : 'public',
+        allowPublicFreeAgentApplications:
+          privateCompetition && publicApplicationsWhenPrivate,
+        leagueType: tournament ? 'Tournament' : 'League',
+        tournamentEventFormat:
+          competitionKind === 'pickup'
+            ? 'pickup-soccer'
+            : competitionKind === 'tournament'
+              ? 'two-team-event'
+              : 'standard',
+        status: 'OPEN',
+        maxTeams: competitionKind === 'pickup' ? 2 : 10,
+        maxPlayers: competitionKind === 'pickup' ? 14 : undefined,
+      });
+      const createdDb = databaseFromResult(result);
+      const createdLeague = createdDb?.leagues.find(
+        (league) => league.ownerUserId === auth.userId && league.name === competitionName.trim()
+      );
+      if (!createdLeague) throw new Error('Competition was created, but its workspace could not be loaded.');
+      setSelectedLeagueId(createdLeague.id);
+      setCompetitionName('');
+      if (privateCompetition) {
+        const codeResult = await makeRequest(`/api/leagues/${createdLeague.id}/invite-code`, {});
+        setInviteCode(codeResult.code || '');
+      }
+      setFeedback('Competition created in your organizer workspace.');
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : 'Could not create this competition.');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleSaveLeagueSettings = async () => {
+    if (!activeLeague) return;
+    setBusyAction('save-settings');
+    setFeedback('');
+    try {
+      await makeRequest(`/api/leagues/${activeLeague.id}`, {
+        visibility: visibilityDraft,
+        allowPublicFreeAgentApplications:
+          visibilityDraft === 'private' && publicApplicationsDraft,
+        primaryColor: primaryColorDraft,
+      }, 'PATCH');
+      setFeedback('Competition visibility and theme saved.');
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : 'Could not save competition settings.');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleGenerateInviteCode = async () => {
+    if (!activeLeague) return;
+    setBusyAction('invite-code');
+    setFeedback('');
+    try {
+      const result = await makeRequest(`/api/leagues/${activeLeague.id}/invite-code`, {});
+      setInviteCode(result.code || '');
+      setVisibilityDraft('private');
+      setFeedback('A new invite code was created. Copy it now; only its hash is stored.');
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : 'Could not generate an invite code.');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleCreateTeam = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!activeLeague) return;
+    setBusyAction('create-team');
+    setFeedback('');
+    try {
+      await makeRequest('/api/admin/teams', {
+        leagueId: activeLeague.id,
+        teamName: teamName.trim(),
+        captainName: captainName.trim(),
+        captainEmail: captainEmail.trim(),
+        gender: playerGender,
+        position: playerPosition,
+      });
+      setTeamName('');
+      setCaptainName('');
+      setCaptainEmail('');
+      setFeedback('Team and captain registration added.');
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : 'Could not create this team.');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleAddPlayer = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!activeLeague || !selectedTeamId) return;
+    setBusyAction('add-player');
+    setFeedback('');
+    try {
+      await makeRequest('/api/admin/rosters', {
+        leagueId: activeLeague.id,
+        teamId: selectedTeamId,
+        name: playerName.trim(),
+        email: playerEmail.trim(),
+        gender: playerGender,
+        position: playerPosition,
+      });
+      setPlayerName('');
+      setPlayerEmail('');
+      setFeedback('Player added to the selected league roster.');
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : 'Could not add this player.');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleSubmitScore = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const match = leagueMatches.find((entry) => entry.id === selectedMatchId);
+    if (!match) return;
+    setBusyAction('score');
+    setFeedback('');
+    try {
+      await makeRequest(`/api/matches/${match.id}/submit-result`, {
+        homeScore: scoreDraft.home,
+        awayScore: scoreDraft.away,
+        events: [],
+        loanAppearancePlayerIds: [],
+      });
+      setFeedback('Final score saved. Standings have been recalculated.');
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : 'Could not save this match result.');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleGenerateSchedule = async () => {
+    if (!activeLeague) return;
+    setBusyAction('schedule');
+    setFeedback('');
+    try {
+      await makeRequest(`/api/leagues/${activeLeague.id}/generate-schedule`, {});
+      setFeedback('Next week of fixtures generated and assigned to available fields.');
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : 'Could not generate fixtures.');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleGenerateKnockout = async () => {
+    if (!activeLeague) return;
+    setBusyAction('knockout');
+    setFeedback('');
+    try {
+      await makeRequest(`/api/leagues/${activeLeague.id}/generate-knockout`, {});
+      setFeedback('Knockout bracket generated.');
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : 'Could not generate the knockout bracket.');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleOpenReplacementSpot = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const target = inactiveReplacementPlayers.find((player) => player.id === replacementPlayerId);
+    if (!activeLeague || !replacementTeam || !target) {
+      setFeedback('Choose an eligible inactive player to replace.');
+      return;
+    }
+    setBusyAction('replacement');
+    setFeedback('');
+    try {
+      await makeRequest(`/api/teams/${replacementTeam.id}/roster-openings`, {
+        playersNeeded: 1,
+        feeHandling: replacementFeeHandling,
+        fee: replacementFeeHandling === 'free' ? 0 : Number(replacementFee),
+        position: target.position,
+        gender: target.gender === 'Female' ? 'Female' : 'Male',
+        replacementPlayerId: target.id,
+      });
+      setReplacementPlayerId('');
+      setReplacementFee('');
+      setFeedback(`Replacement spot for ${target.name} is now open on the free-agent board.`);
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : 'Could not open this replacement spot.');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const formatPrice = (price: number | null) =>
+    price === null ? 'Not configured' : `$${price.toFixed(2)} CAD`;
+
+  return (
+    <main className="mx-auto w-full max-w-6xl flex-1 space-y-7 px-4 py-10 sm:px-6">
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-[0.2em] text-emerald-300">Organizer portal</p>
+          <h1 className="mt-2 font-display text-3xl font-extrabold text-white sm:text-4xl">Admin Hosting</h1>
+          <p className="mt-2 text-sm text-slate-400">{auth.email}</p>
+        </div>
+        <button
+          type="button"
+          onClick={onSignOut}
+          className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-white/15 px-3 py-2 text-sm font-semibold text-slate-200 hover:bg-white/5"
+        >
+          <LogOut className="h-4 w-4" /> Sign out
+        </button>
+      </header>
+
+      <section className="rounded-2xl border border-emerald-400/20 bg-emerald-500/5 p-5 sm:p-7">
+        <div className="flex items-start gap-4">
+          <ShieldCheck className="mt-1 h-6 w-6 shrink-0 text-emerald-300" />
+          <div>
+            <h2 className="font-display text-xl font-bold text-white">Organizer workspace</h2>
+            <p className="mt-2 max-w-3xl text-sm leading-relaxed text-slate-300">
+              Your host account manages only competitions assigned to it. The platform owner&apos;s Super Admin
+              controls, platform-wide settings, and other hosts&apos; data are separate.
+            </p>
+            <p className="mt-2 text-sm font-semibold text-emerald-200">
+              {activeSubscription ? 'Hosting access is active.' : 'Choose a plan to activate competition management.'}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {!activeSubscription && (
+        <section className="rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h2 className="font-display text-2xl font-bold text-white">Hosting plans</h2>
+              <p className="mt-1 text-sm text-slate-400">Secure Stripe checkout in CAD. Access is enabled after payment confirmation.</p>
+            </div>
+            <button type="button" onClick={onViewPlans} className="text-sm font-semibold text-emerald-300 hover:text-emerald-200">
+              Compare plans
+            </button>
+          </div>
+          <div className="mt-5 grid gap-4 md:grid-cols-[1fr_1fr_1fr_auto]">
+            <label className="text-xs text-slate-400">
+              Plan
+              <select
+                value={selectedPlanId}
+                onChange={(event) => setSelectedPlanId(event.target.value as HostingPlan['id'])}
+                className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white"
+              >
+                {db.hostingPlans.filter((plan) => plan.active).map((plan) => (
+                  <option key={plan.id} value={plan.id}>{plan.name}</option>
+                ))}
+              </select>
+            </label>
+            <label className="text-xs text-slate-400">
+              Billing
+              <select
+                value={billingCycle}
+                onChange={(event) => setBillingCycle(event.target.value as typeof billingCycle)}
+                className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white"
+              >
+                <option value="monthly">Monthly</option>
+                <option value="season">Per season</option>
+                <option value="event">Per event</option>
+              </select>
+            </label>
+            {billingCycle !== 'monthly' && (
+              <label className="text-xs text-slate-400">
+                Access ends
+                <input
+                  type="date"
+                  value={accessEndsAt}
+                  onChange={(event) => setAccessEndsAt(event.target.value)}
+                  className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white"
+                />
+              </label>
+            )}
+            <button
+              type="button"
+              disabled={busyAction === 'checkout' || !selectedPlan || planPrice(selectedPlan, billingCycle) === null}
+              onClick={() => void handleCheckout()}
+              className="min-h-10 self-end rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50"
+            >
+              {busyAction === 'checkout' ? 'Opening Stripe…' : `Pay ${formatPrice(selectedPlan ? planPrice(selectedPlan, billingCycle) : null)}`}
+            </button>
+          </div>
+        </section>
+      )}
+
+      {activeSubscription && (
+        <form onSubmit={handleCreateCompetition} className="space-y-4 rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
+          <div>
+            <h2 className="font-display text-2xl font-bold text-white">Create a competition</h2>
+            <p className="mt-1 text-sm text-slate-400">Create a separate league, tournament, or pickup run under your host account.</p>
+          </div>
+          <div className="grid gap-3 md:grid-cols-2">
+            <label className="text-xs text-slate-400">Competition name
+              <input required maxLength={100} value={competitionName} onChange={(event) => setCompetitionName(event.target.value)} className="mt-1 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 py-2 text-sm text-white" />
+            </label>
+            <label className="text-xs text-slate-400">City
+              <input required maxLength={100} value={competitionCity} onChange={(event) => setCompetitionCity(event.target.value)} className="mt-1 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 py-2 text-sm text-white" />
+            </label>
+            <label className="text-xs text-slate-400">Venue / field
+              <input required maxLength={120} value={venueName} onChange={(event) => setVenueName(event.target.value)} className="mt-1 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 py-2 text-sm text-white" />
+            </label>
+            <label className="text-xs text-slate-400">Competition type
+              <select value={competitionKind} onChange={(event) => setCompetitionKind(event.target.value as typeof competitionKind)} className="mt-1 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white">
+                <option value="league">League season</option>
+                <option value="tournament">Tournament / event</option>
+                <option value="pickup">Pickup soccer</option>
+              </select>
+            </label>
+          </div>
+          <label className="inline-flex items-center gap-2 text-sm text-slate-300">
+            <input type="checkbox" checked={privateCompetition} onChange={(event) => setPrivateCompetition(event.target.checked)} />
+            Keep this competition private and create an invite code
+          </label>
+          {privateCompetition && (
+            <label className="flex items-start gap-2 text-sm text-slate-300">
+              <input
+                type="checkbox"
+                checked={publicApplicationsWhenPrivate}
+                onChange={(event) => setPublicApplicationsWhenPrivate(event.target.checked)}
+                className="mt-1"
+              />
+              <span>Allow public free-agent applications to open roster replacement spots</span>
+            </label>
+          )}
+          <button type="submit" disabled={busyAction === 'create-league'} className="block min-h-10 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50">
+            {busyAction === 'create-league' ? 'Creating…' : 'Create competition'}
+          </button>
+          {inviteCode && (
+            <p className="rounded-lg border border-amber-400/30 bg-amber-400/10 p-3 text-sm text-amber-100">
+              Private invite code: <strong className="font-mono tracking-widest">{inviteCode}</strong> — copy it now; a hash is stored and it cannot be retrieved later.
+            </p>
+          )}
+        </form>
+      )}
+
+      {hostedLeagues.length > 0 && (
+        <>
+          <section className="space-y-4">
+            <div>
+              <h2 className="font-display text-2xl font-bold text-white">Your competitions</h2>
+              <p className="mt-1 text-sm text-slate-400">Each selection scopes the roster, fixtures, and standings below.</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {hostedLeagues.map((league) => (
+                <button key={league.id} type="button" onClick={() => setSelectedLeagueId(league.id)} aria-pressed={selectedLeagueId === league.id} className={`min-h-10 rounded-lg border px-3 py-2 text-sm font-semibold ${selectedLeagueId === league.id ? 'border-emerald-400 bg-emerald-500/10 text-emerald-200' : 'border-white/10 bg-[#111821] text-slate-300'}`}>
+                  {league.name}
+                </button>
+              ))}
+            </div>
+            {visibilityDraft === 'private' && (
+              <label className="flex items-start gap-2 text-xs text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={publicApplicationsDraft}
+                  onChange={(event) => setPublicApplicationsDraft(event.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>Allow public free agents to apply to open replacement spots while keeping league data private</span>
+              </label>
+            )}
+          </section>
+
+          {activeLeague && (
+            <>
+              <section className="grid gap-4 lg:grid-cols-2">
+                <article className="space-y-4 rounded-2xl border border-white/10 bg-[#111821] p-5">
+                  <div>
+                    <h3 className="font-display text-xl font-bold text-white">{activeLeague.name}</h3>
+                    <p className="mt-1 text-sm text-slate-400">{activeLeague.city} · {activeLeague.status}</p>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="text-xs text-slate-400">Visibility
+                      <select value={visibilityDraft} onChange={(event) => setVisibilityDraft(event.target.value as typeof visibilityDraft)} className="mt-1 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 py-2 text-sm text-white">
+                        <option value="public">Public discovery</option>
+                        <option value="private">Private / invite required</option>
+                      </select>
+                    </label>
+                    <label className="text-xs text-slate-400">League color
+                      <input type="color" value={primaryColorDraft} onChange={(event) => setPrimaryColorDraft(event.target.value)} className="mt-1 h-10 w-full rounded-lg border border-white/10 bg-[#090D12] p-1" />
+                    </label>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" disabled={busyAction === 'save-settings'} onClick={() => void handleSaveLeagueSettings()} className="min-h-10 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50">Save settings</button>
+                    <button type="button" disabled={busyAction === 'invite-code'} onClick={() => void handleGenerateInviteCode()} className="min-h-10 rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Generate invite code</button>
+                  </div>
+                  {inviteCode && <p className="text-sm text-amber-200">Invite code: <strong className="font-mono tracking-widest">{inviteCode}</strong></p>}
+                </article>
+
+                <article className="rounded-2xl border border-white/10 bg-[#111821] p-5">
+                  <h3 className="font-display text-xl font-bold text-white">Standings</h3>
+                  <div className="mt-3 overflow-x-auto">
+                    <table className="w-full min-w-[450px] text-left text-xs">
+                      <thead className="text-slate-400"><tr><th className="py-2">#</th><th>Team</th><th>GP</th><th>W-D-L</th><th>GD</th><th>PTS</th></tr></thead>
+                      <tbody className="divide-y divide-white/5">
+                        {standings.map((row) => (
+                          <tr key={row.teamId} className="text-slate-200"><td className="py-2">{row.rank}</td><td>{row.teamName}</td><td>{row.gp}</td><td>{row.w}-{row.d}-{row.l}</td><td>{row.gd > 0 ? `+${row.gd}` : row.gd}</td><td className="font-bold">{row.pts}</td></tr>
+                        ))}
+                        {standings.length === 0 && <tr><td colSpan={6} className="py-4 text-slate-500">Standings appear when teams join and scores are entered.</td></tr>}
+                      </tbody>
+                    </table>
+                  </div>
+                </article>
+              </section>
+
+              <section className="grid gap-4 lg:grid-cols-2">
+                <form onSubmit={handleCreateTeam} className="space-y-3 rounded-2xl border border-white/10 bg-[#111821] p-5">
+                  <h3 className="font-display text-xl font-bold text-white">Add team &amp; captain</h3>
+                  <input required placeholder="Team name" value={teamName} onChange={(event) => setTeamName(event.target.value)} className="min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white" />
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <input required placeholder="Captain name" value={captainName} onChange={(event) => setCaptainName(event.target.value)} className="min-h-10 rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white" />
+                    <input required type="email" placeholder="Captain email" value={captainEmail} onChange={(event) => setCaptainEmail(event.target.value)} className="min-h-10 rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white" />
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <select value={playerGender} onChange={(event) => setPlayerGender(event.target.value as typeof playerGender)} className="min-h-10 rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white"><option>Male</option><option>Female</option></select>
+                    <select value={playerPosition} onChange={(event) => setPlayerPosition(event.target.value as PlayerPosition)} className="min-h-10 rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white">{(['GK', 'DEF', 'MID', 'FWD'] as const).map((position) => <option key={position}>{position}</option>)}</select>
+                  </div>
+                  <button type="submit" disabled={busyAction === 'create-team'} className="min-h-10 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50">Create team</button>
+                </form>
+
+                <form onSubmit={handleAddPlayer} className="space-y-3 rounded-2xl border border-white/10 bg-[#111821] p-5">
+                  <h3 className="font-display text-xl font-bold text-white">Add player to roster</h3>
+                  <select required value={selectedTeamId} onChange={(event) => setSelectedTeamId(event.target.value)} className="min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white">
+                    <option value="">Select a team</option>
+                    {leagueTeams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
+                  </select>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <input required placeholder="Player name" value={playerName} onChange={(event) => setPlayerName(event.target.value)} className="min-h-10 rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white" />
+                    <input required type="email" placeholder="Player email" value={playerEmail} onChange={(event) => setPlayerEmail(event.target.value)} className="min-h-10 rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white" />
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <select value={playerGender} onChange={(event) => setPlayerGender(event.target.value as typeof playerGender)} className="min-h-10 rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white"><option>Male</option><option>Female</option></select>
+                    <select value={playerPosition} onChange={(event) => setPlayerPosition(event.target.value as PlayerPosition)} className="min-h-10 rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white">{(['GK', 'DEF', 'MID', 'FWD'] as const).map((position) => <option key={position}>{position}</option>)}</select>
+                  </div>
+                  <button type="submit" disabled={busyAction === 'add-player' || !selectedTeamId} className="min-h-10 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50">Add player</button>
+                </form>
+              </section>
+
+              <form onSubmit={handleOpenReplacementSpot} className="space-y-3 rounded-2xl border border-white/10 bg-[#111821] p-5">
+                <div>
+                  <h3 className="font-display text-xl font-bold text-white">Open a replacement spot</h3>
+                  <p className="mt-1 text-sm text-slate-400">Eligible inactive players are determined from appearances and recent match RSVPs.</p>
+                </div>
+                <div className="grid gap-3 md:grid-cols-2">
+                  <label className="text-xs text-slate-400">Team
+                    <select required value={selectedTeamId} onChange={(event) => {
+                      setSelectedTeamId(event.target.value);
+                      setReplacementPlayerId('');
+                    }} className="mt-1 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white">
+                      <option value="">Select a team</option>
+                      {leagueTeams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
+                    </select>
+                  </label>
+                  <label className="text-xs text-slate-400">Inactive roster player
+                    <select required value={replacementPlayerId} onChange={(event) => setReplacementPlayerId(event.target.value)} disabled={inactiveReplacementPlayers.length === 0} className="mt-1 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white disabled:opacity-50">
+                      <option value="">Select an eligible player</option>
+                      {inactiveReplacementPlayers.map((player) => <option key={player.id} value={player.id}>{player.name} · {player.position}</option>)}
+                    </select>
+                  </label>
+                </div>
+                <div className="grid gap-3 md:grid-cols-2">
+                  <label className="text-xs text-slate-400">Replacement payment
+                    <select value={replacementFeeHandling} onChange={(event) => setReplacementFeeHandling(event.target.value as typeof replacementFeeHandling)} className="mt-1 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white">
+                      <option value="free">Free — outgoing player already paid</option>
+                      <option value="remaining-balance" disabled={!replacementTeam?.stripeCustomerId}>Pay remaining balance{!replacementTeam?.stripeCustomerId ? ' — connect Stripe first' : ''}</option>
+                    </select>
+                  </label>
+                  {replacementFeeHandling === 'remaining-balance' && (
+                    <label className="text-xs text-slate-400">Amount due (CAD)
+                      <input required type="number" min="0.01" step="0.01" max={activeLeague.entryFeeTeam} value={replacementFee} onChange={(event) => setReplacementFee(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white" />
+                    </label>
+                  )}
+                </div>
+                <button type="submit" disabled={busyAction === 'replacement' || !replacementPlayerId || (replacementFeeHandling === 'remaining-balance' && !replacementTeam?.stripeCustomerId)} className="min-h-10 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50">Publish replacement spot</button>
+              </form>
+
+              <section className="space-y-4 rounded-2xl border border-white/10 bg-[#111821] p-5">
+                <h3 className="font-display text-xl font-bold text-white">Fixtures &amp; score entry</h3>
+                <div className="flex flex-wrap gap-3">
+                  {competitionStructure !== 'knockout-only' && (
+                    <button
+                      type="button"
+                      onClick={handleGenerateSchedule}
+                      disabled={busyAction === 'schedule'}
+                      className="min-h-10 rounded-lg border border-emerald-400/40 px-4 py-2 text-sm font-semibold text-emerald-200 disabled:opacity-50"
+                    >
+                      Generate next week of fixtures
+                    </button>
+                  )}
+                  {competitionStructure !== 'league-only' && (
+                    <button
+                      type="button"
+                      onClick={handleGenerateKnockout}
+                      disabled={busyAction === 'knockout'}
+                      className="min-h-10 rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold text-slate-200 disabled:opacity-50"
+                    >
+                      Generate knockout bracket
+                    </button>
+                  )}
+                </div>
+                <form onSubmit={handleSubmitScore} className="grid gap-3 md:grid-cols-[1fr_100px_100px_auto]">
+                  <select required value={selectedMatchId} onChange={(event) => setSelectedMatchId(event.target.value)} className="min-h-10 rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white">
+                    <option value="">Select a scheduled fixture</option>
+                    {leagueMatches.filter((match) => match.status === 'Scheduled').map((match) => <option key={match.id} value={match.id}>{match.scheduledDate} · {match.homeTeamName} vs {match.awayTeamName}</option>)}
+                  </select>
+                  <input type="number" min="0" max="99" value={scoreDraft.home} onChange={(event) => setScoreDraft((draft) => ({ ...draft, home: Number(event.target.value) }))} aria-label="Home score" className="min-h-10 rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white" />
+                  <input
+                    type="number"
+                    min="0"
+                    max="99"
+                    value={scoreDraft.away}
+                    onChange={(event) => {
+                      setScoreDraft((draft) => ({ ...draft, away: Number(event.target.value) }));
+                    }}
+                    aria-label="Away score"
+                    className="min-h-10 rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white"
+                  />
+                  <button type="submit" disabled={busyAction === 'score' || !selectedMatchId} className="min-h-10 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50">Finalize score</button>
+                </form>
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[520px] text-left text-xs">
+                    <thead className="text-slate-400"><tr><th className="py-2">Date</th><th>Fixture</th><th>Field</th><th>Status</th><th>Score</th></tr></thead>
+                    <tbody className="divide-y divide-white/5">{leagueMatches.map((match) => <tr key={match.id} className="text-slate-200"><td className="py-2">{match.scheduledDate}</td><td>{match.homeTeamName} vs {match.awayTeamName}</td><td>{match.fieldNumber}</td><td>{match.status}</td><td>{match.status === 'Final' ? `${match.homeScore} - ${match.awayScore}` : '—'}</td></tr>)}</tbody>
+                  </table>
+                </div>
+              </section>
+              <p className="text-xs text-slate-500">{leagueTeams.length} teams · {leaguePlayers.length} players · {leagueMatches.length} fixtures</p>
+            </>
+          )}
+        </>
+      )}
+
+      {feedback && <p role="status" className="rounded-lg border border-white/10 bg-[#111821] p-3 text-sm text-slate-200">{feedback}</p>}
+      <button type="button" onClick={onBrowseLeagues} className="inline-flex min-h-10 items-center gap-2 text-sm font-semibold text-emerald-300 hover:text-emerald-200">
+        Browse public leagues &amp; events <ArrowRight className="h-4 w-4" />
+      </button>
+    </main>
+  );
+};

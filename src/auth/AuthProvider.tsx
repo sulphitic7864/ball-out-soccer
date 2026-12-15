@@ -5,8 +5,9 @@ interface AuthState {
   configured: boolean;
   isLoaded: boolean;
   isSignedIn: boolean;
-  role: 'admin' | 'user' | null;
+  role: 'admin' | 'host-admin' | 'user' | null;
   isAdmin: boolean;
+  isHostAdmin: boolean;
   userId?: string;
   email?: string;
   emailVerified: boolean;
@@ -15,14 +16,14 @@ interface AuthState {
   signOut: () => Promise<void>;
   openSignIn: () => void;
   openPasswordReset: (email?: string) => void;
-  openRegister: () => void;
+  openRegister: (accountType?: 'player' | 'host') => void;
 }
 
 interface AuthUser {
   id: string;
   email: string;
   emailVerified: boolean;
-  role: 'admin' | 'user';
+  role: 'admin' | 'host-admin' | 'user';
 }
 
 interface AuthResponse {
@@ -43,6 +44,7 @@ const AuthContext = createContext<AuthState>({
   isSignedIn: false,
   role: null,
   isAdmin: false,
+  isHostAdmin: false,
   emailVerified: false,
   getToken: async () => null,
   signIn: async () => {
@@ -103,6 +105,7 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
   const [token, setToken] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogMode, setDialogMode] = useState<AuthDialogMode>('sign-in');
+  const [registrationAccountType, setRegistrationAccountType] = useState<'player' | 'host'>('player');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [passwordVisible, setPasswordVisible] = useState(false);
@@ -151,8 +154,9 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
     setDialogOpen(true);
   }, []);
 
-  const openRegister = useCallback(() => {
+  const openRegister = useCallback((accountType: 'player' | 'host' = 'player') => {
     setDialogMode('register');
+    setRegistrationAccountType(accountType);
     setPasswordVisible(false);
     setResetCode('');
     setResetToken('');
@@ -230,7 +234,11 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
     setMessage('');
     try {
       if (dialogMode === 'register') {
-        const result = await postAuthRequest('/api/auth/register', { email, password });
+        const result = await postAuthRequest('/api/auth/register', {
+          email,
+          password,
+          accountType: registrationAccountType,
+        });
         setEmail(result.email || email.trim().toLowerCase());
         setPassword('');
         setPasswordVisible(false);
@@ -359,6 +367,7 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
     isSignedIn: Boolean(user),
     role: user?.role || null,
     isAdmin: user?.role === 'admin',
+    isHostAdmin: user?.role === 'host-admin',
     userId: user?.id,
     email: user?.email,
     emailVerified: Boolean(user?.emailVerified),

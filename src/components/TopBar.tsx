@@ -9,24 +9,30 @@ interface TopBarProps {
   brand: BrandConfig;
   activeTab: AppTab;
   activePath: string;
-  selectedLeagueType: 'All' | 'League' | 'Tournament' | 'Events' | 'Pickup Soccer';
   onSelectTab: (tab: AppTab) => void;
   onSelectLeagueType: (type: 'All' | 'League' | 'Tournament' | 'Events' | 'Pickup Soccer') => void;
-  onNavigateToPartnerships: () => void;
+  onNavigateToPage: (path: string) => void;
   onOpenLogin: () => void;
+  onGetStarted: () => void;
   onNavigateToDashboard: () => void;
+  playerLeagues: Array<{ id: string; name: string }>;
+  selectedLeagueId: string;
+  onSelectLeague: (leagueId: string) => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
   brand,
   activeTab,
   activePath,
-  selectedLeagueType,
   onSelectTab,
   onSelectLeagueType,
-  onNavigateToPartnerships,
+  onNavigateToPage,
   onOpenLogin,
+  onGetStarted,
   onNavigateToDashboard,
+  playerLeagues,
+  selectedLeagueId,
+  onSelectLeague,
 }) => {
   const auth = useAppAuth();
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
@@ -39,63 +45,34 @@ export const TopBar: React.FC<TopBarProps> = ({
     onClick: () => void;
   }[] = [
     {
-      label: 'Programs',
+      label: 'What Are We',
+      href: '/what-are-we',
+      isActive: activePath === '/what-are-we',
+      onClick: () => onNavigateToPage('/what-are-we'),
+    },
+    {
+      label: 'Plans & Pricing',
+      href: '/plans',
+      isActive: activePath === '/plans',
+      onClick: () => onNavigateToPage('/plans'),
+    },
+    {
+      label: 'Leagues & Events',
       href: '/programs',
-      isActive:
-        activeTab === 'leagues' &&
-        selectedLeagueType !== 'Tournament' &&
-        selectedLeagueType !== 'Events' &&
-        selectedLeagueType !== 'Pickup Soccer' &&
-        activePath !== '/partnerships',
+      isActive: activeTab === 'leagues' && !['/what-are-we', '/plans', '/help', '/admin', '/player'].includes(activePath),
       onClick: () => onSelectLeagueType('All'),
     },
     {
-      label: 'Tournaments',
-      href: '/tournaments',
-      isActive: activeTab === 'leagues' && selectedLeagueType === 'Tournament',
-      onClick: () => onSelectLeagueType('Tournament'),
+      label: 'Admin Hosting',
+      href: '/admin',
+      isActive: activePath === '/admin',
+      onClick: () => onNavigateToPage('/admin'),
     },
     {
-      label: 'Pickup Soccer',
-      href: '/pickup-soccer',
-      isActive: activeTab === 'leagues' && selectedLeagueType === 'Pickup Soccer',
-      onClick: () => onSelectLeagueType('Pickup Soccer'),
-    },
-    {
-      label: 'Events',
-      href: '/events',
-      isActive: activeTab === 'leagues' && selectedLeagueType === 'Events',
-      onClick: () => onSelectLeagueType('Events'),
-    },
-    {
-      label: 'Schedule',
-      href: '/schedule',
-      isActive: activeTab === 'hub',
-      onClick: () => onSelectTab('hub'),
-    },
-    {
-      label: 'Teams',
-      href: '/teams',
-      isActive: activeTab === 'clubhouse',
-      onClick: () => onSelectTab('clubhouse'),
-    },
-    {
-      label: 'Community',
-      href: '/community',
-      isActive: activeTab === 'community',
-      onClick: () => onSelectTab('community'),
-    },
-    {
-      label: 'Player Market',
-      href: '/market',
-      isActive: activeTab === 'market',
-      onClick: () => onSelectTab('market'),
-    },
-    {
-      label: 'Partnerships',
-      href: '/partnerships',
-      isActive: activePath === '/partnerships',
-      onClick: onNavigateToPartnerships,
+      label: 'Tips & Help',
+      href: '/help',
+      isActive: activePath === '/help',
+      onClick: () => onNavigateToPage('/help'),
     },
   ];
 
@@ -148,7 +125,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           />
         </a>
 
-        <nav className="hidden lg:flex flex-1 items-center justify-center gap-3" aria-label="Primary Navigation">
+        <nav className="hidden xl:flex flex-1 items-center justify-center gap-5" aria-label="Primary Navigation">
           {navItems.map((item) => {
             return (
               <a
@@ -175,6 +152,21 @@ export const TopBar: React.FC<TopBarProps> = ({
         </nav>
 
         <div className="flex items-center shrink-0">
+          {auth.isSignedIn && playerLeagues.length > 1 && (
+            <label className="mr-3 hidden md:block">
+              <span className="sr-only">Active league</span>
+              <select
+                aria-label="Switch active league"
+                value={selectedLeagueId}
+                onChange={(event) => onSelectLeague(event.target.value)}
+                className="max-w-40 rounded-lg border border-white/15 bg-[#111821] px-2.5 py-2 text-xs text-white"
+              >
+                {playerLeagues.map((league) => (
+                  <option key={league.id} value={league.id}>{league.name}</option>
+                ))}
+              </select>
+            </label>
+          )}
           {auth.isSignedIn ? (
             <div className="relative" ref={accountMenuRef}>
               <button
@@ -215,6 +207,29 @@ export const TopBar: React.FC<TopBarProps> = ({
                   >
                     Dashboard
                   </button>
+                  {auth.isAdmin && (
+                    <a
+                      href="/super-admin"
+                      onClick={(event) => {
+                        event.preventDefault();
+                        setAccountMenuOpen(false);
+                        onNavigateToPage('/super-admin');
+                      }}
+                      className="flex min-h-10 w-full items-center rounded-lg px-3 text-left text-sm font-medium text-slate-300 hover:bg-white/10 hover:text-white"
+                    >
+                      Platform owner
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      onSelectTab('hub');
+                    }}
+                    className="flex min-h-10 w-full items-center rounded-lg px-3 text-left text-sm font-medium text-slate-300 hover:bg-white/10 hover:text-white"
+                  >
+                    Schedule & standings
+                  </button>
                   <button
                     type="button"
                     onClick={() => void handleSignOut()}
@@ -232,14 +247,23 @@ export const TopBar: React.FC<TopBarProps> = ({
               )}
             </div>
           ) : (
-            <button
-              type="button"
-              onClick={onOpenLogin}
-              style={{ backgroundColor: brand.primaryColor }}
-              className="min-h-[40px] rounded-lg px-4 py-2 text-sm font-semibold text-slate-950 hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Login
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onOpenLogin}
+                className="min-h-[40px] rounded-lg border border-white/15 px-3 py-2 text-sm font-semibold text-white hover:bg-white/5 whitespace-nowrap cursor-pointer"
+              >
+                Log In
+              </button>
+              <button
+                type="button"
+                onClick={onGetStarted}
+                style={{ backgroundColor: brand.primaryColor }}
+                className="min-h-[40px] rounded-lg px-3 py-2 text-sm font-semibold text-slate-950 hover:opacity-90 whitespace-nowrap cursor-pointer"
+              >
+                Get Started
+              </button>
+            </div>
           )}
         </div>
       </div>

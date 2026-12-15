@@ -1,9 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowLeftRight, Car, MessageCircle, Users } from 'lucide-react';
-import type { LeagueDatabase, Player, RideRequest, SubRequest } from '../types.ts';
+import type {
+  LeagueDatabase,
+  LeagueDivision,
+  Player,
+  PublicRosterOpening,
+  RideRequest,
+  SubRequest,
+} from '../types.ts';
 import { useAppAuth } from '../auth/AuthProvider.tsx';
 import { LeagueNewsBoard } from './LeagueNewsBoard.tsx';
 import { TeamRegistrationInvites } from './TeamRegistrationInvites.tsx';
+import { getPrivateAccessHeaders } from '../utils/privateLeagueAccess.ts';
 
 export type CommunitySection = 'chat' | 'messages' | 'rides' | 'subs' | 'rosters' | 'ticker';
 
@@ -43,6 +51,19 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   const [driverPhone, setDriverPhone] = useState('');
   const [guestName, setGuestName] = useState('');
   const [guestPosition, setGuestPosition] = useState<Player['position']>('MID');
+  const [subDateFilter, setSubDateFilter] = useState<'all' | 'tonight' | 'week' | 'custom'>('all');
+  const [subDate, setSubDate] = useState('');
+  const [subCityFilter, setSubCityFilter] = useState('');
+  const [subVenueFilter, setSubVenueFilter] = useState('');
+  const [subDivisionFilter, setSubDivisionFilter] = useState<LeagueDivision | ''>('');
+  const [subPositionFilter, setSubPositionFilter] = useState<SubRequest['positionNeeded'] | ''>('');
+  const [publicOpenings, setPublicOpenings] = useState<PublicRosterOpening[]>([]);
+  const [openingsError, setOpeningsError] = useState('');
+  const [selectedOpeningId, setSelectedOpeningId] = useState('');
+  const [applicationName, setApplicationName] = useState('');
+  const [applicationDateOfBirth, setApplicationDateOfBirth] = useState('');
+  const [applicationWaiverSigned, setApplicationWaiverSigned] = useState(false);
+  const [applicationSignature, setApplicationSignature] = useState('');
   const [feedback, setFeedback] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -84,27 +105,44 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     (match) => match.homeTeamId === team?.id || match.awayTeamId === team?.id
   );
   const rides = db.rides.filter((ride) => ride.leagueId === league?.id);
-  const subRequests = db.subRequests.filter((request) => request.leagueId === league?.id);
-  const isPendingInvite = (invite: LeagueDatabase['teamInvites'][number]) =>
-    invite.status === 'Pending' || invite.status === 'Payment Pending';
-  const hasOpenSpots = (opening: NonNullable<LeagueDatabase['rosterOpenings']>[number]) => {
-    const pending = db.teamInvites.filter(
-      (invite) =>
-        invite.rosterOpeningId === opening.id &&
-        (invite.source === 'open-roster' || invite.source === 'open-roster-application') &&
-        isPendingInvite(invite)
-    ).length;
-    return (
-      (opening.playersJoined ?? (opening.filledByPlayerId ? 1 : 0)) + pending <
-      Math.max(1, opening.playersNeeded ?? 1)
-    );
-  };
-  const openings = (db.rosterOpenings || []).filter(
-    (opening) =>
-      opening.leagueId === league?.id &&
-      opening.status === 'Open' &&
-      hasOpenSpots(opening)
+  const today = new Date();
+  const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  const weekEnd = new Date(today);
+  weekEnd.setDate(weekEnd.getDate() + 7);
+  const weekEndIso = `${weekEnd.getFullYear()}-${String(weekEnd.getMonth() + 1).padStart(2, '0')}-${String(weekEnd.getDate()).padStart(2, '0')}`;
+  const subRequests = db.subRequests.filter((request) => {
+    if (request.status !== 'Open' || request.matchDate < todayIso) return false;
+    const requestLeague = db.leagues.find((entry) => entry.id === request.leagueId);
+    const requestCity = request.city || requestLeague?.city || '';
+    const requestVenue = request.venue || requestLeague?.locationName || '';
+    if (subDateFilter === 'tonight' && request.matchDate !== todayIso) return false;
+    if (subDateFilter === 'custom' && (!subDate || request.matchDate !== subDate)) return false;
+    if (subDateFilter === 'week' && request.matchDate > weekEndIso) return false;
+    if (subCityFilter && requestCity.toLowerCase() !== subCityFilter.toLowerCase()) return false;
+    if (subVenueFilter && requestVenue.toLowerCase() !== subVenueFilter.toLowerCase()) return false;
+    if (subDivisionFilter && (request.division || requestLeague?.division) !== subDivisionFilter) return false;
+    if (subPositionFilter && request.positionNeeded !== subPositionFilter && request.positionNeeded !== 'ANY') return false;
+    return true;
+  });
+  const accountOwnedPlayer = db.players.find(
+    (entry) =>
+      auth.email &&
+      entry.email.trim().toLowerCase() === auth.email.trim().toLowerCase() &&
+      !entry.registrationCancelledAt
   );
+  const accountSubPlayer = accountOwnedPlayer?.availableToSub === true
+    ? accountOwnedPlayer
+    : undefined;
+  const subFilterOptions = db.subRequests.filter(
+    (request) => request.status === 'Open' && request.matchDate >= todayIso
+  );
+  const subCities = Array.from(new Set(subFilterOptions.map((request) =>
+    request.city || db.leagues.find((entry) => entry.id === request.leagueId)?.city || ''
+  ).filter(Boolean))).sort();
+  const subVenues = Array.from(new Set(subFilterOptions.map((request) =>
+    request.venue || db.leagues.find((entry) => entry.id === request.leagueId)?.locationName || ''
+  ).filter(Boolean))).sort();
+  const selectedPublicOpening = publicOpenings.find((entry) => entry.opening.id === selectedOpeningId);
   const incomingInvites = db.teamInvites.filter(
     (invite) =>
       invite.leagueId === league?.id &&
@@ -128,6 +166,39 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     if (db.leagues.some((entry) => entry.id === leagueId)) return;
     setLeagueId(db.leagues[0]?.id || '');
   }, [db.leagues, leagueId]);
+
+  useEffect(() => {
+    let active = true;
+    const loadOpenings = async () => {
+      try {
+        const headers = getPrivateAccessHeaders() || {};
+        const token = await auth.getToken();
+        if (token) headers.Authorization = `Bearer ${token}`;
+        const response = await fetch('/api/open-roster-board', {
+          headers,
+        });
+        const result = (await response.json()) as {
+          openings?: PublicRosterOpening[];
+          error?: string;
+        };
+        if (!response.ok) throw new Error(result.error || 'Could not load open replacement spots.');
+        if (active) {
+          setPublicOpenings(result.openings || []);
+          setOpeningsError('');
+        }
+      } catch (error) {
+        if (active) {
+          setOpeningsError(
+            error instanceof Error ? error.message : 'Could not load open replacement spots.'
+          );
+        }
+      }
+    };
+    void loadOpenings();
+    return () => {
+      active = false;
+    };
+  }, [auth.email, auth.isSignedIn, db.rosterOpenings, db.teamInvites, db.leagues]);
 
   const request = async (url: string, body: object, authenticated = false) => {
     setBusy(true);
@@ -214,19 +285,71 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       setFeedback('Sign in with a verified email account to accept a sub request.');
       return;
     }
-    if (player && player.availableToSub !== true) {
+    const registeredPlayer =
+      db.players.find(
+        (entry) =>
+          entry.leagueId === sub.leagueId &&
+          auth.email &&
+          entry.email.trim().toLowerCase() === auth.email.trim().toLowerCase()
+      ) || accountSubPlayer;
+    if (registeredPlayer && registeredPlayer.availableToSub !== true) {
       setFeedback('Turn on Available to Sub in your profile before accepting a request.');
       return;
     }
-    if (!player && !guestName.trim()) {
+    if (!registeredPlayer && !guestName.trim()) {
       setFeedback('Enter your name and position to accept this sub request.');
       return;
     }
+    if (registeredPlayer) {
+      setGuestName(registeredPlayer.name);
+      setGuestPosition(registeredPlayer.position);
+    }
     await request(
       `/api/subs/${sub.id}/claim`,
-      player ? { playerId: player.id } : { guestName: guestName.trim(), guestPosition },
+      registeredPlayer
+        ? { playerId: registeredPlayer.id }
+        : { guestName: guestName.trim(), guestPosition },
       true
     );
+  };
+
+  const startRosterApplication = (opening: PublicRosterOpening) => {
+    if (!auth.isSignedIn || !auth.emailVerified) {
+      auth.openSignIn();
+      setFeedback('Sign in with a verified email before applying for an open roster spot.');
+      return;
+    }
+    const profile = db.players.find(
+      (entry) => entry.email.trim().toLowerCase() === auth.email?.trim().toLowerCase()
+    );
+    setApplicationName(profile?.name || auth.email?.split('@')[0] || '');
+    setApplicationDateOfBirth(profile?.dateOfBirth || '');
+    setApplicationSignature(profile?.name || '');
+    setSelectedOpeningId(opening.opening.id);
+  };
+
+  const submitRosterApplication = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!selectedPublicOpening) return;
+    const applied = await request(
+      `/api/roster-openings/${selectedPublicOpening.opening.id}/join`,
+      {
+        name: applicationName.trim(),
+        email: auth.email,
+        dateOfBirth: applicationDateOfBirth,
+        position: selectedPublicOpening.opening.position,
+        gender: selectedPublicOpening.opening.gender,
+        waiverSigned: applicationWaiverSigned,
+        waiverSignatureName: applicationSignature.trim(),
+      },
+      true
+    );
+    if (applied) {
+      setSelectedOpeningId('');
+      setApplicationWaiverSigned(false);
+      setApplicationSignature('');
+      setFeedback('Application sent to the team captain for review.');
+    }
   };
 
   const respondToSubApplication = async (
@@ -540,9 +663,58 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
               <section className="rounded-2xl border border-white/10 bg-[#111821] p-5">
                 <h2 className="font-display text-xl font-bold text-white">Sub Requests</h2>
                 <p className="mt-1 text-xs text-slate-400">
-                  Paid team players post requests from Clubhouse. Sign in and accept here as a league player or guest.
+                  Matchday substitutes needed across public leagues and any private leagues you can access.
                 </p>
-                {!player && auth.isSignedIn && auth.emailVerified && (
+                <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                  <label className="text-xs font-semibold text-slate-300">
+                    Date
+                    <select
+                      value={subDateFilter}
+                      onChange={(event) => setSubDateFilter(event.target.value as typeof subDateFilter)}
+                      className="mt-1 block min-h-10 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white"
+                    >
+                      <option value="all">All upcoming</option>
+                      <option value="tonight">Tonight</option>
+                      <option value="week">Next 7 days</option>
+                      <option value="custom">Choose date</option>
+                    </select>
+                  </label>
+                  {subDateFilter === 'custom' && (
+                    <label className="text-xs font-semibold text-slate-300">
+                      Match date
+                      <input type="date" value={subDate} onChange={(event) => setSubDate(event.target.value)} className="mt-1 block min-h-10 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white" />
+                    </label>
+                  )}
+                  <label className="text-xs font-semibold text-slate-300">
+                    City
+                    <select value={subCityFilter} onChange={(event) => setSubCityFilter(event.target.value)} className="mt-1 block min-h-10 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white">
+                      <option value="">All cities</option>
+                      {subCities.map((city) => <option key={city}>{city}</option>)}
+                    </select>
+                  </label>
+                  <label className="text-xs font-semibold text-slate-300">
+                    Venue
+                    <select value={subVenueFilter} onChange={(event) => setSubVenueFilter(event.target.value)} className="mt-1 block min-h-10 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white">
+                      <option value="">All venues</option>
+                      {subVenues.map((venueName) => <option key={venueName}>{venueName}</option>)}
+                    </select>
+                  </label>
+                  <label className="text-xs font-semibold text-slate-300">
+                    Division
+                    <select value={subDivisionFilter} onChange={(event) => setSubDivisionFilter(event.target.value as LeagueDivision | '')} className="mt-1 block min-h-10 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white">
+                      <option value="">All divisions</option>
+                      {(['Male', 'Female', 'Co-Ed', 'Any'] as const).map((division) => <option key={division}>{division}</option>)}
+                    </select>
+                  </label>
+                  <label className="text-xs font-semibold text-slate-300">
+                    Position
+                    <select value={subPositionFilter} onChange={(event) => setSubPositionFilter(event.target.value as SubRequest['positionNeeded'] | '')} className="mt-1 block min-h-10 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white">
+                      <option value="">Any position</option>
+                      {(['GK', 'DEF', 'MID', 'FWD', 'ANY'] as const).map((position) => <option key={position}>{position}</option>)}
+                    </select>
+                  </label>
+                </div>
+                {!accountSubPlayer && auth.isSignedIn && auth.emailVerified && (
                   <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto_auto]">
                     <label className="text-xs font-semibold text-slate-300">
                       Your name
@@ -573,6 +745,13 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                 const captainForRequest = sub.teamId === team?.id && player?.id === db.teams.find((entry) => entry.id === sub.teamId)?.captainId;
                 const application = (sub.applications || []).find((entry) => entry.playerId === player?.id);
                 const match = db.matches.find((entry) => entry.id === sub.matchId);
+                const requestLeague = db.leagues.find((entry) => entry.id === sub.leagueId);
+                const subPlayer = db.players.find(
+                  (entry) =>
+                    entry.leagueId === sub.leagueId &&
+                    auth.email &&
+                    entry.email.trim().toLowerCase() === auth.email.trim().toLowerCase()
+                ) || accountOwnedPlayer;
                 const alreadyScheduledForThisMatch = Boolean(
                   auth.email &&
                   match &&
@@ -592,17 +771,17 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                       entry.claimedByPlayerId === player.id
                   )
                 );
-                const acceptingPosition = player?.position || guestPosition;
+                const acceptingPosition = subPlayer?.position || guestPosition;
                 const positionMatches =
                   sub.positionNeeded === 'ANY' || acceptingPosition === sub.positionNeeded;
                 const canAccept =
                   auth.isSignedIn &&
                   auth.emailVerified &&
-                  (!player || player.teamId !== sub.teamId) &&
-                  (!player || player.availableToSub === true) &&
-                  (!player?.suspendedNextMatch) &&
+                  (!subPlayer || subPlayer.teamId !== sub.teamId) &&
+                  (!subPlayer || subPlayer.availableToSub === true) &&
+                  (!subPlayer?.suspendedNextMatch) &&
                   positionMatches &&
-                  (Boolean(player) || Boolean(guestName.trim())) &&
+                  (Boolean(subPlayer) || Boolean(guestName.trim())) &&
                   !alreadyScheduledForThisMatch &&
                   !alreadyClaimedAnotherSub;
                 return (
@@ -610,7 +789,8 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div>
                         <h3 className="font-semibold text-white">{sub.teamName} needs {sub.positionNeeded}</h3>
-                        <p className="mt-1 text-xs text-slate-300">{sub.matchDate} · {sub.matchTime} · {sub.fieldLocation}</p>
+                        <p className="mt-1 text-xs text-emerald-200">{requestLeague?.name} · {sub.city || requestLeague?.city} · {sub.division || requestLeague?.division}</p>
+                        <p className="mt-1 text-xs text-slate-300">{sub.matchDate} · {sub.matchTime} · {sub.venue || sub.fieldLocation}</p>
                         <p className="text-xs text-slate-400">
                           {sub.skillLevel} · {sub.subFee} · {sub.status}
                           {sub.status === 'Claimed' && sub.claimedByName ? ` by ${sub.claimedByName}` : ''}
@@ -627,10 +807,10 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                           Accept Sub Request
                         </button>
                       )}
-                      {sub.status === 'Open' && player && player.availableToSub !== true && (
+                      {sub.status === 'Open' && subPlayer && subPlayer.availableToSub !== true && (
                         <span className="text-xs text-slate-400">Enable Available to Sub in your profile to accept.</span>
                       )}
-                      {sub.status === 'Open' && !player && auth.isSignedIn && auth.emailVerified && !positionMatches && (
+                      {sub.status === 'Open' && !subPlayer && auth.isSignedIn && auth.emailVerified && !positionMatches && (
                         <span className="text-xs text-slate-400">Select {sub.positionNeeded} above to accept.</span>
                       )}
                       {sub.status === 'Open' && !auth.isSignedIn && (
@@ -665,7 +845,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                     )}
                   </article>
                 );
-              }              ) : <p className="rounded-xl border border-white/10 bg-[#111821] p-6 text-center text-sm text-slate-400">No sub requests yet.</p>}
+              }) : <p className="rounded-xl border border-white/10 bg-[#111821] p-6 text-center text-sm text-slate-400">No upcoming requests match these filters.</p>}
             </div>
           )}
 
@@ -677,14 +857,61 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                     <Users className="h-5 w-5 text-emerald-400" />
                     <h2 className="font-display text-xl font-bold text-white">Open Roster Spots</h2>
                   </div>
-                  <p className="mt-1 text-xs text-slate-400">Browse available openings. Team recruitment and invitations are managed in the Clubhouse.</p>
+                  <p className="mt-1 text-xs text-slate-400">Apply to a public replacement spot from any league. Private leagues appear only when their host allows public applications or you have invite access.</p>
                 </div>
-                {openings.length ? openings.map((opening) => (
+                {openingsError && <p role="alert" className="rounded-lg border border-rose-400/20 bg-rose-500/5 p-3 text-xs text-rose-200">{openingsError}</p>}
+                {publicOpenings.length ? publicOpenings.map(({ opening, league: openingLeague }) => (
                   <article key={opening.id} className="w-full rounded-xl border border-white/10 bg-[#111821] p-4">
-                    <span className="block font-semibold text-white">{opening.teamName} · {opening.position}</span>
-                    <span className="mt-1 block text-xs text-slate-400">{opening.gender} · {opening.playersJoined || 0}/{opening.playersNeeded || 1} spots filled · Fee ${opening.fee}</span>
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <span className="block font-semibold text-white">{opening.teamName} · {opening.position}</span>
+                        <span className="mt-1 block text-xs text-emerald-200">{openingLeague.name} · {openingLeague.city} · {openingLeague.division}</span>
+                        <span className="mt-1 block text-xs text-slate-400">
+                          {opening.gender} · {Math.max(0, (opening.playersNeeded ?? 1) - (opening.playersJoined ?? 0))} opening(s) · {opening.gamesRemaining} games remain
+                        </span>
+                        <span className="mt-1 block text-xs text-slate-300">
+                          {opening.feeHandling === 'free' || opening.fee === 0
+                            ? 'Free replacement — previous player covered the team fee'
+                            : `Replacement takes over $${opening.fee.toFixed(2)} remaining balance`}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => startRosterApplication({ opening, league: openingLeague })}
+                        className="rounded-lg border border-emerald-400/30 px-3 py-2 text-xs font-semibold text-emerald-300 disabled:opacity-50"
+                      >
+                        Apply for spot
+                      </button>
+                    </div>
                   </article>
-                )) : <p className="rounded-xl border border-white/10 bg-[#111821] p-6 text-center text-sm text-slate-400">No open roster spots in this league.</p>}
+                )) : (
+                  !openingsError && <p className="rounded-xl border border-white/10 bg-[#111821] p-6 text-center text-sm text-slate-400">No open roster spots are available right now.</p>
+                )}
+                {selectedPublicOpening && (
+                  <form onSubmit={submitRosterApplication} className="space-y-3 rounded-xl border border-emerald-400/20 bg-[#111821] p-4">
+                    <h3 className="font-semibold text-white">Apply to {selectedPublicOpening.opening.teamName}</h3>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="text-xs text-slate-300">Full name
+                        <input required maxLength={80} value={applicationName} onChange={(event) => setApplicationName(event.target.value)} className="mt-1 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-sm text-white" />
+                      </label>
+                      <label className="text-xs text-slate-300">Date of birth
+                        <input required type="date" value={applicationDateOfBirth} onChange={(event) => setApplicationDateOfBirth(event.target.value)} className="mt-1 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-sm text-white" />
+                      </label>
+                    </div>
+                    <label className="flex items-start gap-2 text-xs text-slate-300">
+                      <input type="checkbox" checked={applicationWaiverSigned} onChange={(event) => setApplicationWaiverSigned(event.target.checked)} className="mt-0.5" />
+                      <span>I have read and agree to the league waiver and eligibility requirements.</span>
+                    </label>
+                    <label className="block text-xs text-slate-300">Electronic signature
+                      <input required maxLength={120} value={applicationSignature} onChange={(event) => setApplicationSignature(event.target.value)} className="mt-1 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-sm text-white" />
+                    </label>
+                    <div className="flex flex-wrap gap-2">
+                      <button type="submit" disabled={busy || !applicationWaiverSigned} className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 disabled:opacity-50">Send application</button>
+                      <button type="button" onClick={() => setSelectedOpeningId('')} className="rounded-lg border border-white/15 px-4 py-2 text-xs font-semibold text-slate-300">Cancel</button>
+                    </div>
+                  </form>
+                )}
                 <a href="/teams" className="inline-flex min-h-10 items-center rounded-lg border border-white/15 px-4 py-2 text-xs font-semibold text-slate-200 hover:text-white">
                   Manage team recruitment in Clubhouse
                 </a>
