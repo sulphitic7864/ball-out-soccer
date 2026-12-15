@@ -11,6 +11,18 @@ import type {
   TransferOrLoanRequest,
 } from '../types.ts';
 
+export function isPickupTournamentFormat(format?: string): boolean {
+  return format === 'pickup-soccer' ||
+    format === 'pickup-basketball' ||
+    format === 'pickup-volleyball';
+}
+
+export function getPickupSportLabel(format?: string): string {
+  if (format === 'pickup-basketball') return 'Basketball';
+  if (format === 'pickup-volleyball') return 'Volleyball';
+  return 'Soccer';
+}
+
 export const MARKET_COOLDOWN_HOURS = 72;
 export const LIFELINE_COOLDOWN_HOURS = 72;
 export const MATCH_OF_NIGHT_HYPE_THRESHOLD = 10;
@@ -449,44 +461,15 @@ export function computeSquadChemistry(
 }
 
 export function computeDynamicPrizeDisplay(
-  league: League,
-  teamCount: number
+  league: League
 ): {
   headlinePrize: string;
   scalingSubtext: string | null;
   unlockedTierIndex: number;
 } {
-  if (!league.dynamicPrizeScaling || !league.prizeTiers || league.prizeTiers.length === 0) {
-    return {
-      headlinePrize: league.customPrizeText || 'Cash Prize Pool',
-      scalingSubtext: null,
-      unlockedTierIndex: -1,
-    };
-  }
-
-  const sortedTiers = [...league.prizeTiers].sort((a, b) => a.minTeams - b.minTeams);
-  let activeTierIdx = -1;
-  for (let i = 0; i < sortedTiers.length; i++) {
-    if (teamCount >= sortedTiers[i].minTeams) {
-      activeTierIdx = i;
-    }
-  }
-
-  const tierSummary = sortedTiers
-    .map((t) => `${t.minTeams} Teams = ${t.prizeLabel}`)
-    .join(' | ');
-
-  if (activeTierIdx >= 0) {
-    return {
-      headlinePrize: `${sortedTiers[activeTierIdx].prizeLabel} (Unlocked at ${teamCount} Teams)`,
-      scalingSubtext: tierSummary,
-      unlockedTierIndex: activeTierIdx,
-    };
-  }
-
   return {
-    headlinePrize: league.customPrizeText || sortedTiers[0].prizeLabel,
-    scalingSubtext: tierSummary,
+    headlinePrize: league.customPrizeText || 'Cash Prize Pool',
+    scalingSubtext: null,
     unlockedTierIndex: -1,
   };
 }

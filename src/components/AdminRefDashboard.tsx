@@ -56,6 +56,7 @@ import {
   computeMatchClockBreakdown,
   computeProfitEstimate,
   getPlayerEligibilityForMatch,
+  isPickupTournamentFormat,
 } from '../utils/leagueHelpers.ts';
 import { SignInButton, useAppAuth } from '../auth/AuthProvider.tsx';
 import { PlatformHostManagement } from './PlatformHostManagement.tsx';
@@ -152,7 +153,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
         for (const leagueId of row.leagueIds) {
           const league = db.leagues.find((entry) => entry.id === leagueId);
           if (!league) continue;
-          const isPickup = league.tournamentEventFormat === 'pickup-soccer';
+          const isPickup = isPickupTournamentFormat(league.tournamentEventFormat);
           const capacity = isPickup ? league.maxPlayers ?? 14 : league.maxTeams;
           const teams = db.teams.filter(
             (team) =>
@@ -421,7 +422,6 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const [newLeagueTimeWindow, setNewLeagueTimeWindow] = useState('3:00 PM – 9:00 PM');
   const [newTournamentEventDatesText, setNewTournamentEventDatesText] = useState('');
   const [newLeaguePrizeText, setNewLeaguePrizeText] = useState('Cash Prize ($500 – $1,000+)');
-  const [newLeagueDynamicScaling, setNewLeagueDynamicScaling] = useState(true);
 
   // Profit Calculator inputs
   const [calcTurfHourly, setCalcTurfHourly] = useState(140);
@@ -823,6 +823,15 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                 </button>
               </div>
             </label>
+            <div className="-mt-2 flex justify-end">
+              <button
+                type="button"
+                onClick={() => account.openPasswordReset(adminEmail)}
+                className="text-sm text-slate-400 hover:text-white cursor-pointer"
+              >
+                Forget Password
+              </button>
+            </div>
             {authError && (
               <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
                 {authError}
@@ -853,13 +862,6 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
               <ExternalLink className="h-3.5 w-3.5" />
               Return to public website
             </a>
-            <button
-              type="button"
-              onClick={() => account.openPasswordReset(adminEmail)}
-              className="text-sm text-slate-400 hover:text-white cursor-pointer"
-            >
-              Forget Password
-            </button>
           </div>
         </div>
       </div>
@@ -2043,7 +2045,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                         .split(/\r?\n/)
                         .map((date) => date.trim())
                         .filter(Boolean),
-                      status: 'TESTING',
+                      status: 'OPEN',
                       dayOfWeek: newLeagueDay,
                       format: newLeagueFormat,
                       rosterMaxCap: newLeagueRosterCap,
@@ -2071,13 +2073,8 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                       startDate: newLeagueStartDate,
                       matchTimeWindow: newLeagueTimeWindow,
                       customPrizeText: newLeaguePrizeText,
-                      dynamicPrizeScaling: newLeagueDynamicScaling,
-                      prizeTiers: newLeagueDynamicScaling
-                        ? [
-                            { minTeams: 8, prizeLabel: '$500 Cash Prize', prizeAmount: 500 },
-                            { minTeams: 10, prizeLabel: '$1,000+ Cash Prize', prizeAmount: 1000 },
-                          ]
-                        : [],
+                      dynamicPrizeScaling: false,
+                      prizeTiers: [],
                       }),
                     });
                     const data = await res.json();
@@ -2516,7 +2513,6 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                       onChange={(e) => {
                         const nextCap = Number(e.target.value);
                         setNewLeagueRosterCap(nextCap);
-                        setNewLeagueMinPlayers((current) => Math.min(nextCap, current));
                       }}
                       className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs font-mono-num text-white"
                     />
@@ -2527,9 +2523,9 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                     <input
                       type="number"
                       min={0}
-                      max={newLeagueRosterCap}
+                      step={1}
                       value={newLeagueMinPlayers}
-                      onChange={(e) => setNewLeagueMinPlayers(Math.max(0, Number(e.target.value) || 0))}
+                      onChange={(e) => setNewLeagueMinPlayers(Number(e.target.value))}
                       className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs font-mono-num text-white"
                     />
                     <p className="mt-1 text-[10px] text-slate-500">
@@ -2689,15 +2685,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                   )}
                 </div>
 
-                <div className="flex items-center justify-between gap-2">
-                  <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={newLeagueDynamicScaling}
-                      onChange={(e) => setNewLeagueDynamicScaling(e.target.checked)}
-                    />
-                    <span>Dynamic Team-Count Prize Scaling</span>
-                  </label>
+                <div className="flex items-center justify-end gap-2">
                   <div className="flex gap-2">
                     <button
                       type="button"
@@ -2839,7 +2827,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                             lg.knockoutTeamCount ?? 4,
                             lg.tournamentEventDates
                           )} ·{' '}
-                          {computeDynamicPrizeDisplay(lg, teamCnt).headlinePrize}
+                          {computeDynamicPrizeDisplay(lg).headlinePrize}
                         </div>
                       </div>
 
@@ -3504,7 +3492,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                             <input
                               type="number"
                               min={0}
-                              max={Number(draft.rosterMaxCap ?? 11)}
+                              step={1}
                               value={Number(draft.minPlayersToConfirm ?? 7)}
                               onChange={(e) => updateLeagueDraftField(lg.id, 'minPlayersToConfirm', Number(e.target.value))}
                               className="w-full rounded-lg border border-white/15 bg-[#111821] px-2.5 py-1.5 font-mono-num text-white"
@@ -3714,7 +3702,6 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
 
                         <div className="flex flex-wrap items-center gap-4 pt-1">
                           {[
-                            { key: 'dynamicPrizeScaling', label: 'Dynamic Prize Scaling' },
                             { key: 'isPlayoffsActive', label: 'Playoffs Active' },
                             { key: 'autoFlipEnabled', label: 'Co-Ed 4M/7F Auto-Flip' },
                             { key: 'rosterLocked', label: 'Lock Rosters' },
@@ -5628,8 +5615,8 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                     const category =
                       league.leagueType === 'League'
                         ? 'League'
-                        : league.tournamentEventFormat === 'pickup-soccer'
-                          ? 'Pickup Soccer'
+                        : isPickupTournamentFormat(league.tournamentEventFormat)
+                          ? `Pickup ${league.sport || 'Soccer'}`
                           : league.tournamentEventFormat === 'two-team-event'
                             ? 'Event'
                             : 'Tournament';

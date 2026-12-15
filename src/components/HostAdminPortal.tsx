@@ -63,6 +63,29 @@ function planPrice(plan: HostingPlan, cycle: 'monthly' | 'season' | 'event'): nu
   return plan.perEventPriceCad;
 }
 
+interface FirstEventDraft {
+  competitionName?: string;
+  competitionCity?: string;
+  venueName?: string;
+  sport?: HostSport;
+  competitionKind?: HostDefaultMode;
+  privateCompetition?: boolean;
+  publicApplicationsWhenPrivate?: boolean;
+}
+
+function readFirstEventDraft(userId?: string): FirstEventDraft {
+  if (!userId) return {};
+  try {
+    const raw = window.sessionStorage.getItem(`ball-out-first-event:${userId}`);
+    if (!raw) return {};
+    const value = JSON.parse(raw) as FirstEventDraft;
+    return value && typeof value === 'object' ? value : {};
+  } catch (error) {
+    console.warn('Could not restore the saved first-event draft.', error);
+    return {};
+  }
+}
+
 export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
   db,
   onDatabaseUpdate,
@@ -71,6 +94,9 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
   onSignOut,
 }) => {
   const auth = useAppAuth();
+  const [savedFirstEventDraft] = useState(() => readFirstEventDraft(auth.userId));
+  const firstEventWizardRef = React.useRef<HTMLFormElement>(null);
+  const hostingPlansRef = React.useRef<HTMLElement>(null);
   const hostProfile = db.hostProfiles.find((profile) => profile.userId === auth.userId);
   const setupComplete = Boolean(hostProfile?.setupCompletedAt);
   const hostedLeagues = db.leagues.filter((league) => league.ownerUserId === auth.userId);
@@ -82,14 +108,21 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
   const [accessEndsAt, setAccessEndsAt] = useState(
     new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
   );
-  const [competitionName, setCompetitionName] = useState('');
-  const [competitionCity, setCompetitionCity] = useState('');
-  const [venueName, setVenueName] = useState('');
+  const [competitionName, setCompetitionName] = useState(savedFirstEventDraft.competitionName || '');
+  const [competitionCity, setCompetitionCity] = useState(savedFirstEventDraft.competitionCity || '');
+  const [venueName, setVenueName] = useState(savedFirstEventDraft.venueName || '');
   const [competitionKind, setCompetitionKind] = useState<HostDefaultMode>(
-    hostProfile?.defaultMode || 'league'
+    savedFirstEventDraft.competitionKind || hostProfile?.defaultMode || 'league'
   );
-  const [privateCompetition, setPrivateCompetition] = useState(false);
-  const [publicApplicationsWhenPrivate, setPublicApplicationsWhenPrivate] = useState(false);
+  const [competitionSport, setCompetitionSport] = useState<HostSport>(
+    savedFirstEventDraft.sport || hostProfile?.primarySport || 'soccer'
+  );
+  const [privateCompetition, setPrivateCompetition] = useState(
+    Boolean(savedFirstEventDraft.privateCompetition)
+  );
+  const [publicApplicationsWhenPrivate, setPublicApplicationsWhenPrivate] = useState(
+    Boolean(savedFirstEventDraft.publicApplicationsWhenPrivate)
+  );
   const [teamName, setTeamName] = useState('');
   const [captainName, setCaptainName] = useState('');
   const [captainEmail, setCaptainEmail] = useState('');
@@ -192,7 +225,8 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
     setDefaultModeDraft(hostProfile.defaultMode || 'league');
     setBrandNameDraft(hostProfile.brandName || '');
     setLogoUrlDraft(hostProfile.logoUrl || '');
-    setCompetitionKind(hostProfile.defaultMode || 'league');
+    setCompetitionKind(savedFirstEventDraft.competitionKind || hostProfile.defaultMode || 'league');
+    setCompetitionSport(savedFirstEventDraft.sport || hostProfile.primarySport || 'soccer');
     const organizerName =
       hostProfile.brandName ||
       hostProfile.schoolName ||
@@ -217,7 +251,46 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
     hostProfile?.city,
     hostProfile?.facilityName,
     auth.email,
+    savedFirstEventDraft,
   ]);
+
+  useEffect(() => {
+    if (!auth.userId || hostedLeagues.length > 0) return;
+    try {
+      window.sessionStorage.setItem(
+        `ball-out-first-event:${auth.userId}`,
+        JSON.stringify({
+          competitionName,
+          competitionCity,
+          venueName,
+          sport: competitionSport,
+          competitionKind,
+          privateCompetition,
+          publicApplicationsWhenPrivate,
+        } satisfies FirstEventDraft)
+      );
+    } catch (error) {
+      console.warn('Could not persist the first-event draft for checkout return.', error);
+    }
+  }, [
+    auth.userId,
+    hostedLeagues.length,
+    competitionName,
+    competitionCity,
+    venueName,
+    competitionSport,
+    competitionKind,
+    privateCompetition,
+    publicApplicationsWhenPrivate,
+  ]);
+
+  useEffect(() => {
+    if (!setupComplete || hostedLeagues.length > 0) return;
+    const frame = window.requestAnimationFrame(() =>
+      firstEventWizardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    );
+    return () => window.cancelAnimationFrame(frame);
+  }, [setupComplete, hostedLeagues.length]);
 
   useEffect(() => {
     if (setupComplete || !/^\d{6}$/.test(setupCodeDraft)) {
@@ -374,6 +447,15 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
 
   const handleCreateCompetition = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (!hostingAccessActive) {
+      if (hostProfile?.status === 'paused') {
+        setFeedback('Hosting access is paused by the platform owner. Contact them to restore access.');
+        return;
+      }
+      setFeedback('Your first event is ready to set up. Choose a hosting plan below to activate event creation.');
+      hostingPlansRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
     setBusyAction('create-league');
     setFeedback('');
     try {
@@ -389,9 +471,10 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
         allowPublicFreeAgentApplications:
           privateCompetition && publicApplicationsWhenPrivate,
         leagueType: tournament ? 'Tournament' : 'League',
+        sport: competitionSport,
         tournamentEventFormat:
           competitionKind === 'pickup'
-            ? 'pickup-soccer'
+            ? `pickup-${competitionSport}` as League['tournamentEventFormat']
             : competitionKind === 'tournament'
               ? 'two-team-event'
               : 'standard',
@@ -406,6 +489,7 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
       if (!createdLeague) throw new Error('Competition was created, but its workspace could not be loaded.');
       setSelectedLeagueId(createdLeague.id);
       setCompetitionName('');
+      window.sessionStorage.removeItem(`ball-out-first-event:${auth.userId}`);
       if (privateCompetition) {
         const codeResult = await makeRequest(`/api/leagues/${createdLeague.id}/invite-code`, {});
         setInviteCode(codeResult.code || '');
@@ -747,8 +831,50 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
         </>
       ) : null}
 
+      {setupComplete && hostProfile && (
+        <details className="rounded-xl border border-white/10 bg-[#111821] p-4">
+          <summary className="cursor-pointer list-none text-sm font-semibold text-white">
+            Billing, passes &amp; discounts
+            <span className="ml-2 text-xs font-normal text-slate-400">
+              {activeSubscription
+                ? `${db.hostingPlans.find((plan) => plan.id === activeSubscription.planId)?.name || 'Hosting plan'} active`
+                : activePass || gracePeriodActive
+                  ? 'Complimentary access active'
+                  : 'View billing details'}
+            </span>
+          </summary>
+          <div className="mt-4 space-y-3 border-t border-white/10 pt-3 text-xs text-slate-300">
+            {activeSubscription && (
+              <p>
+                {db.hostingPlans.find((plan) => plan.id === activeSubscription.planId)?.name || 'Hosting plan'}
+                {' · '}{activeSubscription.billingCycle}
+                {(activeSubscription.currentPeriodEnd || activeSubscription.expiresAt) &&
+                  ` · ${activeSubscription.billingCycle === 'monthly' ? 'Next renewal' : 'Access through'} ${new Date(activeSubscription.currentPeriodEnd || activeSubscription.expiresAt || '').toLocaleDateString()}`}
+              </p>
+            )}
+            {gracePeriodActive && hostProfile.gracePeriodEndsAt && (
+              <p>Owner-granted grace access through {new Date(hostProfile.gracePeriodEndsAt).toLocaleDateString()}.</p>
+            )}
+            {db.hostPerks
+              .filter((perk) => perk.userId === auth.userId && !perk.revokedAt &&
+                (!perk.expiresAt || Date.parse(perk.expiresAt) > Date.now()))
+              .map((perk) => (
+                <p key={perk.id}>
+                  {perk.type === 'tier-pass'
+                    ? `${perk.monthsGranted}-month complimentary tier pass${perk.startsAt && Date.parse(perk.startsAt) > Date.now() ? ` starts ${new Date(perk.startsAt).toLocaleDateString()}` : perk.expiresAt ? ` through ${new Date(perk.expiresAt).toLocaleDateString()}` : ''}.`
+                    : `${perk.discountPercent}% monthly discount for ${perk.monthsGranted} months${perk.startsAt ? `, applied through ${new Date(perk.expiresAt || '').toLocaleDateString()}` : ', applied automatically at your next eligible monthly checkout'}.`}
+                </p>
+              ))}
+            {!activeSubscription && !activePass && !gracePeriodActive &&
+              !db.hostPerks.some((perk) => perk.userId === auth.userId && !perk.revokedAt) && (
+                <p>No active hosting plan or owner-granted benefits.</p>
+              )}
+          </div>
+        </details>
+      )}
+
       {setupComplete && !hostingAccessActive && hostProfile?.status !== 'paused' && (
-        <section className="rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
+        <section ref={hostingPlansRef} className="rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
               <h2 className="font-display text-2xl font-bold text-white">Hosting plans</h2>
@@ -806,11 +932,17 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
         </section>
       )}
 
-      {setupComplete && hostingAccessActive && (
-        <form onSubmit={handleCreateCompetition} className="space-y-4 rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
+      {setupComplete && (
+        <form ref={firstEventWizardRef} onSubmit={handleCreateCompetition} className="scroll-mt-24 space-y-4 rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
           <div>
-            <h2 className="font-display text-2xl font-bold text-white">Create a competition</h2>
-            <p className="mt-1 text-sm text-slate-400">Create a separate league, tournament, or pickup run under your host account.</p>
+            <h2 className="font-display text-2xl font-bold text-white">
+              {hostedLeagues.length === 0 ? 'Create your first event' : 'Create a competition'}
+            </h2>
+            <p className="mt-1 text-sm text-slate-400">
+              {hostedLeagues.length === 0
+                ? `Your ${competitionSport} ${competitionKind} is prefilled from setup.`
+                : 'Create a separate league, tournament, or pickup run under your host account.'}
+            </p>
           </div>
           <div className="grid gap-3 md:grid-cols-2">
             <label className="text-xs text-slate-400">Competition name
@@ -822,13 +954,24 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
             <label className="text-xs text-slate-400">Venue / field
               <input required maxLength={120} value={venueName} onChange={(event) => setVenueName(event.target.value)} className="mt-1 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 py-2 text-sm text-white" />
             </label>
+            <label className="text-xs text-slate-400">Sport
+              <select value={competitionSport} onChange={(event) => setCompetitionSport(event.target.value as HostSport)} className="mt-1 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 py-2 text-sm text-white">
+                <option value="soccer">Soccer</option>
+                <option value="basketball">Basketball</option>
+                <option value="volleyball">Volleyball</option>
+              </select>
+            </label>
             <label className="text-xs text-slate-400">Competition type
               <select value={competitionKind} onChange={(event) => setCompetitionKind(event.target.value as typeof competitionKind)} className="mt-1 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white">
                 <option value="league">League season</option>
                 <option value="tournament">Tournament / event</option>
-                <option value="pickup">Pickup soccer</option>
+                <option value="pickup">Pickup run</option>
               </select>
             </label>
+            <p className="text-xs text-slate-400 md:col-span-2">
+              Host code <strong className="font-mono tracking-widest text-emerald-200">{hostProfile?.setupCode}</strong>
+              {' · '}School listings show your school name; this host code is separate from private event invite codes.
+            </p>
           </div>
           <label className="inline-flex items-center gap-2 text-sm text-slate-300">
             <input type="checkbox" checked={privateCompetition} onChange={(event) => setPrivateCompetition(event.target.checked)} />
@@ -845,8 +988,14 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
               <span>Allow public free-agent applications to open roster replacement spots</span>
             </label>
           )}
-          <button type="submit" disabled={busyAction === 'create-league'} className="block min-h-10 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50">
-            {busyAction === 'create-league' ? 'Creating…' : 'Create competition'}
+          <button type="submit" disabled={busyAction === 'create-league' || hostProfile?.status === 'paused'} className="block min-h-10 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50">
+            {busyAction === 'create-league'
+              ? 'Creating…'
+              : hostProfile?.status === 'paused'
+                ? 'Access paused'
+                : hostingAccessActive
+                ? hostedLeagues.length === 0 ? 'Create first event' : 'Create competition'
+                : 'Continue to hosting plan'}
           </button>
           {inviteCode && (
             <p className="rounded-lg border border-amber-400/30 bg-amber-400/10 p-3 text-sm text-amber-100">

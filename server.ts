@@ -47,6 +47,7 @@ import {
   computeChampionsCupSeeds,
   evaluateTeamRosterAddition,
   generateAutoScaledCupMatches,
+  isPickupTournamentFormat,
   MATCH_OF_NIGHT_HYPE_THRESHOLD,
 } from './src/utils/leagueHelpers.ts';
 
@@ -403,12 +404,9 @@ function normalizeLeagueDatabase(state: LeagueDatabase): LeagueDatabase {
     const storedMinimum = Number(league.minPlayersToConfirm);
     return {
       ...league,
-      minPlayersToConfirm: Math.min(
-        Math.max(0, league.rosterMaxCap || 11),
-        Math.max(
-          0,
-          Math.floor(Number.isFinite(storedMinimum) ? storedMinimum : defaultMinimum)
-        )
+      minPlayersToConfirm: Math.max(
+        0,
+        Math.floor(Number.isFinite(storedMinimum) ? storedMinimum : defaultMinimum)
       ),
     };
   });
@@ -683,9 +681,28 @@ function scopeLeagueDatabase(
   visibleLeagueIds: Set<string>,
   identity: AuthIdentity | null
 ): LeagueDatabase {
-  if (identity?.role === 'admin') return source;
-
-  const leagues = source.leagues.filter((league) => visibleLeagueIds.has(league.id));
+  const withOrganizationLabel = (league: League): League => {
+    const ownerProfile = source.hostProfiles.find(
+      (profile) => profile.userId === league.ownerUserId
+    );
+    if (league.hostOrganizationType || !ownerProfile?.organizationType) return league;
+    return {
+      ...league,
+      hostOrganizationType: ownerProfile.organizationType,
+      hostOrganizationName:
+        ownerProfile.organizationType === 'school'
+          ? ownerProfile.schoolName
+          : ownerProfile.organizationType === 'business'
+            ? ownerProfile.businessName
+            : ownerProfile.organizerHandle,
+    };
+  };
+  if (identity?.role === 'admin') {
+    return { ...source, leagues: source.leagues.map(withOrganizationLabel) };
+  }
+  const leagues = source.leagues
+    .filter((league) => visibleLeagueIds.has(league.id))
+    .map(withOrganizationLabel);
   const ownedLeagueIds = new Set(
     leagues
       .filter((league) => league.ownerUserId === identity?.userId)
@@ -1547,7 +1564,7 @@ export async function createApp() {
       ([teamId, claimedLeagueId]) => claimedLeagueId === leagueId && teamId !== exceptTeamId
     ).length;
   const competitionCategory = (league: League): 'pickup' | 'event' | 'tournament' | 'league' =>
-    league.tournamentEventFormat === 'pickup-soccer'
+    isPickupTournamentFormat(league.tournamentEventFormat)
       ? 'pickup'
       : league.tournamentEventFormat === 'two-team-event'
         ? 'event'
@@ -1996,7 +2013,7 @@ export async function createApp() {
     league: League,
     openedPosition?: Player['position']
   ): Promise<'sent' | 'not-configured' | 'none' | 'failed'> => {
-    const pickup = league.tournamentEventFormat === 'pickup-soccer';
+    const pickup = isPickupTournamentFormat(league.tournamentEventFormat);
     const available =
       pickup
         ? !pickupCapacityReached(league, openedPosition)
@@ -5195,7 +5212,7 @@ export async function createApp() {
     );
     db.mutedPlayerIds = db.mutedPlayerIds.filter((playerId) => playerId !== player.id);
     const waitlistNotification =
-      league.tournamentEventFormat === 'pickup-soccer'
+      isPickupTournamentFormat(league.tournamentEventFormat)
         ? await notifyCapacityWaitlistForLeague(league, player.position)
         : 'none';
     saveDatabase(db);
@@ -5213,7 +5230,7 @@ export async function createApp() {
     if (!canManageLeague(identity, league.id)) {
       return res.status(403).json({ error: 'Only the platform owner or assigned host can manage this competition.' });
     }
-    if (league.tournamentEventFormat === 'pickup-soccer') {
+    if (isPickupTournamentFormat(league.tournamentEventFormat)) {
       return res.status(409).json({ error: 'Remove pickup participants individually to release player capacity.' });
     }
     if (team.registrationUnavailable) {
@@ -5954,6 +5971,44 @@ export async function createApp() {
     res.json(db);
   });
 
+  app.get('/api/directory/private-search', (req, res) => {
+    const query = typeof req.query.q === 'string' ? req.query.q.trim().toLocaleLowerCase() : '';
+    if (query.length < 3) return res.json({ results: [] });
+    if (query.length > 100) {
+      return res.status(400).json({ error: 'Search text must be 100 characters or fewer.' });
+    }
+    const results = db.leagues
+      .filter((league) => league.visibility === 'private')
+      .flatMap((league) => {
+        const ownerProfile = db.hostProfiles.find(
+          (profile) => profile.userId === league.ownerUserId
+        );
+        const organizationType = league.hostOrganizationType || ownerProfile?.organizationType;
+        const organizationName =
+          league.hostOrganizationName ||
+          (organizationType === 'school'
+            ? ownerProfile?.schoolName
+            : organizationType === 'business'
+              ? ownerProfile?.businessName
+              : ownerProfile?.organizerHandle);
+        const matchesName = league.name.toLocaleLowerCase().includes(query);
+        const matchesOrganization = Boolean(organizationName?.toLocaleLowerCase().includes(query));
+        if (!matchesName && !matchesOrganization) return [];
+        return [{
+          id: league.id,
+          name: league.name,
+          sport: league.sport || ownerProfile?.primarySport,
+          leagueType: league.leagueType,
+          eventFormat: league.tournamentEventFormat,
+          organizationType,
+          organizationName: organizationType === 'school' ? organizationName : undefined,
+          isPrivate: true,
+        }];
+      })
+      .slice(0, 12);
+    res.json({ results });
+  });
+
   app.get('/api/open-roster-board', async (req, res) => {
     const identity = await optionalIdentity(req);
     const visibleLeagueIds = await visibleLeagueIdsForRequest(req, identity);
@@ -6416,7 +6471,13 @@ export async function createApp() {
     }
     if (
       body.tournamentEventFormat !== undefined &&
-      !['standard', 'pickup-soccer', 'two-team-event'].includes(body.tournamentEventFormat)
+      ![
+        'standard',
+        'pickup-soccer',
+        'pickup-basketball',
+        'pickup-volleyball',
+        'two-team-event',
+      ].includes(body.tournamentEventFormat)
     ) {
       return res.status(400).json({ error: 'Choose a valid tournament event format.' });
     }
@@ -6442,7 +6503,7 @@ export async function createApp() {
       return res.status(400).json({ error: 'Tournament and league capacity must be between 0 and 128 teams.' });
     }
     if (
-      (body.tournamentEventFormat === 'pickup-soccer' ||
+      (isPickupTournamentFormat(body.tournamentEventFormat) ||
         body.tournamentEventFormat === 'two-team-event') &&
       maxTeams < 2
     ) {
@@ -6453,7 +6514,7 @@ export async function createApp() {
       body.pickupGoalkeeperCap === null ? null : Number(body.pickupGoalkeeperCap ?? 2);
     const pickupOutfieldCap =
       body.pickupOutfieldCap === null ? null : Number(body.pickupOutfieldCap ?? 12);
-    if (body.tournamentEventFormat === 'pickup-soccer') {
+    if (isPickupTournamentFormat(body.tournamentEventFormat)) {
       if (!Number.isInteger(pickupMaxPlayers) || pickupMaxPlayers < 1 || pickupMaxPlayers > 128) {
         return res.status(400).json({ error: 'Pickup player capacity must be between 1 and 128 players.' });
       }
@@ -6548,13 +6609,10 @@ export async function createApp() {
       body.minPlayersToConfirm === undefined
         ? defaultMinimum
         : Number(body.minPlayersToConfirm);
-    if (!Number.isInteger(requestedMinimum) || requestedMinimum < 0 || requestedMinimum > rosterMaxCap) {
-      return res.status(400).json({ error: `Minimum roster must be between 0 and ${rosterMaxCap} players.` });
+    if (!Number.isSafeInteger(requestedMinimum) || requestedMinimum < 0) {
+      return res.status(400).json({ error: 'Players to confirm must be a non-negative whole number.' });
     }
-    const minPlayersToConfirm = Math.min(
-      rosterMaxCap,
-      requestedMinimum
-    );
+    const minPlayersToConfirm = requestedMinimum;
     const transferWindowOpenWeek = Math.min(
       gameWeeks,
       Math.max(1, Math.floor(Number(body.transferWindowOpenWeek) || 1))
@@ -6571,8 +6629,21 @@ export async function createApp() {
       id: uid('lg'),
       ownerUserId,
       sport: identity.role === 'host-admin'
-        ? db.hostProfiles.find((profile) => profile.userId === identity.userId)?.primarySport
+        ? body.sport ?? db.hostProfiles.find((profile) => profile.userId === identity.userId)?.primarySport
         : body.sport,
+      hostOrganizationType: identity.role === 'host-admin'
+        ? db.hostProfiles.find((profile) => profile.userId === identity.userId)?.organizationType
+        : undefined,
+      hostOrganizationName: identity.role === 'host-admin'
+        ? (() => {
+            const profile = db.hostProfiles.find((entry) => entry.userId === identity.userId);
+            return profile?.organizationType === 'school'
+              ? profile.schoolName
+              : profile?.organizationType === 'business'
+                ? profile.businessName
+                : profile?.organizerHandle;
+          })()
+        : undefined,
       visibility: body.visibility || 'public',
       allowPublicFreeAgentApplications: Boolean(body.allowPublicFreeAgentApplications),
       allowCrossLeagueSubs: Boolean(body.allowCrossLeagueSubs),
@@ -6604,7 +6675,7 @@ export async function createApp() {
       entryFeeTeam,
       entryFeeSolo,
       maxTeams,
-      maxPlayers: body.tournamentEventFormat === 'pickup-soccer' ? pickupMaxPlayers : undefined,
+      maxPlayers: isPickupTournamentFormat(body.tournamentEventFormat) ? pickupMaxPlayers : undefined,
       pickupGoalkeeperCap:
         body.tournamentEventFormat === 'pickup-soccer' ? pickupGoalkeeperCap : undefined,
       pickupOutfieldCap:
@@ -6628,8 +6699,8 @@ export async function createApp() {
       isPlayoffsActive: false,
       requireAdminTransferSignOff: Boolean(body.requireAdminTransferSignOff),
       customPrizeText: body.customPrizeText || 'Cash Prize ($500 – $1,000+)',
-      dynamicPrizeScaling: Boolean(body.dynamicPrizeScaling),
-      prizeTiers: body.prizeTiers || [],
+      dynamicPrizeScaling: false,
+      prizeTiers: [],
       imageUrl: imageUrl || '/src/assets/images/league_turf_downtown_1795345163078.jpg',
       startDate: body.tournamentEventDates?.[0] || body.startDate || 'Kickoff Date TBD',
       matchTimeWindow: body.matchTimeWindow || '3:00 PM – 9:00 PM',
@@ -6732,7 +6803,13 @@ export async function createApp() {
     }
     if (
       body.tournamentEventFormat !== undefined &&
-      !['standard', 'pickup-soccer', 'two-team-event'].includes(body.tournamentEventFormat)
+      ![
+        'standard',
+        'pickup-soccer',
+        'pickup-basketball',
+        'pickup-volleyball',
+        'two-team-event',
+      ].includes(body.tournamentEventFormat)
     ) {
       return res.status(400).json({ error: 'Choose a valid tournament event format.' });
     }
@@ -6767,7 +6844,7 @@ export async function createApp() {
     if (updatedEventFormat !== 'standard' && updatedMaxTeams < 2) {
       return res.status(400).json({ error: 'One-day events need capacity for at least 2 teams.' });
     }
-    if (updatedEventFormat === 'pickup-soccer') {
+    if (isPickupTournamentFormat(updatedEventFormat)) {
       if (
         !Number.isInteger(updatedPickupMaxPlayers) ||
         updatedPickupMaxPlayers < 1 ||
@@ -6876,11 +6953,10 @@ export async function createApp() {
     );
     if (
       body.minPlayersToConfirm !== undefined &&
-      (!Number.isInteger(Number(body.minPlayersToConfirm)) ||
-        Number(body.minPlayersToConfirm) < 0 ||
-        Number(body.minPlayersToConfirm) > updatedRosterMax)
+      (!Number.isSafeInteger(Number(body.minPlayersToConfirm)) ||
+        Number(body.minPlayersToConfirm) < 0)
     ) {
-      return res.status(400).json({ error: `Minimum roster must be between 0 and ${updatedRosterMax} players.` });
+      return res.status(400).json({ error: 'Players to confirm must be a non-negative whole number.' });
     }
     if (
       body.transferWindowOpenWeek !== undefined ||
@@ -6922,12 +6998,16 @@ export async function createApp() {
       competitionStructure: updatedCompetitionStructure,
       knockoutTeamCount: updatedKnockoutTeamCount,
       rosterMaxCap: updatedRosterMax,
-      minPlayersToConfirm: Math.min(updatedRosterMax, Math.max(1, requestedMinimum)),
-      ...(updatedEventFormat === 'pickup-soccer'
+      minPlayersToConfirm: Math.max(0, requestedMinimum),
+      dynamicPrizeScaling: false,
+      prizeTiers: [],
+      ...(isPickupTournamentFormat(updatedEventFormat)
         ? {
             maxPlayers: updatedPickupMaxPlayers,
-            pickupGoalkeeperCap: updatedPickupGoalkeeperCap,
-            pickupOutfieldCap: updatedPickupOutfieldCap,
+            pickupGoalkeeperCap:
+              updatedEventFormat === 'pickup-soccer' ? updatedPickupGoalkeeperCap : undefined,
+            pickupOutfieldCap:
+              updatedEventFormat === 'pickup-soccer' ? updatedPickupOutfieldCap : undefined,
           }
         : {
             maxPlayers: undefined,
@@ -7048,7 +7128,7 @@ export async function createApp() {
         ? await notifyWaitlistForLeague(league, 'started')
         : undefined;
     const capacityWaitlistNotification =
-      (league.tournamentEventFormat === 'pickup-soccer'
+      (isPickupTournamentFormat(league.tournamentEventFormat)
         ? (league.maxPlayers ?? 14) > (previousMaxPlayers ?? 14)
         : league.maxTeams > previousMaxTeams)
         ? await notifyCapacityWaitlistForLeague(league)
@@ -7842,14 +7922,14 @@ export async function createApp() {
       return res.status(409).json({ error: 'You are already registered for this competition.' });
     }
     const waitlistEntryType: WaitlistEntry['entryType'] =
-      targetLeague?.tournamentEventFormat === 'pickup-soccer' ? 'Solo Player' : entryType || 'Solo Player';
+      isPickupTournamentFormat(targetLeague?.tournamentEventFormat) ? 'Solo Player' : entryType || 'Solo Player';
     const waitlistPosition =
-      targetLeague?.tournamentEventFormat === 'pickup-soccer'
+      isPickupTournamentFormat(targetLeague?.tournamentEventFormat)
         ? position || 'MID'
         : undefined;
     const hasCapacityWaitlist = Boolean(
       targetLeague &&
-        (targetLeague.tournamentEventFormat === 'pickup-soccer'
+        (isPickupTournamentFormat(targetLeague.tournamentEventFormat)
           ? pickupCapacityReached(targetLeague, waitlistPosition)
           : teamCapacityCount(targetLeague.id) >= Math.max(0, targetLeague.maxTeams))
     );
@@ -8279,7 +8359,7 @@ export async function createApp() {
 
     const category = competitionCategory(league);
     const routes = {
-      pickup: 'pickup-soccer',
+      pickup: 'pickup-runs',
       event: 'events',
       tournament: 'tournaments',
       league: 'leagues',
@@ -8647,7 +8727,7 @@ export async function createApp() {
     }
 
     if (
-      league.tournamentEventFormat === 'pickup-soccer' &&
+      isPickupTournamentFormat(league.tournamentEventFormat) &&
       pickupCapacityReached(league, position || 'MID')
     ) {
       return res.status(409).json({
@@ -9310,7 +9390,7 @@ export async function createApp() {
 
     setTeamConfirmation(team, league);
     const capacityWaitlistNotification =
-      league.tournamentEventFormat === 'pickup-soccer'
+      isPickupTournamentFormat(league.tournamentEventFormat)
         ? await notifyCapacityWaitlistForLeague(league, target.position)
         : 'none';
     saveDatabase(db);

@@ -7,7 +7,12 @@ export type LeagueStatus = 'TESTING' | 'OPEN' | 'LIVE' | 'COMPLETED';
 export type LeagueType = 'League' | 'Tournament';
 export type RegistrationAudience = 'free-agents-only' | 'teams-and-free-agents';
 export type CompetitionStructure = 'league-only' | 'knockout-only' | 'league-and-knockout';
-export type TournamentEventFormat = 'standard' | 'pickup-soccer' | 'two-team-event';
+export type TournamentEventFormat =
+  | 'standard'
+  | 'pickup-soccer'
+  | 'pickup-basketball'
+  | 'pickup-volleyball'
+  | 'two-team-event';
 export type RegistrationStatus = 'Pending Payment' | 'Complete';
 
 export interface BrandConfig {
@@ -113,6 +118,8 @@ export interface League {
   id: string;
   ownerUserId?: string;
   sport?: HostSport;
+  hostOrganizationType?: HostOrganizationType;
+  hostOrganizationName?: string;
   visibility?: 'public' | 'private';
   allowPublicFreeAgentApplications?: boolean;
   allowCrossLeagueSubs?: boolean;

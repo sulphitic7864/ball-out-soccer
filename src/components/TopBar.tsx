@@ -10,7 +10,7 @@ interface TopBarProps {
   activeTab: AppTab;
   activePath: string;
   onSelectTab: (tab: AppTab) => void;
-  onSelectLeagueType: (type: 'All' | 'League' | 'Tournament' | 'Events' | 'Pickup Soccer') => void;
+  onSelectLeagueType: (type: 'All' | 'League' | 'Tournament' | 'Events' | 'Pickup Runs') => void;
   onNavigateToPage: (path: string) => void;
   onOpenLogin: () => void;
   onGetStarted: () => void;
@@ -281,7 +281,7 @@ export const MobileBottomBar: React.FC<{
   brand: BrandConfig;
   activeTab: AppTab;
   onSelectTab: (tab: AppTab) => void;
-  onSelectLeagueType: (type: 'All' | 'League' | 'Tournament' | 'Events' | 'Pickup Soccer') => void;
+  onSelectLeagueType: (type: 'All' | 'League' | 'Tournament' | 'Events' | 'Pickup Runs') => void;
 }> = ({ brand, activeTab, onSelectTab, onSelectLeagueType }) => {
   const items: { id: AppTab; label: string; icon: React.ReactNode; href: string }[] = [
     { id: 'leagues', label: 'Leagues', icon: <Trophy className="h-5 w-5" />, href: '/programs' },

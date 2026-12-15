@@ -17,7 +17,7 @@ import { getPrivateAccessHeaders, savePrivateAccessToken } from './utils/private
 
 function getRouteState(): {
   tab: AppTab;
-  leagueType: 'All' | 'League' | 'Tournament' | 'Events' | 'Pickup Soccer';
+  leagueType: 'All' | 'League' | 'Tournament' | 'Events' | 'Pickup Runs';
   adminSection: AdminSection;
 } {
   const pathname = window.location.pathname.replace(/\/+$/, '') || '/';
@@ -55,8 +55,8 @@ function getRouteState(): {
   return {
     tab: 'leagues',
     leagueType:
-      pathname === '/pickup-soccer'
-        ? 'Pickup Soccer'
+      pathname === '/pickup-runs' || pathname === '/pickup-soccer'
+        ? 'Pickup Runs'
         : pathname === '/events'
           ? 'Events'
         : pathname === '/tournaments'
@@ -103,8 +103,8 @@ export default function App() {
   const navigateToTab = (tab: AppTab) => {
     const routes: Record<AppTab, string> = {
       leagues:
-        selectedLeagueType === 'Pickup Soccer'
-          ? '/pickup-soccer'
+        selectedLeagueType === 'Pickup Runs'
+          ? '/pickup-runs'
           : selectedLeagueType === 'Events'
             ? '/events'
           : selectedLeagueType === 'Tournament'
@@ -152,15 +152,15 @@ export default function App() {
   };
 
   const navigateToLeagueType = (
-    type: 'All' | 'League' | 'Tournament' | 'Events' | 'Pickup Soccer'
+    type: 'All' | 'League' | 'Tournament' | 'Events' | 'Pickup Runs'
   ) => {
     const alreadyBrowsingLeagues =
       activeTab === 'leagues' ||
-      ['/programs', '/leagues', '/tournaments', '/events', '/pickup-soccer'].includes(window.location.pathname);
+      ['/programs', '/leagues', '/tournaments', '/events', '/pickup-runs', '/pickup-soccer'].includes(window.location.pathname);
     const currentScrollY = window.scrollY;
     const nextPath =
-      type === 'Pickup Soccer'
-        ? '/pickup-soccer'
+      type === 'Pickup Runs'
+        ? '/pickup-runs'
         : type === 'Events'
           ? '/events'
         : type === 'Tournament'

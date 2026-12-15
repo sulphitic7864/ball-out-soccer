@@ -6,6 +6,7 @@ import {
   checkDivisionGenderEligibility,
   computeDynamicPrizeDisplay,
   evaluateTeamRosterAddition,
+  isPickupTournamentFormat,
 } from '../utils/leagueHelpers.ts';
 import { parseCsvRows } from '../utils/csvHelpers.ts';
 
@@ -157,7 +158,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   }, [selectedLeague?.id, selectedLeague?.minPlayersToConfirm, selectedLeague?.rosterMaxCap]);
 
   useEffect(() => {
-    if (selectedLeague?.tournamentEventFormat === 'pickup-soccer') {
+    if (isPickupTournamentFormat(selectedLeague?.tournamentEventFormat)) {
       setWaitlistType('Solo Player');
     }
     if (selectedLeague?.registrationAudience === 'free-agents-only') {
@@ -432,7 +433,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
             name: playerName,
             email: playerEmail,
             entryType: waitlistType,
-            position: selectedLeague?.tournamentEventFormat === 'pickup-soccer' ? position : undefined,
+            position: isPickupTournamentFormat(selectedLeague?.tournamentEventFormat) ? position : undefined,
           }),
         });
         const data = await res.json();
@@ -1082,8 +1083,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                     className="w-full rounded-lg border border-white/10 bg-[#090D12] px-3 py-2.5 text-sm text-white focus:border-emerald-500 focus:outline-none"
                   >
                     {db.leagues.map((lg) => {
-                      const count = db.teams.filter((t) => t.leagueId === lg.id).length;
-                      const prize = computeDynamicPrizeDisplay(lg, count);
+                      const prize = computeDynamicPrizeDisplay(lg);
                       const elig = checkDivisionGenderEligibility(lg.division, playerGender);
                       return (
                         <option key={lg.id} value={lg.id}>
@@ -1605,7 +1605,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                       className="w-full rounded-lg border border-white/10 bg-[#090D12] px-3 py-2.5 text-sm text-white"
                     >
                         {selectedLeague?.registrationAudience !== 'free-agents-only' &&
-                          selectedLeague?.tournamentEventFormat !== 'pickup-soccer' && (
+                          !isPickupTournamentFormat(selectedLeague?.tournamentEventFormat) && (
                           <option value="Team Captain">Team Captain (Reserve Spot)</option>
                         )}
                       <option value="Solo Player">Solo Free Agent</option>

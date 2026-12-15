@@ -17,6 +17,7 @@ import {
   computeMatchClockBreakdown,
   computeSquadChemistry,
   computeStandings,
+  isPickupTournamentFormat,
   MATCH_OF_NIGHT_HYPE_THRESHOLD,
 } from '../utils/leagueHelpers.ts';
 
@@ -72,7 +73,7 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
 
   const league = db.leagues.find((l) => l.id === selectedLeagueId) || db.leagues[0];
   const isOneDayEvent =
-    league?.tournamentEventFormat === 'pickup-soccer' ||
+    isPickupTournamentFormat(league?.tournamentEventFormat) ||
     league?.tournamentEventFormat === 'two-team-event';
   const leagueTeams = useMemo(
     () =>
@@ -295,10 +296,7 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
     );
   }
 
-  const teamCount = db.teams.filter(
-    (team) => team.leagueId === league.id && !team.registrationUnavailable
-  ).length;
-  const prizeInfo = computeDynamicPrizeDisplay(league, teamCount);
+  const prizeInfo = computeDynamicPrizeDisplay(league);
   const transferOpen =
     !league.rosterLocked &&
     !league.isPlayoffsActive &&
