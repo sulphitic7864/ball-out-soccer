@@ -19,6 +19,8 @@ import type {
   PublicRosterOpening,
   SubBoardEntry,
   HostingPlan,
+  HostPerk,
+  HostSetupProfile,
   HostingSubscription,
   Match,
   MatchEvent,
@@ -315,6 +317,8 @@ function createEmptyDatabase(): LeagueDatabase {
     brand,
     hostingPlans: createDefaultHostingPlans(),
     hostingSubscriptions: [],
+    hostProfiles: [],
+    hostPerks: [],
     cities,
     venues,
     leagues,
@@ -390,6 +394,8 @@ function normalizeLeagueDatabase(state: LeagueDatabase): LeagueDatabase {
   state.hostingSubscriptions = Array.isArray(state.hostingSubscriptions)
     ? state.hostingSubscriptions
     : [];
+  state.hostProfiles = Array.isArray(state.hostProfiles) ? state.hostProfiles : [];
+  state.hostPerks = Array.isArray(state.hostPerks) ? state.hostPerks : [];
   delete (state.brand as BrandConfig & { adminPin?: string }).adminPin;
   state.leagues = (state.leagues || []).map((league) => {
     const defaultMinimum =
@@ -852,6 +858,8 @@ function scopeLeagueDatabase(
     hostingSubscriptions: source.hostingSubscriptions.filter(
       (subscription) => subscription.userId === identity?.userId
     ),
+    hostProfiles: source.hostProfiles.filter((profile) => profile.userId === identity?.userId),
+    hostPerks: source.hostPerks.filter((perk) => perk.userId === identity?.userId),
   };
 }
 
@@ -1143,11 +1151,28 @@ export async function createApp() {
     }
   };
   const hasActiveHostingEntitlement = (userId: string): boolean =>
-    db.hostingSubscriptions.some((subscription) => {
-      if (subscription.userId !== userId || subscription.status !== 'active') return false;
-      const expiry = subscription.expiresAt || subscription.currentPeriodEnd;
-      return !expiry || Date.parse(expiry) > Date.now();
-    });
+    (() => {
+      const profile = db.hostProfiles.find((entry) => entry.userId === userId);
+      if (profile?.status === 'paused') return false;
+      const now = Date.now();
+      const hasSubscription = db.hostingSubscriptions.some((subscription) => {
+        if (subscription.userId !== userId || subscription.status !== 'active') return false;
+        const expiry = subscription.expiresAt || subscription.currentPeriodEnd;
+        return !expiry || Date.parse(expiry) > now;
+      });
+      const hasPass = db.hostPerks.some(
+        (perk) =>
+          perk.userId === userId &&
+          perk.type === 'tier-pass' &&
+          !perk.revokedAt &&
+          (!perk.startsAt || Date.parse(perk.startsAt) <= now) &&
+          Boolean(perk.expiresAt && Date.parse(perk.expiresAt) > now)
+      );
+      const hasGracePeriod = Boolean(
+        profile?.gracePeriodEndsAt && Date.parse(profile.gracePeriodEndsAt) > now
+      );
+      return hasSubscription || hasPass || hasGracePeriod;
+    })();
   const canManageLeague = (identity: AuthIdentity, leagueId: string): boolean =>
     identity.role === 'admin' ||
     (identity.role === 'host-admin' &&
@@ -1344,6 +1369,11 @@ export async function createApp() {
     (['/api/admin/rosters', '/api/admin/teams'].includes(path) && req.method === 'POST') ||
     (/^\/api\/admin\/leagues\/[^/]+\/(participants\/[^/]+|teams\/[^/]+\/cancel-registration)$/.test(path) &&
       ['DELETE', 'POST'].includes(req.method));
+  };
+  const isHostSetupRoute = (req: express.Request): boolean => {
+    const path = apiRequestPath(req);
+    return path === '/api/hosting/setup' ||
+      path === '/api/hosting/setup/code-availability';
   };
   const isPrivateAccessRequest = (req: express.Request): boolean => {
     const path = apiRequestPath(req);
@@ -2633,6 +2663,17 @@ export async function createApp() {
         'UPDATE ball_out_users SET login_failed_attempts = 0, login_locked_until = NULL WHERE id = ?',
         [account.id]
       );
+      if (getAccountRole(account.email, account.role) === 'host-admin') {
+        const profile = db.hostProfiles.find((entry) => entry.userId === account.id);
+        if (profile) profile.lastLoginAt = new Date().toISOString();
+        else db.hostProfiles.push({
+          userId: account.id,
+          status: 'active',
+          followUpRequired: false,
+          lastLoginAt: new Date().toISOString(),
+        });
+        saveDatabase(db);
+      }
       const token = await createAuthSession(account.id);
       setSessionCookie(res, token);
       return res.json({
@@ -3023,6 +3064,7 @@ export async function createApp() {
         const path = apiRequestPath(req);
         const isHostingCheckout = path === '/api/hosting/checkout' && req.method === 'POST';
         const isHostingStatus = path === '/api/hosting/status' && req.method === 'GET';
+        const isHostSetup = isHostSetupRoute(req);
         if ((isHostingCheckout || isHostingStatus) && identity?.role !== 'host-admin') {
           await finishTransaction(false);
           return res.status(identity ? 403 : 401).json({
@@ -3034,6 +3076,7 @@ export async function createApp() {
           if (
             isHostingCheckout ||
             isHostingStatus ||
+            isHostSetup ||
             path === '/api/state' ||
             path === '/api/private-leagues/invite-access'
           ) {
@@ -3045,6 +3088,15 @@ export async function createApp() {
             const targetLeagueIds = requestLeagueIds(req);
             const isCreatingLeague = path === '/api/leagues' && req.method === 'POST';
             const entitled = hasActiveHostingEntitlement(identity.userId);
+            if (
+              isCreatingLeague &&
+              !db.hostProfiles.some(
+                (profile) => profile.userId === identity.userId && profile.setupCompletedAt
+              )
+            ) {
+              await finishTransaction(false);
+              return res.status(409).json({ error: 'Complete your one-time host setup before creating an event.' });
+            }
             if (!entitled) {
               await finishTransaction(false);
               return res.status(402).json({ error: 'Choose and pay for a hosting plan before managing competitions.' });
@@ -3097,6 +3149,18 @@ export async function createApp() {
           if (responseStarted) return res;
           responseStarted = true;
           void (async () => {
+            if (
+              identity?.role === 'host-admin' &&
+              res.statusCode < 400 &&
+              !['GET', 'HEAD'].includes(req.method) &&
+              isOwnerOrHostOnlyRoute(req)
+            ) {
+              const profile = db.hostProfiles.find((entry) => entry.userId === identity.userId);
+              if (profile) {
+                profile.lastActivityAt = new Date().toISOString();
+                saveDatabase(db);
+              }
+            }
             const responseLeagueIds = await visibleLeagueIdsForRequest(req, identity);
             const scopeValue = (value: unknown): unknown => {
               if (!value || typeof value !== 'object') return value;
@@ -3608,6 +3672,22 @@ export async function createApp() {
             pending.billingCycle === 'monthly'
               ? currentPeriodEnd
               : metadata.expiresAt || pending.expiresAt;
+          const discountStartedAt = new Date().toISOString();
+          for (const perkId of pending.hostPerkIds || []) {
+            const perk = db.hostPerks.find(
+              (entry) =>
+                entry.id === perkId &&
+                entry.userId === pending.userId &&
+                entry.type === 'discount' &&
+                !entry.revokedAt &&
+                !entry.startsAt
+            );
+            if (!perk) continue;
+            const expiry = new Date(discountStartedAt);
+            expiry.setUTCMonth(expiry.getUTCMonth() + perk.monthsGranted);
+            perk.startsAt = discountStartedAt;
+            perk.expiresAt = expiry.toISOString();
+          }
         }
         if (metadata.purpose === 'captain_payment_method' && session.mode === 'setup') {
           const team = db.teams.find((entry) => entry.id === metadata.teamId);
@@ -5357,6 +5437,28 @@ export async function createApp() {
     }
 
     try {
+      const discountPerks = billingCycle === 'monthly' ? db.hostPerks.filter(
+        (perk) =>
+          perk.userId === identity.userId &&
+          perk.type === 'discount' &&
+          !perk.revokedAt &&
+          !perk.startsAt &&
+          (!perk.expiresAt || Date.parse(perk.expiresAt) > Date.now())
+      ) : [];
+      const couponDiscounts: Stripe.Checkout.SessionCreateParams.Discount[] = [];
+      for (const perk of discountPerks) {
+        if (!perk.stripeCouponId) {
+          const coupon = await paymentClient.coupons.create({
+            percent_off: perk.discountPercent,
+            duration: 'repeating',
+            duration_in_months: perk.monthsGranted,
+            max_redemptions: 1,
+            name: `Host perk ${perk.id}`,
+          });
+          perk.stripeCouponId = coupon.id;
+        }
+        couponDiscounts.push({ coupon: perk.stripeCouponId });
+      }
       const metadata = {
         purpose: 'hosting_subscription',
         userId: identity.userId,
@@ -5379,6 +5481,7 @@ export async function createApp() {
           },
         ],
         metadata,
+        ...(couponDiscounts.length > 0 ? { discounts: couponDiscounts } : {}),
         ...(billingCycle === 'monthly'
           ? { subscription_data: { metadata } }
           : {}),
@@ -5402,6 +5505,7 @@ export async function createApp() {
         status: 'pending',
         stripeCheckoutSessionId: checkout.id,
         expiresAt,
+        hostPerkIds: discountPerks.map((perk) => perk.id),
       });
       saveDatabase(db);
       return res.json({ checkoutUrl: checkout.url });
@@ -5421,6 +5525,356 @@ export async function createApp() {
       hasActiveEntitlement: hasActiveHostingEntitlement(identity.userId),
       subscriptions: db.hostingSubscriptions.filter((entry) => entry.userId === identity.userId),
     });
+  });
+
+  app.get('/api/hosting/setup/code-availability', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'host-admin') {
+      return res.status(403).json({ error: 'Only organizer accounts can check host-code availability.' });
+    }
+    const code = String(req.query.code || '');
+    if (!/^\d{6}$/.test(code)) {
+      return res.status(400).json({ error: 'Host codes must contain exactly six numeric digits.' });
+    }
+    res.json({
+      available: !db.hostProfiles.some(
+        (profile) => profile.setupCode === code && profile.userId !== identity.userId
+      ),
+    });
+  });
+
+  app.post('/api/hosting/setup', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'host-admin') {
+      return res.status(403).json({ error: 'Only organizer accounts can complete host setup.' });
+    }
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return res.status(400).json({ error: 'Submit valid host setup details.' });
+    }
+    if (db.hostProfiles.some((profile) => profile.userId === identity.userId && profile.setupCompletedAt)) {
+      return res.status(409).json({ error: 'One-time host setup is already complete.' });
+    }
+
+    const body = req.body as Record<string, unknown>;
+    const setupCode = String(body.setupCode || '').trim();
+    const organizationType = body.organizationType;
+    const primarySport = body.primarySport;
+    const defaultMode = body.defaultMode;
+    if (!/^\d{6}$/.test(setupCode)) {
+      return res.status(400).json({ error: 'Choose a six-digit numeric host code.' });
+    }
+    if (db.hostProfiles.some((profile) => profile.setupCode === setupCode && profile.userId !== identity.userId)) {
+      return res.status(409).json({ error: 'That six-digit host code is already in use. Choose another.' });
+    }
+    if (!['school', 'business', 'personal'].includes(String(organizationType))) {
+      return res.status(400).json({ error: 'Choose School, Business, or Personal as the organization type.' });
+    }
+    if (!['soccer', 'basketball', 'volleyball'].includes(String(primarySport))) {
+      return res.status(400).json({ error: 'Choose Soccer, Basketball, or Volleyball as the primary sport.' });
+    }
+    if (!['league', 'tournament', 'pickup'].includes(String(defaultMode))) {
+      return res.status(400).json({ error: 'Choose a valid default event format.' });
+    }
+    const textFields: Array<[string, unknown, number]> = [
+      ['School name', body.schoolName, 120],
+      ['District name', body.districtName, 120],
+      ['Business name', body.businessName, 120],
+      ['Facility name', body.facilityName, 120],
+      ['Tax / HST number', body.taxHstNumber, 80],
+      ['Organizer handle', body.organizerHandle, 80],
+      ['City', body.city, 100],
+    ];
+    const invalidText = textFields.find(
+      ([, value, maxLength]) =>
+        value !== undefined && (typeof value !== 'string' || value.trim().length > maxLength)
+    );
+    if (invalidText) {
+      return res.status(400).json({ error: `${invalidText[0]} must be a string of ${invalidText[2]} characters or fewer.` });
+    }
+    const boundedText = (value: unknown): string =>
+      typeof value === 'string' ? value.trim() : '';
+    const schoolName = boundedText(body.schoolName);
+    const districtName = boundedText(body.districtName);
+    const businessName = boundedText(body.businessName);
+    const facilityName = boundedText(body.facilityName);
+    const taxHstNumber = boundedText(body.taxHstNumber);
+    const organizerHandle = boundedText(body.organizerHandle);
+    const city = boundedText(body.city);
+    if (
+      (organizationType === 'school' && !schoolName) ||
+      (organizationType === 'business' && !businessName) ||
+      (organizationType === 'personal' && (!organizerHandle || !city))
+    ) {
+      return res.status(400).json({ error: 'Complete the verification details for your organization type.' });
+    }
+
+    const now = new Date().toISOString();
+    const profile: HostSetupProfile = {
+      userId: identity.userId,
+      setupCode,
+      organizationType: organizationType as HostSetupProfile['organizationType'],
+      primarySport: primarySport as HostSetupProfile['primarySport'],
+      defaultMode: defaultMode as HostSetupProfile['defaultMode'],
+      ...(schoolName ? { schoolName } : {}),
+      ...(districtName ? { districtName } : {}),
+      ...(businessName ? { businessName } : {}),
+      ...(facilityName ? { facilityName } : {}),
+      ...(taxHstNumber ? { taxHstNumber } : {}),
+      ...(organizerHandle ? { organizerHandle } : {}),
+      ...(city ? { city } : {}),
+      status: 'active',
+      followUpRequired: false,
+      setupCompletedAt: now,
+      lastLoginAt: now,
+    };
+    const existing = db.hostProfiles.findIndex((entry) => entry.userId === identity.userId);
+    if (existing >= 0) db.hostProfiles[existing] = { ...db.hostProfiles[existing], ...profile };
+    else db.hostProfiles.push(profile);
+    saveDatabase(db);
+    res.json({ profile, db });
+  });
+
+  app.patch('/api/hosting/setup', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'host-admin') {
+      return res.status(403).json({ error: 'Only organizer accounts can update host preferences.' });
+    }
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return res.status(400).json({ error: 'Submit valid host preferences.' });
+    }
+    const profile = db.hostProfiles.find((entry) => entry.userId === identity.userId);
+    if (!profile?.setupCompletedAt) {
+      return res.status(409).json({ error: 'Complete one-time host setup before editing preferences.' });
+    }
+    const { primarySport, defaultMode, brandName, logoUrl } = req.body as Record<string, unknown>;
+    if (primarySport !== undefined && !['soccer', 'basketball', 'volleyball'].includes(String(primarySport))) {
+      return res.status(400).json({ error: 'Choose a valid primary sport.' });
+    }
+    if (defaultMode !== undefined && !['league', 'tournament', 'pickup'].includes(String(defaultMode))) {
+      return res.status(400).json({ error: 'Choose a valid default event format.' });
+    }
+    if (brandName !== undefined && (typeof brandName !== 'string' || brandName.trim().length > 100)) {
+      return res.status(400).json({ error: 'Display name must be 100 characters or fewer.' });
+    }
+    if (logoUrl !== undefined && (typeof logoUrl !== 'string' || logoUrl.trim().length > 2048)) {
+      return res.status(400).json({ error: 'Logo URL must be 2,048 characters or fewer.' });
+    }
+    if (typeof logoUrl === 'string' && logoUrl.trim() !== '' && !isValidPublicHttpUrl(logoUrl.trim())) {
+      return res.status(400).json({ error: 'Enter a valid HTTP(S) logo URL.' });
+    }
+    if (primarySport !== undefined) profile.primarySport = primarySport as HostSetupProfile['primarySport'];
+    if (defaultMode !== undefined) profile.defaultMode = defaultMode as HostSetupProfile['defaultMode'];
+    if (brandName !== undefined) profile.brandName = String(brandName).trim();
+    if (logoUrl !== undefined) profile.logoUrl = String(logoUrl).trim();
+    saveDatabase(db);
+    res.json({ profile, db });
+  });
+
+  app.get('/api/admin/hosts', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Platform-owner access is required.' });
+    }
+    try {
+      const [rows] = await getMariaDbPool().execute<RowDataPacket[]>(
+        `SELECT id, email, created_at AS createdAt
+         FROM ball_out_users
+         WHERE role = 'host-admin' AND email_verified_at IS NOT NULL
+         ORDER BY created_at DESC`
+      );
+      const hosts = rows.map((row) => {
+        const userId = String(row.id);
+        const profile = db.hostProfiles.find((entry) => entry.userId === userId);
+        const subscriptions = db.hostingSubscriptions
+          .filter((entry) => entry.userId === userId)
+          .sort((left, right) =>
+            (right.currentPeriodEnd || right.expiresAt || '').localeCompare(
+              left.currentPeriodEnd || left.expiresAt || ''
+            )
+          );
+        const leagues = db.leagues.filter((league) => league.ownerUserId === userId);
+        const leagueIds = new Set(leagues.map((league) => league.id));
+        const perks = db.hostPerks
+          .filter((perk) => perk.userId === userId)
+          .map((perk) => ({
+            ...perk,
+            monthsRemaining: perk.revokedAt
+              ? 0
+              : perk.type === 'tier-pass'
+                ? Math.max(0, Math.ceil((Date.parse(perk.expiresAt || '') - Date.now()) / (30 * 24 * 60 * 60 * 1000)))
+                : perk.startsAt && perk.expiresAt
+                  ? Math.max(0, Math.ceil((Date.parse(perk.expiresAt) - Date.now()) / (30 * 24 * 60 * 60 * 1000)))
+                  : perk.monthsGranted,
+          }));
+        return {
+          userId,
+          email: String(row.email),
+          createdAt: row.createdAt,
+          profile,
+          perks,
+          planTier: subscriptions.find((entry) => entry.status === 'active')?.planId || 'none',
+          stripeStatus: subscriptions[0]?.status || 'not connected',
+          teamCount: db.teams.filter((team) => leagueIds.has(team.leagueId)).length,
+          playerCount: db.players.filter((player) => leagueIds.has(player.leagueId)).length,
+          eventCount: leagues.length,
+          activeSports: [...new Set(leagues.map((league) => league.sport).filter(Boolean))],
+          lastLoginAt: profile?.lastLoginAt,
+          lastActivityAt: profile?.lastActivityAt,
+        };
+      });
+      res.json({ hosts });
+    } catch (error) {
+      console.error('Unable to load platform host accounts.', error);
+      res.status(503).json({ error: 'Could not load host accounts right now.' });
+    }
+  });
+
+  app.patch('/api/admin/hosts/:userId', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Platform-owner access is required.' });
+    }
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return res.status(400).json({ error: 'Submit valid host-management controls.' });
+    }
+    const userId = String(req.params.userId || '');
+    const [hostRows] = await getMariaDbPool().execute<RowDataPacket[]>(
+      `SELECT id FROM ball_out_users
+       WHERE id = ? AND role = 'host-admin' AND email_verified_at IS NOT NULL
+       LIMIT 1`,
+      [userId]
+    );
+    if (hostRows.length === 0) return res.status(404).json({ error: 'Verified host account not found.' });
+    if (req.body.paused !== undefined && typeof req.body.paused !== 'boolean') {
+      return res.status(400).json({ error: 'Choose a valid pause state.' });
+    }
+    if (req.body.followUpRequired !== undefined && typeof req.body.followUpRequired !== 'boolean') {
+      return res.status(400).json({ error: 'Choose a valid follow-up state.' });
+    }
+    const gracePeriodDays =
+      req.body.gracePeriodDays === undefined ? undefined : Number(req.body.gracePeriodDays);
+    if (
+      gracePeriodDays !== undefined &&
+      (!Number.isInteger(gracePeriodDays) || gracePeriodDays < 0 || gracePeriodDays > 365)
+    ) {
+      return res.status(400).json({ error: 'Grace periods must be between 0 and 365 days.' });
+    }
+    const code = req.body.code === undefined ? undefined : String(req.body.code || '').trim();
+    if (code !== undefined && !/^\d{6}$/.test(code)) {
+      return res.status(400).json({ error: 'Host codes must contain exactly six numeric digits.' });
+    }
+    if (code !== undefined && db.hostProfiles.some(
+      (entry) => entry.setupCode === code && entry.userId !== userId
+    )) {
+      return res.status(409).json({ error: 'That six-digit host code is already assigned.' });
+    }
+    let profile = db.hostProfiles.find((entry) => entry.userId === userId);
+    if (!profile) {
+      profile = { userId, status: 'active', followUpRequired: false };
+      db.hostProfiles.push(profile);
+    }
+    if (req.body.paused !== undefined) profile.status = req.body.paused ? 'paused' : 'active';
+    if (req.body.followUpRequired !== undefined) profile.followUpRequired = req.body.followUpRequired;
+    if (gracePeriodDays !== undefined) {
+      profile.gracePeriodEndsAt = gracePeriodDays === 0
+        ? undefined
+        : new Date(Date.now() + gracePeriodDays * 24 * 60 * 60 * 1000).toISOString();
+    }
+    if (code !== undefined) {
+      profile.setupCode = code;
+    }
+    saveDatabase(db);
+    res.json({ profile });
+  });
+
+  app.post('/api/admin/hosts/:userId/perks', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Platform-owner access is required.' });
+    }
+    const userId = String(req.params.userId || '');
+    const [hostRows] = await getMariaDbPool().execute<RowDataPacket[]>(
+      `SELECT id FROM ball_out_users
+       WHERE id = ? AND role = 'host-admin' AND email_verified_at IS NOT NULL
+       LIMIT 1`,
+      [userId]
+    );
+    if (hostRows.length === 0) return res.status(404).json({ error: 'Verified host account not found.' });
+    const type = req.body?.type;
+    const months = Number(req.body?.months);
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    const discountPercent = Number(req.body?.discountPercent);
+    if (reason.length === 0 || reason.length > 250) {
+      return res.status(400).json({ error: 'Add a reason note of 1 to 250 characters.' });
+    }
+    if (type === 'tier-pass') {
+      if (months !== 1 && months !== 4) return res.status(400).json({ error: 'Choose a one-month or four-month tier pass.' });
+      const now = new Date();
+      const activePassEnd = db.hostPerks
+        .filter(
+          (perk) =>
+            perk.userId === userId &&
+            perk.type === 'tier-pass' &&
+            !perk.revokedAt &&
+            Boolean(perk.expiresAt && Date.parse(perk.expiresAt) > now.getTime())
+        )
+        .map((perk) => Date.parse(perk.expiresAt || ''))
+        .filter(Number.isFinite)
+        .reduce((latest, expiry) => Math.max(latest, expiry), now.getTime());
+      const startsAt = new Date(activePassEnd);
+      const endsAt = new Date(startsAt);
+      endsAt.setUTCMonth(endsAt.getUTCMonth() + months);
+      const perk: HostPerk = {
+        id: uid('host_perk'),
+        userId,
+        type,
+        monthsGranted: months,
+        reason,
+        createdAt: now.toISOString(),
+        startsAt: startsAt.toISOString(),
+        expiresAt: endsAt.toISOString(),
+      };
+      db.hostPerks.push(perk);
+      saveDatabase(db);
+      return res.status(201).json({ perk });
+    }
+    if (type !== 'discount' || !Number.isInteger(months) || months < 1 || months > 24 ||
+      !Number.isFinite(discountPercent) || discountPercent <= 0 || discountPercent > 100) {
+      return res.status(400).json({ error: 'Discounts require a 1–100% reduction for 1–24 months.' });
+    }
+    const perk: HostPerk = {
+      id: uid('host_perk'),
+      userId,
+      type: 'discount',
+      monthsGranted: months,
+      discountPercent,
+      reason,
+      createdAt: new Date().toISOString(),
+    };
+    db.hostPerks.push(perk);
+    saveDatabase(db);
+    res.status(201).json({ perk });
+  });
+
+  app.delete('/api/admin/hosts/:userId/perks/:perkId', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Platform-owner access is required.' });
+    }
+    const perk = db.hostPerks.find(
+      (entry) => entry.userId === req.params.userId && entry.id === req.params.perkId
+    );
+    if (!perk) return res.status(404).json({ error: 'Host perk not found.' });
+    if (!perk.revokedAt) perk.revokedAt = new Date().toISOString();
+    saveDatabase(db);
+    res.json({ perk });
   });
 
   app.post('/api/leagues/:id/invite-code', async (req, res) => {
@@ -5926,6 +6380,9 @@ export async function createApp() {
     if (body.primaryColor !== undefined && !/^#[0-9a-f]{6}$/i.test(body.primaryColor)) {
       return res.status(400).json({ error: 'Enter a valid six-digit hex color for the league theme.' });
     }
+    if (body.sport !== undefined && !['soccer', 'basketball', 'volleyball'].includes(body.sport)) {
+      return res.status(400).json({ error: 'Choose Soccer, Basketball, or Volleyball as the sport.' });
+    }
     const managedByBallOut = body.managedByBallOut !== false;
     const hostEmail = typeof body.hostEmail === 'string' ? body.hostEmail.trim().toLowerCase() : '';
     const hostSocialUrl = typeof body.hostSocialUrl === 'string' ? body.hostSocialUrl.trim() : '';
@@ -6113,6 +6570,9 @@ export async function createApp() {
     const newLeague: League = {
       id: uid('lg'),
       ownerUserId,
+      sport: identity.role === 'host-admin'
+        ? db.hostProfiles.find((profile) => profile.userId === identity.userId)?.primarySport
+        : body.sport,
       visibility: body.visibility || 'public',
       allowPublicFreeAgentApplications: Boolean(body.allowPublicFreeAgentApplications),
       allowCrossLeagueSubs: Boolean(body.allowCrossLeagueSubs),
@@ -6176,6 +6636,10 @@ export async function createApp() {
       tournamentEventDates: body.tournamentEventDates || [],
     };
     db.leagues.push(newLeague);
+    if (identity.role === 'host-admin') {
+      const profile = db.hostProfiles.find((entry) => entry.userId === identity.userId);
+      if (profile) profile.lastActivityAt = new Date().toISOString();
+    }
     if (
       newLeague.division === 'Co-Ed' && !db.championsCup.linkedLeagueIds.includes(newLeague.id)
     ) {

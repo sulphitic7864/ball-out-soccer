@@ -34,6 +34,7 @@ function getRouteState(): {
     'rosters',
     'payments',
     'managers',
+    'hosts',
     'plans',
   ];
 
@@ -194,7 +195,7 @@ export default function App() {
       const section = path.split('/')[2] as AdminSection | undefined;
       const validSections: AdminSection[] = [
         'referee', 'leagues', 'supercup', 'customizer', 'staff', 'ops', 'community',
-        'venues', 'rosters', 'payments', 'managers', 'plans',
+        'venues', 'rosters', 'payments', 'managers', 'hosts', 'plans',
       ];
       setActiveTab('admin');
       setActiveAdminSection(section && validSections.includes(section) ? section : 'leagues');

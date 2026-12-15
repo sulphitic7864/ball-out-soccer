@@ -44,6 +44,49 @@ export interface HostingSubscription {
   stripeSubscriptionId?: string;
   currentPeriodEnd?: string;
   expiresAt?: string;
+  hostPerkIds?: string[];
+}
+
+export type HostOrganizationType = 'school' | 'business' | 'personal';
+export type HostSport = 'soccer' | 'basketball' | 'volleyball';
+export type HostDefaultMode = 'league' | 'tournament' | 'pickup';
+
+export interface HostSetupProfile {
+  userId: string;
+  setupCode?: string;
+  organizationType?: HostOrganizationType;
+  primarySport?: HostSport;
+  defaultMode?: HostDefaultMode;
+  schoolName?: string;
+  districtName?: string;
+  businessName?: string;
+  facilityName?: string;
+  taxHstNumber?: string;
+  organizerHandle?: string;
+  city?: string;
+  brandName?: string;
+  logoUrl?: string;
+  setupCompletedAt?: string;
+  status?: 'active' | 'paused';
+  followUpRequired?: boolean;
+  gracePeriodEndsAt?: string;
+  lastLoginAt?: string;
+  lastActivityAt?: string;
+}
+
+export interface HostPerk {
+  id: string;
+  userId: string;
+  type: 'tier-pass' | 'discount';
+  monthsGranted: number;
+  discountPercent?: number;
+  reason: string;
+  createdAt: string;
+  startsAt?: string;
+  expiresAt?: string;
+  revokedAt?: string;
+  stripeCouponId?: string;
+  monthsRemaining?: number;
 }
 
 export interface Venue {
@@ -69,6 +112,7 @@ export interface PrizeTier {
 export interface League {
   id: string;
   ownerUserId?: string;
+  sport?: HostSport;
   visibility?: 'public' | 'private';
   allowPublicFreeAgentApplications?: boolean;
   allowCrossLeagueSubs?: boolean;
@@ -735,6 +779,8 @@ export interface LeagueDatabase {
   brand: BrandConfig;
   hostingPlans: HostingPlan[];
   hostingSubscriptions: HostingSubscription[];
+  hostProfiles: HostSetupProfile[];
+  hostPerks: HostPerk[];
   cities: string[];
   venues: Venue[];
   leagues: League[];

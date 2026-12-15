@@ -58,6 +58,7 @@ import {
   getPlayerEligibilityForMatch,
 } from '../utils/leagueHelpers.ts';
 import { SignInButton, useAppAuth } from '../auth/AuthProvider.tsx';
+import { PlatformHostManagement } from './PlatformHostManagement.tsx';
 
 export type AdminSection =
   | 'referee'
@@ -71,6 +72,7 @@ export type AdminSection =
   | 'rosters'
   | 'payments'
   | 'managers'
+  | 'hosts'
   | 'plans';
 
 interface AdminRefDashboardProps {
@@ -306,6 +308,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
         { id: 'leagues' as const, label: 'Leagues & Profit', icon: <Calculator className="h-4 w-4" />, adminOnly: true, badge: db.leagues.length },
         { id: 'rosters' as const, label: 'Team Rosters', icon: <UserPlus className="h-4 w-4" />, adminOnly: true, badge: db.players.length },
         { id: 'managers' as const, label: 'League Managers', icon: <KeyRound className="h-4 w-4" />, adminOnly: true },
+        { id: 'hosts' as const, label: 'Host Accounts', icon: <ShieldCheck className="h-4 w-4" />, adminOnly: true },
         { id: 'plans' as const, label: 'Organizer Plans', icon: <CreditCard className="h-4 w-4" />, adminOnly: true },
         { id: 'supercup' as const, label: 'Co-Ed Super Cup', icon: <GitBranch className="h-4 w-4" />, adminOnly: true },
         { id: 'referee' as const, label: 'Ref Scorekeeper', icon: <ShieldCheck className="h-4 w-4" />, adminOnly: false },
@@ -5970,6 +5973,8 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
           )}
         </div>
       )}
+
+      {section === 'hosts' && authRole === 'admin' && <PlatformHostManagement />}
 
       {section === 'plans' && authRole === 'admin' && (
         <section className="space-y-5 rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">

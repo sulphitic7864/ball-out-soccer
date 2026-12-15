@@ -1,7 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, LogOut, ShieldCheck } from 'lucide-react';
+import { ArrowRight, Copy, LogOut, ShieldCheck } from 'lucide-react';
 import { useAppAuth } from '../auth/AuthProvider.tsx';
-import type { HostingPlan, League, LeagueDatabase, Player, PlayerPosition } from '../types.ts';
+import type {
+  HostDefaultMode,
+  HostOrganizationType,
+  HostSetupProfile,
+  HostSport,
+  HostingPlan,
+  League,
+  LeagueDatabase,
+  Player,
+  PlayerPosition,
+} from '../types.ts';
 import { computeStandings } from '../utils/leagueHelpers.ts';
 
 interface HostAdminPortalProps {
@@ -19,6 +29,7 @@ interface ApiResult {
   db?: LeagueDatabase;
   leagueId?: string;
   leagues?: League[];
+  profile?: HostSetupProfile;
 }
 
 async function postJson(
@@ -60,6 +71,8 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
   onSignOut,
 }) => {
   const auth = useAppAuth();
+  const hostProfile = db.hostProfiles.find((profile) => profile.userId === auth.userId);
+  const setupComplete = Boolean(hostProfile?.setupCompletedAt);
   const hostedLeagues = db.leagues.filter((league) => league.ownerUserId === auth.userId);
   const [selectedLeagueId, setSelectedLeagueId] = useState(hostedLeagues[0]?.id || '');
   const [selectedPlanId, setSelectedPlanId] = useState<HostingPlan['id']>(
@@ -72,7 +85,9 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
   const [competitionName, setCompetitionName] = useState('');
   const [competitionCity, setCompetitionCity] = useState('');
   const [venueName, setVenueName] = useState('');
-  const [competitionKind, setCompetitionKind] = useState<'league' | 'tournament' | 'pickup'>('league');
+  const [competitionKind, setCompetitionKind] = useState<HostDefaultMode>(
+    hostProfile?.defaultMode || 'league'
+  );
   const [privateCompetition, setPrivateCompetition] = useState(false);
   const [publicApplicationsWhenPrivate, setPublicApplicationsWhenPrivate] = useState(false);
   const [teamName, setTeamName] = useState('');
@@ -97,12 +112,41 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
   const [allowCrossLeagueSubsDraft, setAllowCrossLeagueSubsDraft] = useState(false);
   const [blockPlayoffSubsDraft, setBlockPlayoffSubsDraft] = useState(true);
   const [primaryColorDraft, setPrimaryColorDraft] = useState('#10B981');
+  const [setupCodeDraft, setSetupCodeDraft] = useState(
+    hostProfile?.setupCode || String(Math.floor(100000 + Math.random() * 900000))
+  );
+  const [codeAvailability, setCodeAvailability] = useState<'idle' | 'checking' | 'available' | 'taken' | 'error'>('idle');
+  const [organizationTypeDraft, setOrganizationTypeDraft] = useState<HostOrganizationType>('personal');
+  const [primarySportDraft, setPrimarySportDraft] = useState<HostSport>(hostProfile?.primarySport || 'soccer');
+  const [defaultModeDraft, setDefaultModeDraft] = useState<HostDefaultMode>(hostProfile?.defaultMode || 'league');
+  const [schoolNameDraft, setSchoolNameDraft] = useState('');
+  const [districtNameDraft, setDistrictNameDraft] = useState('');
+  const [businessNameDraft, setBusinessNameDraft] = useState('');
+  const [facilityNameDraft, setFacilityNameDraft] = useState('');
+  const [taxHstNumberDraft, setTaxHstNumberDraft] = useState('');
+  const [organizerHandleDraft, setOrganizerHandleDraft] = useState('');
+  const [cityDraft, setCityDraft] = useState('');
+  const [brandNameDraft, setBrandNameDraft] = useState(hostProfile?.brandName || '');
+  const [logoUrlDraft, setLogoUrlDraft] = useState(hostProfile?.logoUrl || '');
 
   const activeSubscription = db.hostingSubscriptions.find((subscription) => {
     if (subscription.status !== 'active') return false;
     const expiresAt = subscription.expiresAt || subscription.currentPeriodEnd;
     return !expiresAt || Date.parse(expiresAt) > Date.now();
   });
+  const activePass = db.hostPerks.some(
+    (perk) =>
+      perk.userId === auth.userId &&
+      perk.type === 'tier-pass' &&
+      !perk.revokedAt &&
+      (!perk.startsAt || Date.parse(perk.startsAt) <= Date.now()) &&
+      Boolean(perk.expiresAt && Date.parse(perk.expiresAt) > Date.now())
+  );
+  const gracePeriodActive = Boolean(
+    hostProfile?.gracePeriodEndsAt && Date.parse(hostProfile.gracePeriodEndsAt) > Date.now()
+  );
+  const hostingAccessActive =
+    hostProfile?.status !== 'paused' && Boolean(activeSubscription || activePass || gracePeriodActive);
   const activeLeague = hostedLeagues.find((league) => league.id === selectedLeagueId);
   const competitionStructure =
     activeLeague?.competitionStructure ??
@@ -143,6 +187,75 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
   }, [hostedLeagues, selectedLeagueId]);
 
   useEffect(() => {
+    if (!setupComplete || !hostProfile) return;
+    setPrimarySportDraft(hostProfile.primarySport || 'soccer');
+    setDefaultModeDraft(hostProfile.defaultMode || 'league');
+    setBrandNameDraft(hostProfile.brandName || '');
+    setLogoUrlDraft(hostProfile.logoUrl || '');
+    setCompetitionKind(hostProfile.defaultMode || 'league');
+    const organizerName =
+      hostProfile.brandName ||
+      hostProfile.schoolName ||
+      hostProfile.businessName ||
+      hostProfile.organizerHandle ||
+      (auth.email || 'Organizer').split('@')[0];
+    const eventMode = hostProfile.defaultMode || 'league';
+    setCompetitionName((current) => current || `${organizerName} ${eventMode}`);
+    setCompetitionCity((current) => current || hostProfile.city || 'Custom City');
+    setVenueName((current) =>
+      current || hostProfile.facilityName || hostProfile.businessName || hostProfile.city || 'Main Field'
+    );
+  }, [
+    setupComplete,
+    hostProfile?.primarySport,
+    hostProfile?.defaultMode,
+    hostProfile?.brandName,
+    hostProfile?.logoUrl,
+    hostProfile?.schoolName,
+    hostProfile?.businessName,
+    hostProfile?.organizerHandle,
+    hostProfile?.city,
+    hostProfile?.facilityName,
+    auth.email,
+  ]);
+
+  useEffect(() => {
+    if (setupComplete || !/^\d{6}$/.test(setupCodeDraft)) {
+      setCodeAvailability('idle');
+      return;
+    }
+    const controller = new AbortController();
+    setCodeAvailability('checking');
+    const timeout = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const token = await auth.getToken();
+          if (!token) throw new Error('Your organizer session has expired. Sign in again.');
+          const response = await fetch(
+            `/api/hosting/setup/code-availability?code=${encodeURIComponent(setupCodeDraft)}`,
+            {
+              headers: { Authorization: `Bearer ${token}` },
+              signal: controller.signal,
+            }
+          );
+          const result = await response.json() as { available?: boolean; error?: string };
+          if (!response.ok) throw new Error(result.error || 'Could not check host-code availability.');
+          setCodeAvailability(result.available ? 'available' : 'taken');
+        } catch (error) {
+          if (!controller.signal.aborted) {
+            setCodeAvailability('error');
+            setFeedback(error instanceof Error ? error.message : 'Could not check host-code availability.');
+          }
+        }
+      })();
+    }, 300);
+    return () => {
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [setupComplete, setupCodeDraft, auth.getToken]);
+
+  useEffect(() => {
     if (!activeLeague) return;
     setVisibilityDraft(activeLeague.visibility === 'private' ? 'private' : 'public');
     setPublicApplicationsDraft(Boolean(activeLeague.allowPublicFreeAgentApplications));
@@ -164,6 +277,74 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
     const nextDb = databaseFromResult(result);
     if (nextDb) onDatabaseUpdate(nextDb);
     return result;
+  };
+
+  const handleSaveSetup = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (codeAvailability !== 'available') {
+      setFeedback('Choose a six-digit code that is available before saving setup.');
+      return;
+    }
+    setBusyAction('setup');
+    setFeedback('');
+    try {
+      const result = await makeRequest('/api/hosting/setup', {
+        setupCode: setupCodeDraft,
+        organizationType: organizationTypeDraft,
+        primarySport: primarySportDraft,
+        defaultMode: defaultModeDraft,
+        schoolName: schoolNameDraft,
+        districtName: districtNameDraft,
+        businessName: businessNameDraft,
+        facilityName: facilityNameDraft,
+        taxHstNumber: taxHstNumberDraft,
+        organizerHandle: organizerHandleDraft,
+        city: cityDraft,
+      });
+      if (!result.profile?.setupCompletedAt) throw new Error('Host setup was not confirmed by the server.');
+      setCompetitionKind(result.profile.defaultMode || 'league');
+      setFeedback('One-time host setup saved. Your code and organization type are now locked.');
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : 'Could not save host setup.');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleSavePreferences = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setBusyAction('preferences');
+    setFeedback('');
+    try {
+      await makeRequest('/api/hosting/setup', {
+        primarySport: primarySportDraft,
+        defaultMode: defaultModeDraft,
+        brandName: brandNameDraft,
+        logoUrl: logoUrlDraft,
+      }, 'PATCH');
+      setFeedback('Host preferences and display branding saved.');
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : 'Could not save host preferences.');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleCopyInviteKit = async () => {
+    if (!hostProfile?.setupCode) return;
+    const hostName =
+      hostProfile.brandName ||
+      hostProfile.schoolName ||
+      hostProfile.businessName ||
+      hostProfile.organizerHandle ||
+      'our sports program';
+    const inviteText = `Join ${hostName} on Ball Out Soccer. Find our events at ${window.location.origin} and use host code ${hostProfile.setupCode}.`;
+    try {
+      await navigator.clipboard.writeText(inviteText);
+      setFeedback('Invite message copied. Share it with your teams.');
+    } catch {
+      setFeedback('Could not copy the invite message. Select and copy the displayed text instead.');
+    }
   };
 
   const handleCheckout = async () => {
@@ -201,6 +382,7 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
         name: competitionName.trim(),
         city: competitionCity.trim(),
         venueName: venueName.trim(),
+        logoUrl: hostProfile?.logoUrl,
         hostEmail: auth.email,
         managedByBallOut: false,
         visibility: privateCompetition ? 'private' : 'public',
@@ -429,13 +611,143 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
               controls, platform-wide settings, and other hosts&apos; data are separate.
             </p>
             <p className="mt-2 text-sm font-semibold text-emerald-200">
-              {activeSubscription ? 'Hosting access is active.' : 'Choose a plan to activate competition management.'}
+              {hostProfile?.status === 'paused'
+                ? 'Hosting access is paused by the platform owner.'
+                : hostingAccessActive
+                  ? 'Hosting access is active.'
+                  : 'Choose a plan to activate competition management.'}
             </p>
           </div>
         </div>
       </section>
 
-      {!activeSubscription && (
+      {!setupComplete ? (
+        <form onSubmit={handleSaveSetup} className="space-y-5 rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
+          <div>
+            <h2 className="font-display text-2xl font-bold text-white">One-time host setup</h2>
+            <p className="mt-1 max-w-3xl text-sm text-slate-400">
+              Set your unique host code, organization details, and defaults. Your organization type and code lock after saving.
+            </p>
+          </div>
+          <div className="grid gap-3 md:grid-cols-2">
+            <label className="text-xs text-slate-400">Organization type
+              <select value={organizationTypeDraft} onChange={(event) => setOrganizationTypeDraft(event.target.value as HostOrganizationType)} className="mt-1.5 min-h-11 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white">
+                <option value="school">School / district</option>
+                <option value="business">Business / facility</option>
+                <option value="personal">Personal organizer</option>
+              </select>
+            </label>
+            <label className="text-xs text-slate-400">Unique six-digit host code
+              <input required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={setupCodeDraft} onChange={(event) => setSetupCodeDraft(event.target.value.replace(/\D/g, '').slice(0, 6))} className="mt-1.5 min-h-11 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 font-mono text-lg tracking-[0.3em] text-white" />
+              <span className={`mt-1 block ${codeAvailability === 'available' ? 'text-emerald-300' : codeAvailability === 'taken' || codeAvailability === 'error' ? 'text-rose-300' : 'text-slate-500'}`}>
+                {codeAvailability === 'checking' ? 'Checking availability…' : codeAvailability === 'available' ? 'Available' : codeAvailability === 'taken' ? 'Already in use' : codeAvailability === 'error' ? 'Could not verify availability' : 'Enter six digits'}
+              </span>
+            </label>
+            <label className="text-xs text-slate-400">Primary sport
+              <select value={primarySportDraft} onChange={(event) => setPrimarySportDraft(event.target.value as HostSport)} className="mt-1.5 min-h-11 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white">
+                <option value="soccer">Soccer</option>
+                <option value="basketball">Basketball</option>
+                <option value="volleyball">Volleyball</option>
+              </select>
+            </label>
+            <label className="text-xs text-slate-400">Default event format
+              <select value={defaultModeDraft} onChange={(event) => setDefaultModeDraft(event.target.value as HostDefaultMode)} className="mt-1.5 min-h-11 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white">
+                <option value="league">League</option>
+                <option value="tournament">Tournament</option>
+                <option value="pickup">Pickup run</option>
+              </select>
+            </label>
+            {organizationTypeDraft === 'school' && (
+              <>
+                <label className="text-xs text-slate-400">School name
+                  <input required maxLength={120} value={schoolNameDraft} onChange={(event) => setSchoolNameDraft(event.target.value)} className="mt-1.5 min-h-11 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white" />
+                </label>
+                <label className="text-xs text-slate-400">School district (optional)
+                  <input maxLength={120} value={districtNameDraft} onChange={(event) => setDistrictNameDraft(event.target.value)} className="mt-1.5 min-h-11 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white" />
+                </label>
+              </>
+            )}
+            {organizationTypeDraft === 'business' && (
+              <>
+                <label className="text-xs text-slate-400">Business name
+                  <input required maxLength={120} value={businessNameDraft} onChange={(event) => setBusinessNameDraft(event.target.value)} className="mt-1.5 min-h-11 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white" />
+                </label>
+                <label className="text-xs text-slate-400">Facility name (optional)
+                  <input maxLength={120} value={facilityNameDraft} onChange={(event) => setFacilityNameDraft(event.target.value)} className="mt-1.5 min-h-11 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white" />
+                </label>
+                <label className="text-xs text-slate-400">Tax / HST number (optional)
+                  <input maxLength={80} value={taxHstNumberDraft} onChange={(event) => setTaxHstNumberDraft(event.target.value)} className="mt-1.5 min-h-11 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white" />
+                </label>
+              </>
+            )}
+            {organizationTypeDraft === 'personal' && (
+              <label className="text-xs text-slate-400">Organizer handle
+                <input required maxLength={80} value={organizerHandleDraft} onChange={(event) => setOrganizerHandleDraft(event.target.value)} className="mt-1.5 min-h-11 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white" />
+              </label>
+            )}
+            <label className="text-xs text-slate-400">City
+              <input required={organizationTypeDraft === 'personal'} maxLength={100} value={cityDraft} onChange={(event) => setCityDraft(event.target.value)} className="mt-1.5 min-h-11 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white" />
+            </label>
+          </div>
+          <button type="submit" disabled={busyAction === 'setup' || codeAvailability !== 'available'} className="min-h-11 rounded-lg bg-emerald-500 px-5 py-2 text-sm font-bold text-slate-950 disabled:opacity-50">
+            {busyAction === 'setup' ? 'Saving setup…' : 'Save one-time setup'}
+          </button>
+        </form>
+      ) : hostProfile ? (
+        <>
+          <section className="rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <h2 className="font-display text-2xl font-bold text-white">Host identity &amp; invite kit</h2>
+                <p className="mt-1 text-sm text-slate-400">Your setup code and organization type are locked. Ask the platform owner to reset your code.</p>
+              </div>
+              <div className="rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-5 py-3 text-center">
+                <span className="block text-[10px] font-bold uppercase tracking-[0.18em] text-emerald-200">Host code</span>
+                <strong className="mt-1 block font-mono text-3xl tracking-[0.28em] text-white">{hostProfile.setupCode}</strong>
+              </div>
+            </div>
+            <div className="mt-4 grid gap-2 text-sm sm:grid-cols-2">
+              <p className="text-slate-300"><span className="text-slate-500">Locked organization type:</span> {hostProfile.organizationType}</p>
+              <p className="text-slate-300"><span className="text-slate-500">Verification:</span> {hostProfile.schoolName || hostProfile.businessName || hostProfile.organizerHandle}</p>
+              <p className="text-slate-300"><span className="text-slate-500">Sport:</span> {hostProfile.primarySport}</p>
+              <p className="text-slate-300"><span className="text-slate-500">Default format:</span> {hostProfile.defaultMode}</p>
+            </div>
+            <p className="mt-4 rounded-lg border border-white/10 bg-[#090D12] p-3 text-sm leading-relaxed text-slate-300">
+              {`Join ${hostProfile.brandName || hostProfile.schoolName || hostProfile.businessName || hostProfile.organizerHandle || 'our sports program'} on Ball Out Soccer. Find our events at ${window.location.origin} and use host code ${hostProfile.setupCode}.`}
+            </p>
+            <button type="button" onClick={() => void handleCopyInviteKit()} className="mt-3 inline-flex min-h-10 items-center gap-2 rounded-lg border border-white/15 px-3 py-2 text-sm font-semibold text-white hover:bg-white/5">
+              <Copy className="h-4 w-4" /> Copy invite message
+            </button>
+          </section>
+          <form onSubmit={handleSavePreferences} className="grid gap-3 rounded-2xl border border-white/10 bg-[#111821] p-5 sm:grid-cols-2 sm:p-6">
+            <div className="sm:col-span-2">
+              <h2 className="font-display text-xl font-bold text-white">Editable host preferences</h2>
+              <p className="mt-1 text-sm text-slate-400">Update your default sport, event format, and display branding whenever needed.</p>
+            </div>
+            <label className="text-xs text-slate-400">Primary sport
+              <select value={primarySportDraft} onChange={(event) => setPrimarySportDraft(event.target.value as HostSport)} className="mt-1.5 min-h-11 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white">
+                <option value="soccer">Soccer</option><option value="basketball">Basketball</option><option value="volleyball">Volleyball</option>
+              </select>
+            </label>
+            <label className="text-xs text-slate-400">Default event format
+              <select value={defaultModeDraft} onChange={(event) => setDefaultModeDraft(event.target.value as HostDefaultMode)} className="mt-1.5 min-h-11 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white">
+                <option value="league">League</option><option value="tournament">Tournament</option><option value="pickup">Pickup run</option>
+              </select>
+            </label>
+            <label className="text-xs text-slate-400">Display name
+              <input maxLength={100} value={brandNameDraft} onChange={(event) => setBrandNameDraft(event.target.value)} placeholder="Optional organizer name" className="mt-1.5 min-h-11 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white" />
+            </label>
+            <label className="text-xs text-slate-400">Logo URL
+              <input maxLength={2048} type="url" value={logoUrlDraft} onChange={(event) => setLogoUrlDraft(event.target.value)} placeholder="https://" className="mt-1.5 min-h-11 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white" />
+            </label>
+            <button type="submit" disabled={busyAction === 'preferences'} className="min-h-11 justify-self-start rounded-lg bg-emerald-500 px-5 py-2 text-sm font-bold text-slate-950 disabled:opacity-50">
+              {busyAction === 'preferences' ? 'Saving…' : 'Save preferences'}
+            </button>
+          </form>
+        </>
+      ) : null}
+
+      {setupComplete && !hostingAccessActive && hostProfile?.status !== 'paused' && (
         <section className="rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
@@ -494,7 +806,7 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
         </section>
       )}
 
-      {activeSubscription && (
+      {setupComplete && hostingAccessActive && (
         <form onSubmit={handleCreateCompetition} className="space-y-4 rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
           <div>
             <h2 className="font-display text-2xl font-bold text-white">Create a competition</h2>
