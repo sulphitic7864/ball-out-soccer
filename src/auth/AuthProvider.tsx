@@ -1,5 +1,6 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
+import { notifyToast } from '../utils/toastNotifications.ts';
 
 interface AuthState {
   configured: boolean;
@@ -103,6 +104,8 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
   const [isLoaded, setIsLoaded] = useState(false);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [token, setToken] = useState<string | null>(null);
+  const tokenRef = useRef<string | null>(token);
+  tokenRef.current = token;
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogMode, setDialogMode] = useState<AuthDialogMode>('sign-in');
   const [registrationAccountType, setRegistrationAccountType] = useState<'player' | 'host'>('player');
@@ -182,6 +185,91 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
   }, []);
 
   const getToken = useCallback(async () => token, [token]);
+  const handleExpiredSession = useCallback(() => {
+    notifyToast('Your sign-in session expired. Sign in again.', 'error');
+    setUser(null);
+    setToken(null);
+    setEmail((currentEmail) => currentEmail || user?.email || '');
+    setPassword('');
+    setDialogMode('sign-in');
+    setError('');
+    setMessage('Your sign-in session expired. Sign in again.');
+    setDialogOpen(true);
+  }, [user?.email]);
+  const expiredSessionHandlerRef = useRef(handleExpiredSession);
+  expiredSessionHandlerRef.current = handleExpiredSession;
+
+  useEffect(() => {
+    const originalFetch = window.fetch;
+    const callOriginalFetch = originalFetch.bind(window);
+    const authenticatedFetch: typeof window.fetch = async (input, init) => {
+      const request = input instanceof Request ? input : undefined;
+      const requestHeaders = new Headers(request?.headers);
+      new Headers(init?.headers).forEach((value, key) => requestHeaders.set(key, value));
+      const requestedToken = requestHeaders
+        .get('Authorization')
+        ?.match(/^Bearer\s+(.+)$/i)?.[1];
+      let isCurrentAccountApiRequest = false;
+      if (requestedToken && requestedToken === tokenRef.current) {
+        try {
+          const requestUrl = new URL(request?.url || String(input), window.location.origin);
+          isCurrentAccountApiRequest =
+            requestUrl.origin === window.location.origin &&
+            requestUrl.pathname.startsWith('/api/') &&
+            !requestUrl.pathname.startsWith('/api/auth/');
+        } catch {
+          isCurrentAccountApiRequest = false;
+        }
+      }
+
+      const response = await callOriginalFetch(input, init);
+      if (
+        response.status === 401 &&
+        isCurrentAccountApiRequest &&
+        requestedToken === tokenRef.current
+      ) {
+        expiredSessionHandlerRef.current();
+      }
+      return response;
+    };
+    window.fetch = authenticatedFetch;
+    return () => {
+      if (window.fetch === authenticatedFetch) window.fetch = originalFetch;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    let checking = false;
+    const validateSession = async () => {
+      if (checking) return;
+      checking = true;
+      try {
+        const response = await fetch('/api/auth/session', {
+          credentials: 'same-origin',
+        });
+        if (!response.ok) {
+          console.error(`Session validation failed with HTTP ${response.status}.`);
+          return;
+        }
+        const result = (await response.json()) as AuthResponse;
+        if (active && (!result.user || result.user.id !== user.id || !result.token)) {
+          handleExpiredSession();
+        }
+      } catch (error) {
+        console.error('Unable to validate the current account session.', error);
+      } finally {
+        checking = false;
+      }
+    };
+    const intervalId = window.setInterval(() => void validateSession(), 30_000);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+    };
+  }, [handleExpiredSession, user]);
+
   const signIn = useCallback(async (signInEmail: string, signInPassword: string) => {
     const result = await postAuthRequest('/api/auth/sign-in', {
       email: signInEmail,

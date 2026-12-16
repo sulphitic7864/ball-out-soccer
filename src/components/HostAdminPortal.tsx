@@ -13,6 +13,7 @@ import type {
   PlayerPosition,
 } from '../types.ts';
 import { computeStandings } from '../utils/leagueHelpers.ts';
+import { notifyToastFromMessage } from '../utils/toastNotifications.ts';
 
 interface HostAdminPortalProps {
   db: LeagueDatabase;
@@ -138,7 +139,7 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
     useState<'remaining-balance' | 'free'>('free');
   const [replacementFee, setReplacementFee] = useState('');
   const [inviteCode, setInviteCode] = useState('');
-  const [feedback, setFeedback] = useState('');
+  const setFeedback = (message: string) => notifyToastFromMessage(message);
   const [busyAction, setBusyAction] = useState('');
   const [visibilityDraft, setVisibilityDraft] = useState<'public' | 'private'>('public');
   const [publicApplicationsDraft, setPublicApplicationsDraft] = useState(false);
@@ -1221,7 +1222,6 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
         </>
       )}
 
-      {feedback && <p role="status" className="rounded-lg border border-white/10 bg-[#111821] p-3 text-sm text-slate-200">{feedback}</p>}
       <button type="button" onClick={onBrowseLeagues} className="inline-flex min-h-10 items-center gap-2 text-sm font-semibold text-emerald-300 hover:text-emerald-200">
         Browse public leagues &amp; events <ArrowRight className="h-4 w-4" />
       </button>

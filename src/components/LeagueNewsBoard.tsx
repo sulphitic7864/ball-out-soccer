@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ImagePlus, MessageSquare, Newspaper, Plus, Send, Vote, X } from 'lucide-react';
 import type { LeagueDatabase, LeagueNewsPost } from '../types.ts';
 import { useAppAuth } from '../auth/AuthProvider.tsx';
+import { notifyToastFromMessage } from '../utils/toastNotifications.ts';
 
 interface LeagueNewsBoardProps {
   db: LeagueDatabase;
@@ -32,7 +33,7 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
   const [pollOptions, setPollOptions] = useState(DEFAULT_POLL_OPTIONS);
   const [comments, setComments] = useState<Record<string, string>>({});
   const [replyingToPostId, setReplyingToPostId] = useState('');
-  const [feedback, setFeedback] = useState('');
+  const setFeedback = (message: string) => notifyToastFromMessage(message);
   const league = db.leagues.find((entry) => entry.id === leagueId);
   const globalBoard = isGlobalBoard || !league;
   const pollsEnabled = globalBoard
@@ -364,7 +365,6 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
             {isSubmitting ? 'Publishing…' : `Publish ${kind === 'poll' ? 'Poll' : 'Post'}`}
           </button>
         </form>}
-        {feedback && <p role="status" className="mt-3 text-xs text-rose-300">{feedback}</p>}
       </div>
 
       {posts.length === 0 ? (

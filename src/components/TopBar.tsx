@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { LogOut, Trophy, Calendar, ArrowLeftRight, MessageSquare, Users } from 'lucide-react';
 import type { BrandConfig } from '../types.ts';
 import { useAppAuth } from '../auth/AuthProvider.tsx';
+import { notifyToastFromMessage } from '../utils/toastNotifications.ts';
 
 export type AppTab = 'leagues' | 'hub' | 'market' | 'clubhouse' | 'community' | 'account' | 'admin';
 
@@ -36,7 +37,6 @@ export const TopBar: React.FC<TopBarProps> = ({
 }) => {
   const auth = useAppAuth();
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
-  const [signOutError, setSignOutError] = useState('');
   const accountMenuRef = useRef<HTMLDivElement>(null);
   const navItems: {
     label: string;
@@ -101,13 +101,12 @@ export const TopBar: React.FC<TopBarProps> = ({
   }, [accountMenuOpen]);
 
   const handleSignOut = async () => {
-    setSignOutError('');
     try {
       await auth.signOut();
       setAccountMenuOpen(false);
       onSelectLeagueType('All');
     } catch (error) {
-      setSignOutError(error instanceof Error ? error.message : 'Could not sign out.');
+      notifyToastFromMessage(error instanceof Error ? error.message : 'Could not sign out.');
     }
   };
 
@@ -181,7 +180,6 @@ export const TopBar: React.FC<TopBarProps> = ({
                 aria-expanded={accountMenuOpen}
                 aria-controls="account-menu"
                 onClick={() => {
-                  if (!accountMenuOpen) setSignOutError('');
                   setAccountMenuOpen((open) => !open);
                 }}
                 className="inline-flex h-10 w-10 min-h-10 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-white/5 p-1 text-sm font-semibold text-white hover:bg-white/10"
@@ -244,11 +242,6 @@ export const TopBar: React.FC<TopBarProps> = ({
                     <LogOut className="h-4 w-4" aria-hidden="true" />
                     Logout
                   </button>
-                  {signOutError && (
-                    <p role="alert" className="px-3 py-2 text-xs text-rose-300">
-                      {signOutError}
-                    </p>
-                  )}
                 </div>
               )}
             </div>

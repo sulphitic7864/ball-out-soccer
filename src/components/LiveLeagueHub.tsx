@@ -20,6 +20,7 @@ import {
   isPickupTournamentFormat,
   MATCH_OF_NIGHT_HYPE_THRESHOLD,
 } from '../utils/leagueHelpers.ts';
+import { notifyToastFromMessage } from '../utils/toastNotifications.ts';
 
 interface LiveLeagueHubProps {
   db: LeagueDatabase;
@@ -61,12 +62,12 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
   const [scheduleFilter, setScheduleFilter] = useState<'all' | 'Scheduled' | 'Final'>('all');
   const [scheduleView, setScheduleView] = useState<'league' | 'team'>('league');
   const [scheduleTeamId, setScheduleTeamId] = useState('');
-  const [hypeFeedback, setHypeFeedback] = useState('');
-  const [subFeedback, setSubFeedback] = useState('');
+  const setHypeFeedback = (message: string) => notifyToastFromMessage(message);
+  const setSubFeedback = (message: string) => notifyToastFromMessage(message);
   const [subClaimBusyId, setSubClaimBusyId] = useState('');
   const [scoreDrafts, setScoreDrafts] = useState<Record<string, { home: string; away: string }>>({});
   const [scoreBusyMatchId, setScoreBusyMatchId] = useState('');
-  const [scoreFeedback, setScoreFeedback] = useState('');
+  const setScoreFeedback = (message: string) => notifyToastFromMessage(message);
   const [hypeByMatch, setHypeByMatch] = useState<
     Record<string, { hypeCount: number; matchOfNight: boolean }>
   >({});
@@ -740,13 +741,6 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
               Crazy Match Happening Now — the sideline has named this the Match of the Night!
             </div>
           )}
-          {hypeFeedback && (
-            <div className="text-xs text-amber-300" role="status">{hypeFeedback}</div>
-          )}
-          {subFeedback && (
-            <div className="text-xs text-emerald-300" role="status">{subFeedback}</div>
-          )}
-
           {leagueMatches.length === 0 ? (
             <div className="rounded-2xl border border-white/10 bg-[#111821] p-10 text-center text-sm text-slate-400">
               Kickoff Date TBD — Match schedule will publish once registration closes (or Admin generates preview weeks).
@@ -981,9 +975,6 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
                             </SignInButton>
                           </div>
                         )}
-                        {scoreFeedback && (
-                          <p role="status" className="text-xs text-amber-200">{scoreFeedback}</p>
-                        )}
                       </div>
                     )}
                     {m.status === 'Scheduled' && !matchCancelled && m.scoreProposal && (
@@ -1065,7 +1056,6 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
                             </button>
                           </SignInButton>
                         )}
-                        {scoreFeedback && <p role="status" className="text-xs text-amber-200">{scoreFeedback}</p>}
                       </div>
                     )}
                     {m.status === 'Scheduled' && !matchCancelled && (

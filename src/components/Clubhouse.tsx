@@ -31,6 +31,7 @@ import {
 } from '../utils/leagueHelpers.ts';
 import { TeamStudioPanel } from './TeamStudioAndCards.tsx';
 import { getPrivateAccessHeaders } from '../utils/privateLeagueAccess.ts';
+import { notifyToastFromMessage } from '../utils/toastNotifications.ts';
 
 type ClubhouseTab = 'locker' | 'press' | 'honors' | 'opponent' | 'rides' | 'roster' | 'studio' | 'sub-request';
 
@@ -117,7 +118,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
     useState<'remaining-balance' | 'free'>('remaining-balance');
   const [replacementPlayerId, setReplacementPlayerId] = useState('');
 
-  const [statusFeedback, setStatusFeedback] = useState('');
+  const setStatusFeedback = (message: string) => notifyToastFromMessage(message);
 
   const accountEmail = auth.email?.trim().toLowerCase();
   const userPlayers =
@@ -907,12 +908,6 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
           ))}
         </div>
       </section>
-
-      {statusFeedback && (
-        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-300">
-          {statusFeedback}
-        </div>
-      )}
 
       {subTab === 'sub-request' && isActingRosterCaptain && (
         <section className="max-w-3xl rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">

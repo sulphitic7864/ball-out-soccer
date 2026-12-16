@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAppAuth } from '../auth/AuthProvider.tsx';
 import type { HostPerk, HostSetupProfile } from '../types.ts';
+import { notifyToastFromMessage } from '../utils/toastNotifications.ts';
 
 interface HostRow {
   userId: string;
@@ -45,7 +46,7 @@ export const PlatformHostManagement: React.FC = () => {
   const [selectedUserId, setSelectedUserId] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState('');
-  const [status, setStatus] = useState('');
+  const setStatus = (message: string) => notifyToastFromMessage(message);
   const [codeDraft, setCodeDraft] = useState<Record<string, string>>({});
   const [graceDaysDraft, setGraceDaysDraft] = useState<Record<string, string>>({});
   const [perkType, setPerkType] = useState<'tier-pass' | 'discount'>('tier-pass');
@@ -168,11 +169,6 @@ export const PlatformHostManagement: React.FC = () => {
         </p>
       </header>
 
-      {status && (
-        <p role="status" className="rounded-lg border border-white/10 bg-[#111821] px-4 py-3 text-sm text-slate-200">
-          {status}
-        </p>
-      )}
       {loading ? (
         <div className="rounded-xl border border-white/10 bg-[#111821] p-5 text-sm text-slate-400">Loading verified host accounts…</div>
       ) : hosts.length === 0 ? (

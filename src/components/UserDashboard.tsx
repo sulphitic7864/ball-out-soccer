@@ -10,6 +10,7 @@ import {
   Users,
 } from 'lucide-react';
 import { useAppAuth } from '../auth/AuthProvider.tsx';
+import { notifyToast } from '../utils/toastNotifications.ts';
 import type { LeagueDatabase, Match, Player, PlayerPosition } from '../types.ts';
 import { TeamRegistrationInvites } from './TeamRegistrationInvites.tsx';
 
@@ -66,12 +67,18 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
 }) => {
   const auth = useAppAuth();
   const [profileDrafts, setProfileDrafts] = useState<Record<string, ProfileDraft>>({});
-  const [profileFeedback, setProfileFeedback] = useState<ProfileFeedback | null>(null);
+  const setProfileFeedback = (feedback: ProfileFeedback | null) => {
+    if (feedback) notifyToast(feedback.message, feedback.isError ? 'error' : 'success');
+  };
   const [savingPlayerId, setSavingPlayerId] = useState('');
   const [payingPlayerId, setPayingPlayerId] = useState('');
-  const [paymentFeedback, setPaymentFeedback] = useState<{ playerId: string; message: string } | null>(null);
+  const setPaymentFeedback = (feedback: { playerId: string; message: string } | null) => {
+    if (feedback) notifyToast(feedback.message, feedback.message.includes('already complete') ? 'info' : 'error');
+  };
   const [payingBalanceTeamId, setPayingBalanceTeamId] = useState('');
-  const [balancePaymentFeedback, setBalancePaymentFeedback] = useState<{ teamId: string; message: string } | null>(null);
+  const setBalancePaymentFeedback = (feedback: { teamId: string; message: string } | null) => {
+    if (feedback) notifyToast(feedback.message, feedback.message.includes('already paid') ? 'info' : 'error');
+  };
   const { players, teams, leagues, upcomingMatches, recentResults, waitlistEntries } = useMemo(() => {
     const email = auth.email?.trim().toLowerCase();
     const matchingPlayers = db.players.filter(
@@ -504,11 +511,6 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                             {payingBalanceTeamId === team.id ? 'Opening checkout...' : 'Pay balance'}
                           </button>
                         </div>
-                        {balancePaymentFeedback?.teamId === team.id && (
-                          <p role="status" className="mt-2 text-[11px] text-amber-100">
-                            {balancePaymentFeedback.message}
-                          </p>
-                        )}
                       </div>
                     )}
                   </article>
@@ -609,11 +611,6 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                         >
                           {payingPlayerId === player.id ? 'Opening Stripe...' : 'Continue to Secure Payment'}
                         </button>
-                        {paymentFeedback?.playerId === player.id && (
-                          <p role="alert" className="mt-2 text-xs text-rose-300">
-                            {paymentFeedback.message}
-                          </p>
-                        )}
                       </div>
                     )}
                   {team && (
@@ -690,14 +687,6 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                         />
                         Available to play as a substitute
                       </label>
-                      {profileFeedback?.playerId === player.id && (
-                        <p
-                          role={profileFeedback.isError ? 'alert' : 'status'}
-                          className={`text-xs ${profileFeedback.isError ? 'text-rose-300' : 'text-emerald-300'}`}
-                        >
-                          {profileFeedback.message}
-                        </p>
-                      )}
                       <button
                         type="submit"
                         disabled={savingPlayerId === player.id}

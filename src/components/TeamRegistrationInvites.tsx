@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { SignInButton, useAppAuth } from '../auth/AuthProvider.tsx';
 import { Check, Mail, X } from 'lucide-react';
 import type { LeagueDatabase, TeamInvite } from '../types.ts';
+import { notifyToastFromMessage } from '../utils/toastNotifications.ts';
 
 interface TeamRegistrationInvitesProps {
   onDatabaseUpdate: (db: LeagueDatabase) => void;
@@ -46,7 +47,7 @@ export const TeamRegistrationInvites: React.FC<TeamRegistrationInvitesProps> = (
         if (!response.ok) throw new Error(data.error || 'Could not load team invitations.');
         if (active) setInvites(data as TeamInvite[]);
       } catch (requestError) {
-        if (active) setError(requestError instanceof Error ? requestError.message : 'Could not load invitations.');
+        if (active) notifyToastFromMessage(requestError instanceof Error ? requestError.message : 'Could not load invitations.');
       }
     };
     void loadInvites();
@@ -66,23 +67,25 @@ export const TeamRegistrationInvites: React.FC<TeamRegistrationInvitesProps> = (
   }, [auth.configured, auth.email, auth.emailVerified, auth.isLoaded, auth.isSignedIn, paymentReturned]);
 
   const submitInviteAction = async (invite: TeamInvite, action: 'accept' | 'checkout' | 'decline') => {
-    setBusyInviteId(invite.id);
     setError('');
+    const details = acceptanceDetails[invite.id] || {
+      dateOfBirth: '',
+      waiverSigned: false,
+      waiverSignatureName: '',
+    };
+    if (action !== 'decline' && (
+      !details.waiverSigned ||
+      !details.waiverSignatureName.trim() ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(details.dateOfBirth)
+    )) {
+      setError('Enter your date of birth, agree to the waiver, and type your legal name as signature.');
+      return;
+    }
+
+    setBusyInviteId(invite.id);
     try {
       const token = await auth.getToken();
       if (!token) throw new Error('Your sign-in session has expired. Sign in again.');
-      const details = acceptanceDetails[invite.id] || {
-        dateOfBirth: '',
-        waiverSigned: false,
-        waiverSignatureName: '',
-      };
-      if (action !== 'decline' && (
-        !details.waiverSigned ||
-        !details.waiverSignatureName.trim() ||
-        !/^\d{4}-\d{2}-\d{2}$/.test(details.dateOfBirth)
-      )) {
-        throw new Error('Enter your date of birth, agree to the waiver, and type your legal name as signature.');
-      }
       const response = await fetch(`/api/registration-invites/${invite.id}/${action}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -97,13 +100,13 @@ export const TeamRegistrationInvites: React.FC<TeamRegistrationInvitesProps> = (
       if (data.db) onDatabaseUpdate(data.db as LeagueDatabase);
       setInvites((current) => current.filter((entry) => entry.id !== invite.id));
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Could not update this invitation.');
+      notifyToastFromMessage(requestError instanceof Error ? requestError.message : 'Could not update this invitation.');
     } finally {
       setBusyInviteId('');
     }
   };
 
-  if (!inviteIdFromUrl && !paymentReturned && invites.length === 0 && !error) return null;
+  if (!inviteIdFromUrl && !paymentReturned && invites.length === 0) return null;
 
   return (
     <section className="mx-auto max-w-7xl px-4 sm:px-6 pt-5" aria-labelledby="team-invitations-title">
@@ -250,6 +253,7 @@ export const TeamRegistrationInvites: React.FC<TeamRegistrationInvitesProps> = (
                     I have read and agree to the digital liability waiver and league rules.
                   </label>
                 </div>
+                {error && <p role="alert" className="mt-2 text-xs text-rose-300">{error}</p>}
               </article>
             ))}
             {invites.length === 0 && paymentReturned && (
@@ -260,7 +264,6 @@ export const TeamRegistrationInvites: React.FC<TeamRegistrationInvitesProps> = (
             )}
           </>
         )}
-        {error && <p role="alert" className="mt-3 text-xs text-rose-300">{error}</p>}
       </div>
     </section>
   );

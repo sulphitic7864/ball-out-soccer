@@ -25,6 +25,7 @@ import {
   evaluateTeamRosterAddition,
 } from '../utils/leagueHelpers.ts';
 import { LeagueNewsBoard } from './LeagueNewsBoard.tsx';
+import { notifyToast } from '../utils/toastNotifications.ts';
 
 interface TransferMarketProps {
   db: LeagueDatabase;
@@ -77,7 +78,9 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
   const [subFee, setSubFee] = useState<string>('Free / Covered by Team');
 
   const [busy, setBusy] = useState(false);
-  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
+  const setFeedback = (feedback: { type: 'ok' | 'err'; msg: string } | null) => {
+    if (feedback) notifyToast(feedback.msg, feedback.type === 'err' ? 'error' : 'success');
+  };
 
   const league = db.leagues.find((l) => l.id === selectedLeagueId) || db.leagues[0];
   const latestAdultBirthDate = () => {
@@ -982,17 +985,6 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
           </div>
         )}
 
-        {feedback && (
-          <div
-            className={`rounded-lg border px-4 py-2.5 text-xs ${
-              feedback.type === 'ok'
-                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
-            }`}
-          >
-            {feedback.msg}
-          </div>
-        )}
       </div>
 
       {/* Market Navigation Tabs */}
@@ -1879,12 +1871,6 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
                 onChange={(e) => setProposalNote(e.target.value)}
                 className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs text-white"
               />
-
-              {feedback?.type === 'err' && (
-                <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
-                  {feedback.msg}
-                </div>
-              )}
 
               <div className="flex justify-end gap-3 pt-2">
                 <button

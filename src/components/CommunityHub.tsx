@@ -10,6 +10,7 @@ import type {
   SubRequest,
 } from '../types.ts';
 import { useAppAuth } from '../auth/AuthProvider.tsx';
+import { notifyToastFromMessage } from '../utils/toastNotifications.ts';
 import { LeagueNewsBoard } from './LeagueNewsBoard.tsx';
 import { TeamRegistrationInvites } from './TeamRegistrationInvites.tsx';
 import { getPrivateAccessHeaders } from '../utils/privateLeagueAccess.ts';
@@ -90,16 +91,20 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   const [subPositionFilter, setSubPositionFilter] = useState<SubRequest['positionNeeded'] | ''>('');
   const [subFeeFilter, setSubFeeFilter] = useState<'free' | 'paid' | ''>('');
   const [openNetworkRequests, setOpenNetworkRequests] = useState<SubBoardEntry[]>([]);
-  const [subBoardError, setSubBoardError] = useState('');
+  const setSubBoardError = (message: string) => notifyToastFromMessage(message);
   const [matchdayPass, setMatchdayPass] = useState<MatchdayPassView | null>(null);
   const [publicOpenings, setPublicOpenings] = useState<PublicRosterOpening[]>([]);
-  const [openingsError, setOpeningsError] = useState('');
+  const [openingsError, setOpeningsErrorState] = useState('');
+  const setOpeningsError = (message: string) => {
+    setOpeningsErrorState(message);
+    if (message) notifyToastFromMessage(message);
+  };
   const [selectedOpeningId, setSelectedOpeningId] = useState('');
   const [applicationName, setApplicationName] = useState('');
   const [applicationDateOfBirth, setApplicationDateOfBirth] = useState('');
   const [applicationWaiverSigned, setApplicationWaiverSigned] = useState(false);
   const [applicationSignature, setApplicationSignature] = useState('');
-  const [feedback, setFeedback] = useState('');
+  const setFeedback = (message: string) => notifyToastFromMessage(message);
   const [busy, setBusy] = useState(false);
 
   const league = db.leagues.find((entry) => entry.id === leagueId);
@@ -548,12 +553,6 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
         </div>
       </header>
 
-      {feedback && (
-        <p role="status" className="rounded-xl border border-amber-400/25 bg-amber-400/5 px-4 py-3 text-sm text-amber-200">
-          {feedback}
-        </p>
-      )}
-
       {section === 'my-leagues' && (
         <section className="space-y-3">
           <div>
@@ -874,7 +873,6 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                     </select>
                   </label>
                 </div>
-                {subBoardError && <p role="status" className="mt-3 text-xs text-amber-300">{subBoardError}</p>}
                 {auth.isSignedIn && !accountSubPlayer && (
                   <p className="mt-3 text-xs text-slate-400">Enable Available to Sub on a registered player profile to apply or accept a request.</p>
                 )}
@@ -1036,7 +1034,6 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                   </div>
                   <p className="mt-1 text-xs text-slate-400">Apply to a public replacement spot from any league. Private leagues appear only when their host allows public applications or you have invite access.</p>
                 </div>
-                {openingsError && <p role="alert" className="rounded-lg border border-rose-400/20 bg-rose-500/5 p-3 text-xs text-rose-200">{openingsError}</p>}
                 {publicOpenings.length ? publicOpenings.map(({ opening, league: openingLeague }) => (
                   <article key={opening.id} className="w-full rounded-xl border border-white/10 bg-[#111821] p-4">
                     <div className="flex flex-wrap items-start justify-between gap-3">

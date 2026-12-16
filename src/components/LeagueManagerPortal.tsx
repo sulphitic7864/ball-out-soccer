@@ -3,6 +3,7 @@ import { CalendarDays, Copy, LogOut, Printer, Save, ShieldCheck, Upload, UserPlu
 import type { League, Match, MatchEvent, Player, Team } from '../types.ts';
 import { computeStandings } from '../utils/leagueHelpers.ts';
 import { parseCsvRows } from '../utils/csvHelpers.ts';
+import { notifyToastFromMessage } from '../utils/toastNotifications.ts';
 
 interface LeagueManagerPortalProps {
   onDatabaseUpdate: (db: import('../types.ts').LeagueDatabase) => void;
@@ -81,7 +82,7 @@ export const LeagueManagerPortal: React.FC<LeagueManagerPortalProps> = ({ onData
   const [busy, setBusy] = useState(false);
   const [workingId, setWorkingId] = useState('');
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const setNotice = (message: string) => notifyToastFromMessage(message);
   const [playerDraft, setPlayerDraft] = useState({
     teamId: '',
     name: '',
@@ -376,7 +377,6 @@ export const LeagueManagerPortal: React.FC<LeagueManagerPortalProps> = ({ onData
         </header>
 
         {error && <p role="alert" className="rounded-lg border border-rose-400/25 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">{error}</p>}
-        {notice && <p role="status" className="rounded-lg border border-emerald-400/25 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">{notice}</p>}
 
         <section className="overflow-hidden rounded-2xl border border-white/10 bg-[#111821]">
           <div className="border-b border-white/10 px-5 py-4">

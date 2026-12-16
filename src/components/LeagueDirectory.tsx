@@ -19,6 +19,7 @@ import {
   isPickupTournamentFormat,
 } from '../utils/leagueHelpers.ts';
 import { TeamRegistrationInvites } from './TeamRegistrationInvites.tsx';
+import { notifyToastFromMessage } from '../utils/toastNotifications.ts';
 
 type RegistrationFilter = 'team' | 'freeAgent' | 'friends';
 type DirectoryType = LeagueType | 'Events' | 'Pickup Runs';
@@ -77,12 +78,16 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [privateSearchResults, setPrivateSearchResults] = useState<PrivateLeagueSearchResult[]>([]);
   const [privateSearchLoading, setPrivateSearchLoading] = useState(false);
-  const [privateSearchError, setPrivateSearchError] = useState('');
+  const [privateSearchError, setPrivateSearchErrorState] = useState('');
+  const setPrivateSearchError = (message: string) => {
+    setPrivateSearchErrorState(message);
+    if (message) notifyToastFromMessage(message);
+  };
   const [isFilterMenuOpen, setIsFilterMenuOpen] = useState(false);
   const filterMenuRef = useRef<HTMLDivElement>(null);
   const [imgErrors, setImgErrors] = useState<Record<string, boolean>>({});
   const [privateInviteCode, setPrivateInviteCode] = useState('');
-  const [privateInviteNotice, setPrivateInviteNotice] = useState('');
+  const setPrivateInviteNotice = (message: string) => notifyToastFromMessage(message);
   const [unlockingPrivateLeague, setUnlockingPrivateLeague] = useState(false);
   const normalizedUserEmail = currentUserEmail?.trim().toLowerCase();
   const userRegistrationsByLeague = useMemo(
@@ -601,11 +606,6 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
           >
             {unlockingPrivateLeague ? 'Checking…' : 'Unlock'}
           </button>
-          {privateInviteNotice && (
-            <p role="status" className="basis-full text-xs text-slate-300 sm:basis-auto">
-              {privateInviteNotice}
-            </p>
-          )}
         </form>
         <div className="flex flex-col gap-4 border-b border-white/10 pb-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
@@ -1013,7 +1013,6 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
               <h3 className="font-display text-lg font-bold text-white">Private listing matches</h3>
               {privateSearchLoading && <span className="text-xs text-slate-400">Searching…</span>}
             </div>
-            {privateSearchError && <p role="status" className="text-sm text-rose-300">{privateSearchError}</p>}
             {!privateSearchLoading && !privateSearchError && searchedPrivateListings.length === 0 && (
               <p className="text-sm text-slate-400">No private listings matched “{searchQuery.trim()}”.</p>
             )}

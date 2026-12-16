@@ -60,6 +60,7 @@ import {
 } from '../utils/leagueHelpers.ts';
 import { SignInButton, useAppAuth } from '../auth/AuthProvider.tsx';
 import { PlatformHostManagement } from './PlatformHostManagement.tsx';
+import { notifyToastFromMessage } from '../utils/toastNotifications.ts';
 
 export type AdminSection =
   | 'referee'
@@ -235,7 +236,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
     setCommunityPostingMode(db.communityPostingMode === 'admin-only' ? 'admin-only' : 'everyone');
   }, [db.communityRetentionDays, db.communityPostingMode]);
   const [busy, setBusy] = useState(false);
-  const [statusMsg, setStatusMsg] = useState('');
+  const setStatusMsg = (message: string) => notifyToastFromMessage(message);
   const [chargingLeagueId, setChargingLeagueId] = useState('');
   const [balanceDueDateDrafts, setBalanceDueDateDrafts] = useState<Record<string, string>>({});
   const [savingBalanceDueDateLeagueId, setSavingBalanceDueDateLeagueId] = useState('');
@@ -1127,9 +1128,18 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   };
 
   const handlePatchLeague = async (lid: string, patch: Record<string, unknown>) => {
+    const token = await account.getToken();
+    if (!token) {
+      account.openSignIn();
+      setStatusMsg('Your sign-in session has expired. Sign in again before updating this league.');
+      return;
+    }
     const res = await fetch(`/api/leagues/${lid}`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
       body: JSON.stringify(patch),
     });
     const data = await res.json();
@@ -1482,12 +1492,6 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
       </aside>
 
         <div className="min-w-0 space-y-6">
-          {statusMsg && (
-            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-300">
-              {statusMsg}
-            </div>
-          )}
-
       {/* 1. MOBILE REFEREE SCOREKEEPER */}
       {section === 'referee' && (
         <div className="rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6 space-y-5">
@@ -2017,9 +2021,17 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                     .filter(Boolean);
                   setBusy(true);
                   try {
+                    const token = await account.getToken();
+                    if (!token) {
+                      account.openSignIn();
+                      throw new Error('Your sign-in session has expired. Sign in again before publishing.');
+                    }
                     const res = await fetch('/api/leagues', {
                       method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
+                      headers: {
+                        'Content-Type': 'application/json',
+                        Authorization: `Bearer ${token}`,
+                      },
                       body: JSON.stringify({
                       name: newLeagueName,
                       city: newLeagueCity,
@@ -5457,11 +5469,6 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                 {managerActionId === 'create' ? 'Sending code…' : 'Email manager code'}
               </button>
             </form>
-            {statusMsg && (
-              <p role="status" className="mt-3 rounded-lg border border-white/10 bg-[#090D12] px-3 py-2 text-xs text-slate-200">
-                {statusMsg}
-              </p>
-            )}
           </div>
 
           <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#111821]">
