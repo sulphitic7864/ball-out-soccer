@@ -29,6 +29,8 @@ import {
   ExternalLink,
   KeyRound,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   Search,
   X,
 } from 'lucide-react';
@@ -109,6 +111,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const [adminPasswordVisible, setAdminPasswordVisible] = useState(false);
   const [authError, setAuthError] = useState('');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [adminSidebarCollapsed, setAdminSidebarCollapsed] = useState(false);
 
   useEffect(() => {
     if (!mobileSidebarOpen) return;
@@ -1409,7 +1412,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
 
   return (
     <div className="min-h-screen">
-      <div className="mx-auto max-w-[1600px] px-4 sm:px-6 py-6 pb-24 space-y-6 lg:mx-0 lg:ml-[270px] lg:h-screen lg:overflow-y-auto lg:pt-0">
+      <div className={`mx-auto max-w-[1600px] px-4 sm:px-6 py-6 pb-24 space-y-6 transition-[margin] duration-200 lg:mx-0 ${adminSidebarCollapsed ? 'lg:ml-20' : 'lg:ml-[270px]'} lg:h-screen lg:overflow-y-auto lg:pt-0`}>
       <div className="sticky top-0 z-30 -mx-4 flex flex-col gap-4 border-b border-white/10 bg-[#090D12]/95 px-4 pb-5 pt-4 shadow-lg shadow-black/10 backdrop-blur-xl sm:-mx-6 sm:px-6 sm:flex-row sm:items-center lg:pt-6">
         <div className="flex min-w-0 items-start gap-3">
           {authRole === 'admin' && (
@@ -1446,21 +1449,46 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
       )}
       <aside
         id="admin-sidebar"
-        className={`fixed inset-y-0 left-0 z-[70] flex h-screen max-h-screen w-[min(20rem,85vw)] flex-col overflow-hidden border border-white/10 bg-gradient-to-b from-[#111821] to-[#0D131A] p-4 shadow-2xl transition-transform duration-200 lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 lg:h-screen lg:max-h-none lg:w-[270px] lg:rounded-none lg:border-y-0 lg:border-l-0 lg:shadow-none lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-[70] flex h-screen max-h-screen w-[min(20rem,85vw)] flex-col overflow-hidden border border-white/10 bg-gradient-to-b from-[#111821] to-[#0D131A] p-4 shadow-2xl transition-all duration-200 lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 lg:h-screen lg:max-h-none lg:rounded-none lg:border-y-0 lg:border-l-0 lg:shadow-none lg:translate-x-0 ${
+          adminSidebarCollapsed ? 'lg:w-20 lg:p-2' : 'lg:w-[270px]'
+        } ${
           mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
         <div className="admin-sidebar-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain">
-          <div className="flex items-center gap-3 border-b border-white/10 px-1 pb-4">
+          <div
+            className={`flex border-b border-white/10 ${
+              adminSidebarCollapsed
+                ? 'items-center gap-3 px-1 pb-4 lg:flex-col lg:gap-2 lg:px-0 lg:pb-3'
+                : 'items-center gap-3 px-1 pb-4'
+            }`}
+          >
             <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-400/20 bg-emerald-500/10 text-emerald-300">
               <ShieldCheck className="h-5 w-5" />
             </div>
-            <div className="min-w-0">
+            <div className={`min-w-0 ${adminSidebarCollapsed ? 'lg:hidden' : ''}`}>
               <div className="truncate text-sm font-bold text-white">{db.brand.siteName}</div>
               <div className="mt-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
                 Admin workspace
               </div>
             </div>
+            <button
+              type="button"
+              aria-label={adminSidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              aria-expanded={!adminSidebarCollapsed}
+              aria-controls="admin-sidebar"
+              title={adminSidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              onClick={() => setAdminSidebarCollapsed((collapsed) => !collapsed)}
+              className={`hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/10 text-slate-400 transition-colors hover:bg-white/10 hover:text-white lg:inline-flex ${
+                adminSidebarCollapsed ? '' : 'ml-auto'
+              }`}
+            >
+              {adminSidebarCollapsed ? (
+                <PanelLeftOpen className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <PanelLeftClose className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
             <button
               type="button"
               aria-label="Close admin navigation"
@@ -1474,7 +1502,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
           <nav className="mt-5 space-y-5" aria-label="Admin sections">
             {navigationGroups.map((group) => (
               <div key={group.label}>
-                <h2 className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500">
+                <h2 className={`mb-2 px-2 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500 ${adminSidebarCollapsed ? 'lg:sr-only' : ''}`}>
                   {group.label}
                 </h2>
                 <div className="grid grid-cols-1 gap-1.5">
@@ -1484,13 +1512,17 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                       <a
                         key={item.id}
                         href={item.id === 'leagues' ? '/admin' : `/admin/${item.id}`}
+                        aria-label={item.label}
                         aria-current={isActive ? 'page' : undefined}
+                        title={adminSidebarCollapsed ? item.label : undefined}
                         onClick={(event) => {
                           event.preventDefault();
                           navigateSection(item.id);
                           setMobileSidebarOpen(false);
                         }}
                         className={`relative flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-xs font-semibold transition-colors cursor-pointer ${
+                          adminSidebarCollapsed ? 'lg:justify-center lg:gap-0 lg:px-0' : ''
+                        } ${
                           isActive
                             ? 'border border-emerald-400/20 bg-emerald-500/10 text-emerald-200'
                             : 'border border-transparent text-slate-400 hover:border-white/10 hover:bg-white/5 hover:text-white'
@@ -1504,9 +1536,9 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                         >
                           {item.icon}
                         </span>
-                        <span className="min-w-0 flex-1">{item.label}</span>
+                        <span className={`min-w-0 flex-1 ${adminSidebarCollapsed ? 'lg:hidden' : ''}`}>{item.label}</span>
                         {'badge' in item && item.badge !== undefined && (
-                          <span className="rounded-md bg-white/5 px-1.5 py-0.5 text-[10px] font-mono-num text-slate-400">
+                          <span className={`rounded-md bg-white/5 px-1.5 py-0.5 text-[10px] font-mono-num text-slate-400 ${adminSidebarCollapsed ? 'lg:hidden' : ''}`}>
                             {item.badge}
                           </span>
                         )}
@@ -1518,14 +1550,16 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
             ))}
           </nav>
 
-          <div className="mt-5 border-t border-white/10 px-2 pt-4">
-            <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+          <div className={`mt-5 border-t border-white/10 px-2 pt-4 ${adminSidebarCollapsed ? 'lg:px-0 lg:text-center' : ''}`}>
+            <div className={`text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500 ${adminSidebarCollapsed ? 'lg:hidden' : ''}`}>
               Signed in as
             </div>
-            <div className="mt-1 text-xs font-semibold capitalize text-slate-300">{authRole}</div>
-            <div className="mt-4 space-y-2 border-t border-white/10 pt-4">
+            <div className={`mt-1 text-xs font-semibold capitalize text-slate-300 ${adminSidebarCollapsed ? 'lg:hidden' : ''}`}>{authRole}</div>
+            <div className={`mt-4 space-y-2 border-t border-white/10 pt-4 ${adminSidebarCollapsed ? 'lg:mt-3 lg:pt-3' : ''}`}>
               <button
                 type="button"
+                aria-label="Unlock Cooldowns"
+                title={adminSidebarCollapsed ? 'Unlock Cooldowns' : undefined}
                 onClick={async () => {
                   try {
                     const response = await fetch('/api/admin/advance-cooldowns', { method: 'POST' });
@@ -1536,25 +1570,33 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                     setStatusMsg(error instanceof Error ? error.message : 'Could not unlock market cooldowns.');
                   }
                 }}
-                className="flex min-h-10 w-full items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 text-left text-xs font-semibold text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
+                className={`flex min-h-10 w-full items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 text-left text-xs font-semibold text-slate-300 transition-colors hover:bg-white/10 hover:text-white ${
+                  adminSidebarCollapsed ? 'lg:justify-center lg:gap-0 lg:px-0' : ''
+                }`}
               >
                 <FastForward className="h-4 w-4 text-amber-400" />
-                Unlock Cooldowns
+                <span className={adminSidebarCollapsed ? 'lg:hidden' : ''}>Unlock Cooldowns</span>
               </button>
               <a
                 href="/"
+                aria-label="View public website"
+                title={adminSidebarCollapsed ? 'View public website' : undefined}
                 onClick={() => setMobileSidebarOpen(false)}
-                className="flex min-h-10 items-center gap-2 rounded-xl border border-white/10 px-3 text-xs font-semibold text-slate-400 transition-colors hover:bg-white/5 hover:text-white"
+                className={`flex min-h-10 items-center gap-2 rounded-xl border border-white/10 px-3 text-xs font-semibold text-slate-400 transition-colors hover:bg-white/5 hover:text-white ${
+                  adminSidebarCollapsed ? 'lg:justify-center lg:gap-0 lg:px-0' : ''
+                }`}
               >
                 <ExternalLink className="h-4 w-4" />
-                View public website
+                <span className={adminSidebarCollapsed ? 'lg:hidden' : ''}>View public website</span>
               </a>
             </div>
           </div>
         </div>
-        <div className="shrink-0 border-t border-white/10 pt-3">
+        <div className={`shrink-0 border-t border-white/10 pt-3 ${adminSidebarCollapsed ? 'lg:px-0' : ''}`}>
           <button
             type="button"
+            aria-label="Logout"
+            title={adminSidebarCollapsed ? 'Logout' : undefined}
             onClick={async () => {
               try {
                 await account.signOut();
@@ -1562,10 +1604,12 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                 setStatusMsg(error instanceof Error ? error.message : 'Could not sign out.');
               }
             }}
-            className="flex min-h-10 w-full items-center gap-2 rounded-xl border border-white/10 px-3 text-left text-xs font-semibold text-slate-300 transition-colors hover:bg-white/5 hover:text-white"
+            className={`flex min-h-10 w-full items-center gap-2 rounded-xl border border-white/10 px-3 text-left text-xs font-semibold text-slate-300 transition-colors hover:bg-white/5 hover:text-white ${
+              adminSidebarCollapsed ? 'lg:justify-center lg:gap-0 lg:px-0' : ''
+            }`}
           >
             <LogOut className="h-4 w-4" />
-            Logout
+            <span className={adminSidebarCollapsed ? 'lg:hidden' : ''}>Logout</span>
           </button>
         </div>
       </aside>
