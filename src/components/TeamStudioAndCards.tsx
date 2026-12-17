@@ -80,12 +80,12 @@ export const TeamStudioPanel: React.FC<TeamStudioProps> = ({
   const handleSaveStudio = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!auth.isSignedIn || !auth.emailVerified) {
-      setErrorMsg('Sign in with the verified captain account to save Team Studio changes.');
+      setErrorMsg('Sign in with the captain account to save Team Studio changes.');
       auth.openSignIn();
       return;
     }
     if (auth.email?.trim().toLowerCase() !== captainEmail.trim().toLowerCase()) {
-      setErrorMsg('Sign in with the verified email address listed for this team’s captain.');
+      setErrorMsg('Sign in with the email address listed for this team’s captain.');
       return;
     }
     const token = await auth.getToken();

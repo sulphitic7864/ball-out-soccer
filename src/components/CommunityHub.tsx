@@ -308,7 +308,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
         const token = await auth.getToken();
         if (!token) {
           auth.openSignIn();
-          throw new Error('Sign in with a verified email account to continue.');
+          throw new Error('Sign in to continue.');
         }
         headers.Authorization = `Bearer ${token}`;
       }
@@ -381,7 +381,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   const claimSub = async (sub: SubRequest) => {
     if (!auth.isSignedIn || !auth.emailVerified) {
       auth.openSignIn();
-      setFeedback('Sign in with a verified email account to accept a sub request.');
+      setFeedback('Sign in to accept a sub request.');
       return;
     }
     const registeredPlayer = accountPlayers.find(
@@ -435,7 +435,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   const startRosterApplication = (opening: PublicRosterOpening) => {
     if (!auth.isSignedIn || !auth.emailVerified) {
       auth.openSignIn();
-      setFeedback('Sign in with a verified email before applying for an open roster spot.');
+      setFeedback('Sign in before applying for an open roster spot.');
       return;
     }
     const profile = db.players.find(
@@ -991,7 +991,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                           type="button"
                           onClick={() => {
                             auth.openSignIn();
-                            setFeedback('Sign in with a verified email account to accept a sub request.');
+                            setFeedback('Sign in to accept a sub request.');
                           }}
                           className="rounded-lg border border-emerald-400/30 px-3 py-2 text-xs font-semibold text-emerald-300 cursor-pointer"
                         >

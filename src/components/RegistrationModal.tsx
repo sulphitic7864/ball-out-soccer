@@ -253,7 +253,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
     setSubmitting(true);
     try {
       if (!auth.configured || !auth.isSignedIn || !auth.emailVerified) {
-        throw new Error('Sign in with a verified email address before joining standby.');
+        throw new Error('Sign in before joining standby.');
       }
       const token = await auth.getToken();
       if (!token) throw new Error('Your sign-in session has expired. Sign in again.');
@@ -408,11 +408,11 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
 
     if (mode === 'solo' || mode === 'split') {
       if (!auth.configured || !auth.isSignedIn || !auth.emailVerified || !auth.email) {
-        setError('Sign in with a verified email address before continuing registration.');
+        setError('Sign in before continuing registration.');
         return;
       }
       if (playerEmail.trim().toLowerCase() !== auth.email.toLowerCase()) {
-        setError('Player email must match the verified email on your account.');
+        setError('Player email must match the email on your signed-in account.');
         return;
       }
     }
@@ -449,7 +449,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
       } else if (mode === 'team') {
         const token = await auth.getToken();
         if (!auth.configured || !auth.isSignedIn || !auth.emailVerified || !token) {
-          throw new Error('Sign in with a verified email address before creating a team.');
+          throw new Error('Sign in before creating a team.');
         }
         if (captainEmail.trim().toLowerCase() !== auth.email?.toLowerCase()) {
           throw new Error('Captain email must match your verified account email.');
@@ -675,7 +675,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
           return;
         }
         if (!auth.configured || !auth.isSignedIn || !auth.emailVerified || !auth.email) {
-          setError('Sign in with a verified email address to create a team.');
+          setError('Sign in to create a team.');
           return;
         }
         if (
@@ -691,7 +691,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
         return;
       }
       if (registrationStep === 1 && mode === 'solo' && (!auth.isSignedIn || !auth.emailVerified || playerEmail.toLowerCase() !== auth.email?.toLowerCase())) {
-        setError('Sign in with a verified email address and use it as your player email.');
+        setError('Sign in and use your account email as your player email.');
         return;
       }
       setRegistrationStep((step) => Math.min(2, step + 1));
@@ -1291,9 +1291,6 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                       onChange={(e) => setCaptainEmail(e.target.value)}
                       className="w-full rounded-lg border border-white/10 bg-[#090D12] px-3 py-2.5 text-sm text-white"
                     />
-                    {auth.isSignedIn && !auth.emailVerified && (
-                      <span className="mt-1 block text-[10px] text-amber-300">Verify this email in your account before continuing.</span>
-                    )}
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-300 mb-1.5">
@@ -1509,7 +1506,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                 </div>
                 {!auth.configured || !auth.isSignedIn || !auth.emailVerified ? (
                   <div className="flex flex-wrap items-center gap-2 border-t border-white/10 pt-3 text-xs text-amber-200">
-                    <span>Sign in and verify your email to create a team.</span>
+                    <span>Sign in to create a team.</span>
                     {auth.configured && (
                       <SignInButton mode="modal">
                         <button type="button" className="rounded-lg bg-emerald-500 px-3 py-1.5 font-semibold text-slate-950">
@@ -1538,8 +1535,8 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                       {!auth.configured
                         ? 'Secure sign-in is not configured.'
                         : auth.isSignedIn
-                        ? 'Verify your primary account email to continue.'
-                        : 'Sign in with a verified email to continue registration.'}
+                        ? 'Sign in again to continue registration.'
+                        : 'Sign in to continue registration.'}
                     </span>
                     {auth.configured && (
                       <SignInButton mode="modal">

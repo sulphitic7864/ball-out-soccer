@@ -2130,20 +2130,10 @@ export async function createApp() {
     try {
       const pool = getMariaDbPool();
       const [existingUsers] = await pool.execute<RowDataPacket[]>(
-        'SELECT id, email_verified_at FROM ball_out_users WHERE email = ? LIMIT 1',
+        'SELECT id FROM ball_out_users WHERE email = ? LIMIT 1',
         [normalizedEmail]
       );
       if (existingUsers.length > 0) {
-        const existingUser = existingUsers[0] as RowDataPacket & {
-          email_verified_at: Date | string | null;
-        };
-        if (!existingUser.email_verified_at) {
-          return res.status(409).json({
-            error: 'An account exists but its email is not verified. Check your inbox or resend the verification code.',
-            verificationRequired: true,
-            email: normalizedEmail,
-          });
-        }
         return res.status(409).json({
           error: 'An account with this email already exists. Sign in instead.',
           signInRequired: true,
@@ -2151,27 +2141,17 @@ export async function createApp() {
         });
       }
 
-      if (
-        !LOCAL_EMAIL_VERIFICATION_FALLBACK &&
-        !isSmtpConfigured()
-      ) {
-        return res.status(503).json({
-          error: 'Email verification is not configured. Set SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS, and SMTP_FROM.',
-        });
-      }
-
       const userId = randomBytes(16).toString('hex');
-      const code = String(randomInt(100000, 1000000));
       const passwordHash = await hashPassword(password);
       await pool.execute(
         `INSERT INTO ball_out_users
-          (id, email, password_hash, verification_code_hash, verification_expires_at, verification_sent_at, role)
-         VALUES (?, ?, ?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 15 MINUTE), NULL, ?)`,
+          (id, email, password_hash, email_verified_at, verification_code_hash,
+           verification_expires_at, verification_sent_at, role)
+         VALUES (?, ?, ?, UTC_TIMESTAMP(), NULL, NULL, NULL, ?)`,
         [
           userId,
           normalizedEmail,
           passwordHash,
-          hashAuthValue(code),
           isAdminEmail(normalizedEmail)
             ? 'admin'
             : accountType === 'host'
@@ -2179,28 +2159,24 @@ export async function createApp() {
               : 'user',
         ]
       );
-      let deliveryMethod: VerificationDeliveryMethod;
-      try {
-        deliveryMethod = await sendEmailVerification(normalizedEmail, code);
-      } catch (error) {
-        console.error('Unable to deliver the account verification email.', error);
-        return res.status(502).json({
-          error: error instanceof Error ? error.message : 'The verification email could not be sent.',
-          verificationRequired: true,
-          email: normalizedEmail,
-        });
-      }
-      await pool.execute(
-        'UPDATE ball_out_users SET verification_sent_at = UTC_TIMESTAMP() WHERE id = ? AND email_verified_at IS NULL',
-        [userId]
-      );
+      const token = await createAuthSession(userId);
+      setSessionCookie(res, token);
       return res.status(201).json({
         ok: true,
-        email: normalizedEmail,
-        message:
-          deliveryMethod === 'local-console'
-            ? 'Local development: email was not sent. Enter the verification code printed in the server terminal.'
-            : 'Enter the verification code sent to your email.',
+        token,
+        user: {
+          id: userId,
+          email: normalizedEmail,
+          emailVerified: true,
+          role: getAccountRole(
+            normalizedEmail,
+            isAdminEmail(normalizedEmail)
+              ? 'admin'
+              : accountType === 'host'
+                ? 'host-admin'
+                : 'user'
+          ),
+        },
       });
     } catch (error) {
       console.error('Unable to create a database account.', error);
@@ -2668,16 +2644,15 @@ export async function createApp() {
         }
         return res.status(401).json({ error: 'Email or password is incorrect.' });
       }
-      if (!account.email_verified_at) {
-        return res.status(403).json({
-          error: 'Verify your email address before signing in.',
-          verificationRequired: true,
-          email: account.email,
-        });
-      }
-
       await getMariaDbPool().execute(
-        'UPDATE ball_out_users SET login_failed_attempts = 0, login_locked_until = NULL WHERE id = ?',
+        `UPDATE ball_out_users
+         SET email_verified_at = COALESCE(email_verified_at, UTC_TIMESTAMP()),
+             verification_code_hash = NULL,
+             verification_expires_at = NULL,
+             verification_attempts = 0,
+             login_failed_attempts = 0,
+             login_locked_until = NULL
+         WHERE id = ?`,
         [account.id]
       );
       if (getAccountRole(account.email, account.role) === 'host-admin') {

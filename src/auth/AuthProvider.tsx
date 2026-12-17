@@ -34,7 +34,6 @@ interface AuthResponse {
   email?: string;
   message?: string;
   error?: string;
-  verificationRequired?: boolean;
   signInRequired?: boolean;
   resetToken?: string;
 }
@@ -60,7 +59,6 @@ const AuthContext = createContext<AuthState>({
 type AuthDialogMode =
   | 'sign-in'
   | 'register'
-  | 'verify'
   | 'forgot-password'
   | 'verify-reset-code'
   | 'set-new-password';
@@ -87,11 +85,9 @@ async function postAuthRequest(path: string, body: Record<string, string>): Prom
   }
   if (!response.ok) {
     const error = new Error(result.error || 'Account request failed.') as Error & {
-      verificationRequired?: boolean;
       signInRequired?: boolean;
       email?: string;
     };
-    error.verificationRequired = result.verificationRequired;
     error.signInRequired = result.signInRequired;
     error.email = result.email;
     throw error;
@@ -112,7 +108,6 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [passwordVisible, setPasswordVisible] = useState(false);
-  const [verificationCode, setVerificationCode] = useState('');
   const [resetCode, setResetCode] = useState('');
   const [resetToken, setResetToken] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -308,7 +303,6 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
     setError('');
     setMessage('');
     setPassword('');
-    setVerificationCode('');
     setResetCode('');
     setResetToken('');
     setConfirmPassword('');
@@ -327,25 +321,15 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
           password,
           accountType: registrationAccountType,
         });
-        setEmail(result.email || email.trim().toLowerCase());
-        setPassword('');
-        setPasswordVisible(false);
-        setDialogMode('verify');
-        setMessage(result.message || 'Enter the verification code sent to your email.');
-      } else if (dialogMode === 'verify') {
-        const result = await postAuthRequest('/api/auth/verify-email', {
-          email: email.trim().toLowerCase(),
-          code: verificationCode.trim(),
-        });
         if (!result.user || !result.token) {
-          throw new Error('Email verified, but your sign-in could not be completed. Please sign in.');
+          throw new Error('Your account was created, but sign-in could not be completed. Please sign in.');
         }
         setConfigured(true);
         setUser(result.user);
         setToken(result.token);
-        setDialogOpen(false);
         setPassword('');
-        setVerificationCode('');
+        setPasswordVisible(false);
+        setDialogOpen(false);
       } else if (dialogMode === 'forgot-password') {
         const result = await postAuthRequest('/api/auth/request-password-reset', {
           email: email.trim().toLowerCase(),
@@ -397,40 +381,17 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
       }
     } catch (requestError) {
       const errorWithDetails = requestError as Error & {
-        verificationRequired?: boolean;
         signInRequired?: boolean;
         email?: string;
       };
       setError(errorWithDetails.message);
-      if (errorWithDetails.verificationRequired) {
-        setEmail(errorWithDetails.email || email);
-        setPassword('');
-        setPasswordVisible(false);
-        setVerificationCode('');
-        setDialogMode('verify');
-      } else if (errorWithDetails.signInRequired) {
+      if (errorWithDetails.signInRequired) {
         setEmail(errorWithDetails.email || email);
         setPassword('');
         setDialogMode('sign-in');
         setError('');
         setMessage('An account already exists with this email. Sign in to continue.');
       }
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const resendVerification = async () => {
-    setBusy(true);
-    setError('');
-    setMessage('');
-    try {
-      const result = await postAuthRequest('/api/auth/resend-verification', {
-        email: email.trim().toLowerCase(),
-      });
-      setMessage(result.message || 'If that account needs verification, a code has been sent.');
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Could not send another code.');
     } finally {
       setBusy(false);
     }
@@ -491,9 +452,7 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
                     ? 'Your account'
                     : dialogMode === 'register'
                       ? 'Create account'
-                      : dialogMode === 'verify'
-                        ? 'Verify your email'
-                        : dialogMode === 'forgot-password'
+                      : dialogMode === 'forgot-password'
                           ? 'Forgot password'
                           : dialogMode === 'verify-reset-code'
                             ? 'Verify reset code'
@@ -525,7 +484,7 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
 
             {user ? (
               <div className="space-y-4">
-                <p className="text-sm text-emerald-300">Your email is verified.</p>
+                <p className="text-sm text-emerald-300">Your account is active.</p>
                 <button
                   type="button"
                   disabled={busy}
@@ -547,7 +506,6 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
                       value={email}
                       onChange={(event) => setEmail(event.target.value)}
                       readOnly={
-                        dialogMode === 'verify' ||
                         dialogMode === 'verify-reset-code' ||
                         dialogMode === 'set-new-password'
                       }
@@ -617,9 +575,9 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
                       </div>
                     </label>
                   )}
-                  {(dialogMode === 'verify' || dialogMode === 'verify-reset-code') && (
+                  {dialogMode === 'verify-reset-code' && (
                     <label className="block text-sm text-slate-300">
-                      {dialogMode === 'verify' ? 'Six-digit verification code' : 'Six-digit password reset code'}
+                      Six-digit password reset code
                       <input
                         type="text"
                         inputMode="numeric"
@@ -627,11 +585,10 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
                         pattern="[0-9]{6}"
                         maxLength={6}
                         required
-                        value={dialogMode === 'verify' ? verificationCode : resetCode}
+                        value={resetCode}
                         onChange={(event) => {
                           const code = event.target.value.replace(/\D/g, '').slice(0, 6);
-                          if (dialogMode === 'verify') setVerificationCode(code);
-                          else setResetCode(code);
+                          setResetCode(code);
                         }}
                         className="mt-1.5 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2.5 tracking-[0.3em] text-white outline-none focus:border-emerald-400"
                       />
@@ -648,46 +605,20 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
                       ? 'Please wait…'
                       : dialogMode === 'register'
                         ? 'Create account'
-                        : dialogMode === 'verify'
-                          ? 'Verify and sign in'
-                          : dialogMode === 'forgot-password'
-                            ? 'Send reset code'
-                            : dialogMode === 'verify-reset-code'
-                              ? 'Verify code'
-                              : dialogMode === 'set-new-password'
-                                ? 'Update password'
-                                : 'Sign in'}
+                        : dialogMode === 'forgot-password'
+                          ? 'Send reset code'
+                          : dialogMode === 'verify-reset-code'
+                            ? 'Verify code'
+                            : dialogMode === 'set-new-password'
+                              ? 'Update password'
+                              : 'Sign in'}
                   </button>
                 </form>
 
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm">
-                  {dialogMode === 'verify' ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => void resendVerification()}
-                        disabled={busy}
-                        className="text-emerald-300 hover:text-emerald-200 disabled:opacity-50"
-                      >
-                        Resend code
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDialogMode('sign-in');
-                          setPasswordVisible(false);
-                          setError('');
-                          setMessage('');
-                        }}
-                        className="text-slate-400 hover:text-white"
-                      >
-                        Back to sign in
-                      </button>
-                    </>
-                  ) :
-                  dialogMode === 'forgot-password' ||
+                  {(dialogMode === 'forgot-password' ||
                   dialogMode === 'verify-reset-code' ||
-                  dialogMode === 'set-new-password' ? (
+                  dialogMode === 'set-new-password') ? (
                     <button
                       type="button"
                       onClick={() => {

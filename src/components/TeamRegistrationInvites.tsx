@@ -129,7 +129,7 @@ export const TeamRegistrationInvites: React.FC<TeamRegistrationInvitesProps> = (
             </SignInButton>
           </div>
         ) : !auth.emailVerified ? (
-          <p className="mt-2 text-sm text-amber-200">Verify your primary email before accepting a team invitation.</p>
+          <p className="mt-2 text-sm text-amber-200">Sign in again before accepting a team invitation.</p>
         ) : (
           <>
             {paymentReturned && (
@@ -260,7 +260,7 @@ export const TeamRegistrationInvites: React.FC<TeamRegistrationInvitesProps> = (
               <p className="mt-2 text-sm text-slate-300">No pending invitations remain. If the payment was just completed, refresh this page shortly.</p>
             )}
             {invites.length === 0 && inviteIdFromUrl && !paymentReturned && (
-              <p className="mt-2 text-sm text-slate-300">No pending invitation was found for this verified email.</p>
+              <p className="mt-2 text-sm text-slate-300">No pending invitation was found for this account email.</p>
             )}
           </>
         )}
