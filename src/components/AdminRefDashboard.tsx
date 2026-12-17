@@ -28,6 +28,8 @@ import {
   Save,
   ExternalLink,
   KeyRound,
+  Menu,
+  X,
 } from 'lucide-react';
 import type {
   CompetitionStructure,
@@ -105,6 +107,16 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const [adminPassword, setAdminPassword] = useState('');
   const [adminPasswordVisible, setAdminPasswordVisible] = useState(false);
   const [authError, setAuthError] = useState('');
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+
+  useEffect(() => {
+    if (!mobileSidebarOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMobileSidebarOpen(false);
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [mobileSidebarOpen]);
   const venueUtilization = useMemo(() => {
     const weekdayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
     const grouped = new Map<
@@ -603,7 +615,6 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const handleAdminLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError('');
-    setAdminPasswordVisible(false);
     setBusy(true);
     try {
       const user = await account.signIn(adminEmail.trim(), adminPassword);
@@ -615,9 +626,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
       setAdminEmail('');
       navigateSection(initialSection);
     } catch (error) {
-      const authRequestError = error as Error & { verificationRequired?: boolean };
-      setAuthError(authRequestError.message || 'Could not sign in to the admin console.');
-      if (authRequestError.verificationRequired) account.openSignIn();
+      setAuthError(error instanceof Error ? error.message : 'Could not sign in to the admin console.');
     } finally {
       setBusy(false);
     }
@@ -1372,13 +1381,27 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
     <div className="min-h-screen">
       <div className="mx-auto max-w-[1600px] px-4 sm:px-6 py-6 pb-24 space-y-6 lg:mx-0 lg:ml-[270px]">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 pb-5">
-        <div>
-          <div className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-400">
-            {authRole === 'admin' ? `Administration · ${db.brand.siteName}` : 'Match Operations'}
+        <div className="flex min-w-0 items-start gap-3">
+          {authRole === 'admin' && (
+            <button
+              type="button"
+              aria-label="Open admin navigation"
+              aria-expanded={mobileSidebarOpen}
+              aria-controls="admin-sidebar"
+              onClick={() => setMobileSidebarOpen(true)}
+              className="mt-1 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/5 text-slate-200 hover:bg-white/10 lg:hidden"
+            >
+              <Menu className="h-5 w-5" aria-hidden="true" />
+            </button>
+          )}
+          <div>
+            <div className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-400">
+              {authRole === 'admin' ? `Administration · ${db.brand.siteName}` : 'Match Operations'}
+            </div>
+            <h1 className="font-display text-3xl sm:text-4xl font-bold text-white mt-0.5">
+              {authRole === 'admin' ? 'Management Console' : 'Referee Console'}
+            </h1>
           </div>
-          <h1 className="font-display text-3xl sm:text-4xl font-bold text-white mt-0.5">
-            {authRole === 'admin' ? 'Management Console' : 'Referee Console'}
-          </h1>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -1417,7 +1440,20 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
         </div>
       </div>
 
-      <aside className="admin-sidebar-scroll mb-6 max-h-[55vh] overflow-y-auto overscroll-contain rounded-2xl border border-white/10 bg-gradient-to-b from-[#111821] to-[#0D131A] p-4 lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 lg:mb-0 lg:h-screen lg:max-h-none lg:w-[270px] lg:rounded-none lg:border-y-0 lg:border-l-0">
+      {mobileSidebarOpen && (
+        <button
+          type="button"
+          aria-label="Close admin navigation"
+          onClick={() => setMobileSidebarOpen(false)}
+          className="fixed inset-0 z-[60] bg-black/70 lg:hidden"
+        />
+      )}
+      <aside
+        id="admin-sidebar"
+        className={`admin-sidebar-scroll fixed inset-y-0 left-0 z-[70] h-screen max-h-screen w-[min(20rem,85vw)] overflow-y-auto overscroll-contain border border-white/10 bg-gradient-to-b from-[#111821] to-[#0D131A] p-4 shadow-2xl transition-transform duration-200 lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 lg:h-screen lg:max-h-none lg:w-[270px] lg:rounded-none lg:border-y-0 lg:border-l-0 lg:shadow-none lg:translate-x-0 ${
+          mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
           <div className="flex items-center gap-3 border-b border-white/10 px-1 pb-4">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-400/20 bg-emerald-500/10 text-emerald-300">
               <ShieldCheck className="h-5 w-5" />
@@ -1428,6 +1464,14 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                 Admin workspace
               </div>
             </div>
+            <button
+              type="button"
+              aria-label="Close admin navigation"
+              onClick={() => setMobileSidebarOpen(false)}
+              className="ml-auto inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white lg:hidden"
+            >
+              <X className="h-5 w-5" aria-hidden="true" />
+            </button>
           </div>
 
           <nav className="mt-5 space-y-5" aria-label="Admin sections">
@@ -1436,7 +1480,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                 <h2 className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500">
                   {group.label}
                 </h2>
-                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-1">
+                <div className="grid grid-cols-1 gap-1.5">
                   {group.items.map((item) => {
                     const isActive = section === item.id;
                     return (
@@ -1447,6 +1491,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                         onClick={(event) => {
                           event.preventDefault();
                           navigateSection(item.id);
+                          setMobileSidebarOpen(false);
                         }}
                         className={`relative flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-xs font-semibold transition-colors cursor-pointer ${
                           isActive
@@ -1484,6 +1529,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
           </div>
           <a
             href="/"
+            onClick={() => setMobileSidebarOpen(false)}
             className="mt-4 flex min-h-10 items-center gap-2 rounded-xl border border-white/10 px-3 text-xs font-semibold text-slate-400 transition-colors hover:bg-white/5 hover:text-white"
           >
             <ExternalLink className="h-4 w-4" />

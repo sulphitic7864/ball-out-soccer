@@ -142,7 +142,6 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
 
   const openSignIn = useCallback(() => {
     setDialogMode('sign-in');
-    setPasswordVisible(false);
     setResetCode('');
     setResetToken('');
     setConfirmPassword('');
@@ -155,7 +154,6 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
   const openRegister = useCallback((accountType: 'player' | 'host' = 'player') => {
     setDialogMode('register');
     setRegistrationAccountType(accountType);
-    setPasswordVisible(false);
     setResetCode('');
     setResetToken('');
     setConfirmPassword('');
@@ -169,7 +167,6 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
     setDialogMode('forgot-password');
     setEmail(recoveryEmail.trim());
     setPassword('');
-    setPasswordVisible(false);
     setResetCode('');
     setResetToken('');
     setConfirmPassword('');
@@ -299,7 +296,6 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
 
   const closeDialog = () => {
     setDialogOpen(false);
-    setPasswordVisible(false);
     setError('');
     setMessage('');
     setPassword('');
@@ -328,7 +324,6 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
         setUser(result.user);
         setToken(result.token);
         setPassword('');
-        setPasswordVisible(false);
         setDialogOpen(false);
       } else if (dialogMode === 'forgot-password') {
         const result = await postAuthRequest('/api/auth/request-password-reset', {
@@ -372,7 +367,6 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
         setConfirmPassword('');
         setConfirmPasswordVisible(false);
         setResetToken('');
-        setPasswordVisible(false);
         setMessage(result.message || 'Your password has been updated. Sign in with your new password.');
       } else {
         await signIn(email, password);
@@ -522,7 +516,7 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
                           type={passwordVisible ? 'text' : 'password'}
                           autoComplete={dialogMode === 'sign-in' ? 'current-password' : 'new-password'}
                           required
-                          minLength={dialogMode === 'register' || dialogMode === 'set-new-password' ? 12 : undefined}
+                          minLength={dialogMode === 'register' || dialogMode === 'set-new-password' ? 8 : undefined}
                           value={password}
                           onChange={(event) => setPassword(event.target.value)}
                           className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2.5 pr-11 text-white outline-none focus:border-emerald-400"
@@ -542,7 +536,7 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
                         </button>
                       </div>
                       {(dialogMode === 'register' || dialogMode === 'set-new-password') && (
-                        <span className="mt-1 block text-xs text-slate-500">Use at least 12 characters.</span>
+                        <span className="mt-1 block text-xs text-slate-500">Use at least 8 characters.</span>
                       )}
                     </label>
                   )}
@@ -554,7 +548,7 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
                           type={confirmPasswordVisible ? 'text' : 'password'}
                           autoComplete="new-password"
                           required
-                          minLength={12}
+                          minLength={8}
                           value={confirmPassword}
                           onChange={(event) => setConfirmPassword(event.target.value)}
                           className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2.5 pr-11 text-white outline-none focus:border-emerald-400"
@@ -628,7 +622,6 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
                         setConfirmPasswordVisible(false);
                         setResetCode('');
                         setResetToken('');
-                        setPasswordVisible(false);
                         setError('');
                         setMessage('');
                       }}
@@ -641,7 +634,6 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
                       type="button"
                       onClick={() => {
                         setDialogMode('sign-in');
-                        setPasswordVisible(false);
                         setError('');
                         setMessage('');
                       }}
@@ -655,7 +647,6 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
                         type="button"
                         onClick={() => {
                           setDialogMode('register');
-                          setPasswordVisible(false);
                           setError('');
                           setMessage('');
                         }}
@@ -668,7 +659,6 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
                         onClick={() => {
                           setDialogMode('forgot-password');
                           setPassword('');
-                          setPasswordVisible(false);
                           setError('');
                           setMessage('');
                         }}

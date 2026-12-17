@@ -2124,8 +2124,8 @@ export async function createApp() {
     if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
       return res.status(400).json({ error: 'Enter a valid email address.' });
     }
-    if (!password || password.length < 12 || password.length > 128) {
-      return res.status(400).json({ error: 'Use a password between 12 and 128 characters.' });
+    if (!password || password.length < 8 || password.length > 128) {
+      return res.status(400).json({ error: 'Use a password between 8 and 128 characters.' });
     }
     try {
       const pool = getMariaDbPool();
@@ -2449,8 +2449,8 @@ export async function createApp() {
     if (!/^[A-Za-z0-9_-]{43}$/.test(resetToken)) {
       return res.status(400).json({ error: 'Verify the emailed code before choosing a new password.' });
     }
-    if (password.length < 12 || password.length > 128) {
-      return res.status(400).json({ error: 'Use a password between 12 and 128 characters.' });
+    if (password.length < 8 || password.length > 128) {
+      return res.status(400).json({ error: 'Use a password between 8 and 128 characters.' });
     }
     if (password !== confirmPassword) {
       return res.status(400).json({ error: 'The passwords do not match.' });
