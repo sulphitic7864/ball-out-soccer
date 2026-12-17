@@ -1,17 +1,19 @@
 import { useEffect, useState } from 'react';
 import type { LeagueDatabase } from './types.ts';
 import { TopBar, MobileBottomBar, type AppTab } from './components/TopBar.tsx';
-import { LeagueDirectory } from './components/LeagueDirectory.tsx';
-import { LiveLeagueHub } from './components/LiveLeagueHub.tsx';
-import { TransferMarket } from './components/TransferMarket.tsx';
-import { Clubhouse } from './components/Clubhouse.tsx';
-import { CommunityHub, type CommunitySection } from './components/CommunityHub.tsx';
-import { AdminRefDashboard, type AdminSection } from './components/AdminRefDashboard.tsx';
+import { LeagueDirectory } from './pages/LeagueDirectory.tsx';
+import { LiveLeagueHub } from './pages/LiveLeagueHub.tsx';
+import { TransferMarket } from './pages/TransferMarket.tsx';
+import { Clubhouse } from './pages/Clubhouse.tsx';
+import { CommunityHub, type CommunitySection } from './pages/CommunityHub.tsx';
+import { AdminRefDashboard, type AdminSection } from './dashboard/AdminRefDashboard.tsx';
 import { RegistrationModal } from './components/RegistrationModal.tsx';
-import { UserDashboard } from './components/UserDashboard.tsx';
-import { LeagueManagerPortal } from './components/LeagueManagerPortal.tsx';
-import { PublicPages } from './components/PublicPages.tsx';
-import { HostAdminPortal } from './components/HostAdminPortal.tsx';
+import { UserDashboard } from './dashboard/UserDashboard.tsx';
+import { LeagueManagerPortal } from './dashboard/LeagueManagerPortal.tsx';
+import { WhatAreWePage } from './pages/WhatAreWePage.tsx';
+import { PlansPage } from './pages/PlansPage.tsx';
+import { HelpPage } from './pages/HelpPage.tsx';
+import { HostAdminPortal } from './dashboard/HostAdminPortal.tsx';
 import { useAppAuth } from './auth/AuthProvider.tsx';
 import { getPrivateAccessHeaders, savePrivateAccessToken } from './utils/privateLeagueAccess.ts';
 
@@ -535,28 +537,19 @@ export default function App() {
 
       <main className="flex-1">
         {currentPath === '/what-are-we' && (
-          <PublicPages
-            page="what-are-we"
-            plans={db.hostingPlans}
+          <WhatAreWePage
             onBrowseLeagues={() => navigateToLeagueType('All')}
             onHostSignUp={() => navigateToPage('/admin')}
           />
         )}
         {currentPath === '/plans' && (
-          <PublicPages
-            page="plans"
+          <PlansPage
             plans={db.hostingPlans}
-            onBrowseLeagues={() => navigateToLeagueType('All')}
             onHostSignUp={() => navigateToPage('/admin')}
           />
         )}
         {currentPath === '/help' && (
-          <PublicPages
-            page="help"
-            plans={db.hostingPlans}
-            onBrowseLeagues={() => navigateToLeagueType('All')}
-            onHostSignUp={() => navigateToPage('/admin')}
-          />
+          <HelpPage />
         )}
         {activeTab === 'admin' && auth.isHostAdmin && (
           <HostAdminPortal

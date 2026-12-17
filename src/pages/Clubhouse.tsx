@@ -29,7 +29,7 @@ import {
   computeStandings,
   getEffectiveTeamCaps,
 } from '../utils/leagueHelpers.ts';
-import { TeamStudioPanel } from './TeamStudioAndCards.tsx';
+import { TeamStudioPanel } from '../components/TeamStudioAndCards.tsx';
 import { getPrivateAccessHeaders } from '../utils/privateLeagueAccess.ts';
 import { notifyToastFromMessage } from '../utils/toastNotifications.ts';
 

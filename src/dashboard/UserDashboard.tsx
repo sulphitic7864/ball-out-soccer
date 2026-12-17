@@ -12,7 +12,7 @@ import {
 import { useAppAuth } from '../auth/AuthProvider.tsx';
 import { notifyToast } from '../utils/toastNotifications.ts';
 import type { LeagueDatabase, Match, Player, PlayerPosition } from '../types.ts';
-import { TeamRegistrationInvites } from './TeamRegistrationInvites.tsx';
+import { TeamRegistrationInvites } from '../components/TeamRegistrationInvites.tsx';
 
 interface UserDashboardProps {
   db: LeagueDatabase;

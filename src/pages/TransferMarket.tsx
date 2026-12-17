@@ -24,7 +24,7 @@ import {
   computeStandings,
   evaluateTeamRosterAddition,
 } from '../utils/leagueHelpers.ts';
-import { LeagueNewsBoard } from './LeagueNewsBoard.tsx';
+import { LeagueNewsBoard } from '../components/LeagueNewsBoard.tsx';
 import { notifyToast } from '../utils/toastNotifications.ts';
 
 interface TransferMarketProps {

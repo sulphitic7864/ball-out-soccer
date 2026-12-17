@@ -18,7 +18,7 @@ import {
   getPickupSportLabel,
   isPickupTournamentFormat,
 } from '../utils/leagueHelpers.ts';
-import { TeamRegistrationInvites } from './TeamRegistrationInvites.tsx';
+import { TeamRegistrationInvites } from '../components/TeamRegistrationInvites.tsx';
 import { notifyToastFromMessage } from '../utils/toastNotifications.ts';
 
 type RegistrationFilter = 'team' | 'freeAgent' | 'friends';

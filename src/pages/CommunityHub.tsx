@@ -11,8 +11,8 @@ import type {
 } from '../types.ts';
 import { useAppAuth } from '../auth/AuthProvider.tsx';
 import { notifyToastFromMessage } from '../utils/toastNotifications.ts';
-import { LeagueNewsBoard } from './LeagueNewsBoard.tsx';
-import { TeamRegistrationInvites } from './TeamRegistrationInvites.tsx';
+import { LeagueNewsBoard } from '../components/LeagueNewsBoard.tsx';
+import { TeamRegistrationInvites } from '../components/TeamRegistrationInvites.tsx';
 import { getPrivateAccessHeaders } from '../utils/privateLeagueAccess.ts';
 
 export type CommunitySection = 'my-leagues' | 'rosters' | 'subs' | 'chat' | 'messages' | 'rides' | 'ticker';
