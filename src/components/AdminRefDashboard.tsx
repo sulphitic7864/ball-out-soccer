@@ -1380,7 +1380,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   return (
     <div className="min-h-screen">
       <div className="mx-auto max-w-[1600px] px-4 sm:px-6 py-6 pb-24 space-y-6 lg:mx-0 lg:ml-[270px] lg:h-screen lg:overflow-y-auto">
-      <div className="flex flex-col sm:flex-row sm:items-center gap-4 border-b border-white/10 pb-5">
+      <div className="flex flex-col gap-4 border-b border-white/10 pb-5 sm:flex-row sm:items-center">
         <div className="flex min-w-0 items-start gap-3">
           {authRole === 'admin' && (
             <button
@@ -1416,11 +1416,12 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
       )}
       <aside
         id="admin-sidebar"
-        className={`admin-sidebar-scroll fixed inset-y-0 left-0 z-[70] flex h-screen max-h-screen w-[min(20rem,85vw)] flex-col overflow-hidden border border-white/10 bg-gradient-to-b from-[#111821] to-[#0D131A] p-4 shadow-2xl transition-transform duration-200 lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 lg:h-screen lg:max-h-none lg:w-[270px] lg:rounded-none lg:border-y-0 lg:border-l-0 lg:shadow-none lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-[70] flex h-screen max-h-screen w-[min(20rem,85vw)] flex-col overflow-hidden border border-white/10 bg-gradient-to-b from-[#111821] to-[#0D131A] p-4 shadow-2xl transition-transform duration-200 lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 lg:h-screen lg:max-h-none lg:w-[270px] lg:rounded-none lg:border-y-0 lg:border-l-0 lg:shadow-none lg:translate-x-0 ${
           mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-          <div className="flex shrink-0 items-center gap-3 border-b border-white/10 px-1 pb-4">
+        <div className="admin-sidebar-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <div className="flex items-center gap-3 border-b border-white/10 px-1 pb-4">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-400/20 bg-emerald-500/10 text-emerald-300">
               <ShieldCheck className="h-5 w-5" />
             </div>
@@ -1440,7 +1441,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
             </button>
           </div>
 
-          <nav className="admin-sidebar-scroll mt-5 min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain" aria-label="Admin sections">
+          <nav className="mt-5 space-y-5" aria-label="Admin sections">
             {navigationGroups.map((group) => (
               <div key={group.label}>
                 <h2 className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500">
@@ -1487,7 +1488,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
             ))}
           </nav>
 
-          <div className="mt-5 shrink-0 border-t border-white/10 px-2 pt-4">
+          <div className="mt-5 border-t border-white/10 px-2 pt-4">
             <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
               Signed in as
             </div>
@@ -1510,20 +1511,6 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                 <FastForward className="h-4 w-4 text-amber-400" />
                 Unlock Cooldowns
               </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  try {
-                    await account.signOut();
-                  } catch (error) {
-                    setStatusMsg(error instanceof Error ? error.message : 'Could not sign out.');
-                  }
-                }}
-                className="flex min-h-10 w-full items-center gap-2 rounded-xl border border-white/10 px-3 text-left text-xs font-semibold text-slate-300 transition-colors hover:bg-white/5 hover:text-white"
-              >
-                <LogOut className="h-4 w-4" />
-                Logout
-              </button>
               <a
                 href="/"
                 onClick={() => setMobileSidebarOpen(false)}
@@ -1534,6 +1521,23 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
               </a>
             </div>
           </div>
+        </div>
+        <div className="shrink-0 border-t border-white/10 pt-3">
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                await account.signOut();
+              } catch (error) {
+                setStatusMsg(error instanceof Error ? error.message : 'Could not sign out.');
+              }
+            }}
+            className="flex min-h-10 w-full items-center gap-2 rounded-xl border border-white/10 px-3 text-left text-xs font-semibold text-slate-300 transition-colors hover:bg-white/5 hover:text-white"
+          >
+            <LogOut className="h-4 w-4" />
+            Logout
+          </button>
+        </div>
       </aside>
 
         <div className="min-w-0 space-y-6">
