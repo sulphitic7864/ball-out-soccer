@@ -1409,8 +1409,8 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
 
   return (
     <div className="min-h-screen">
-      <div className="mx-auto max-w-[1600px] px-4 sm:px-6 py-6 pb-24 space-y-6 lg:mx-0 lg:ml-[270px] lg:h-screen lg:overflow-y-auto">
-      <div className="flex flex-col gap-4 border-b border-white/10 pb-5 sm:flex-row sm:items-center">
+      <div className="mx-auto max-w-[1600px] px-4 sm:px-6 py-6 pb-24 space-y-6 lg:mx-0 lg:ml-[270px] lg:h-screen lg:overflow-y-auto lg:pt-0">
+      <div className="sticky top-0 z-30 -mx-4 flex flex-col gap-4 border-b border-white/10 bg-[#090D12]/95 px-4 pb-5 pt-4 shadow-lg shadow-black/10 backdrop-blur-xl sm:-mx-6 sm:px-6 sm:flex-row sm:items-center lg:pt-6">
         <div className="flex min-w-0 items-start gap-3">
           {authRole === 'admin' && (
             <button
