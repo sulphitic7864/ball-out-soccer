@@ -537,17 +537,6 @@ async function ensureMariaDbSchema(pool: Pool): Promise<void> {
   if (!existingPasswordResetColumns.has('reset_token_expires_at')) {
     await pool.query('ALTER TABLE ball_out_password_resets ADD COLUMN reset_token_expires_at DATETIME NULL');
   }
-  const adminEmails = (process.env.ADMIN_EMAILS || '')
-    .split(',')
-    .map((email) => email.trim().toLowerCase())
-    .filter(Boolean);
-  if (adminEmails.length > 0) {
-    const placeholders = adminEmails.map(() => '?').join(', ');
-    await pool.execute(
-      `UPDATE ball_out_users SET role = 'admin' WHERE LOWER(email) IN (${placeholders})`,
-      adminEmails
-    );
-  }
   await pool.query('DELETE FROM ball_out_auth_sessions WHERE expires_at <= UTC_TIMESTAMP()');
   await pool.query('DELETE FROM ball_out_league_manager_sessions WHERE expires_at <= UTC_TIMESTAMP()');
 }
@@ -949,17 +938,8 @@ function clearSessionCookie(res: express.Response): void {
   );
 }
 
-function isAdminEmail(email: string): boolean {
-  const allowedEmails = (process.env.ADMIN_EMAILS || '')
-    .split(',')
-    .map((entry) => entry.trim().toLowerCase())
-    .filter(Boolean);
-  return allowedEmails.includes(email.toLowerCase());
-}
-
-function getAccountRole(email: string, storedRole: string): 'user' | 'host-admin' | 'admin' {
-  if (isAdminEmail(email)) return 'admin';
-  if (storedRole === 'admin') return 'user';
+function getAccountRole(storedRole: string): 'user' | 'host-admin' | 'admin' {
+  if (storedRole === 'admin') return 'admin';
   return storedRole === 'host-admin' ? 'host-admin' : 'user';
 }
 
@@ -980,7 +960,7 @@ async function findSessionIdentity(token: string): Promise<AuthIdentity | null> 
   return {
     userId: identity.userId,
     email: identity.email.toLowerCase(),
-    role: getAccountRole(identity.email, identity.role),
+    role: getAccountRole(identity.role),
   };
 }
 
@@ -2143,6 +2123,7 @@ export async function createApp() {
 
       const userId = randomBytes(16).toString('hex');
       const passwordHash = await hashPassword(password);
+      const role = accountType === 'host' ? 'host-admin' : 'user';
       await pool.execute(
         `INSERT INTO ball_out_users
           (id, email, password_hash, email_verified_at, verification_code_hash,
@@ -2152,11 +2133,7 @@ export async function createApp() {
           userId,
           normalizedEmail,
           passwordHash,
-          isAdminEmail(normalizedEmail)
-            ? 'admin'
-            : accountType === 'host'
-              ? 'host-admin'
-              : 'user',
+          role,
         ]
       );
       const token = await createAuthSession(userId);
@@ -2168,14 +2145,7 @@ export async function createApp() {
           id: userId,
           email: normalizedEmail,
           emailVerified: true,
-          role: getAccountRole(
-            normalizedEmail,
-            isAdminEmail(normalizedEmail)
-              ? 'admin'
-              : accountType === 'host'
-                ? 'host-admin'
-                : 'user'
-          ),
+          role: getAccountRole(role),
         },
       });
     } catch (error) {
@@ -2586,7 +2556,7 @@ export async function createApp() {
           id: account.id,
           email: account.email,
           emailVerified: true,
-          role: getAccountRole(account.email, account.role),
+          role: getAccountRole(account.role),
         },
       });
     } catch (error) {
@@ -2655,7 +2625,7 @@ export async function createApp() {
          WHERE id = ?`,
         [account.id]
       );
-      if (getAccountRole(account.email, account.role) === 'host-admin') {
+      if (getAccountRole(account.role) === 'host-admin') {
         const profile = db.hostProfiles.find((entry) => entry.userId === account.id);
         if (profile) profile.lastLoginAt = new Date().toISOString();
         else db.hostProfiles.push({
@@ -2675,7 +2645,7 @@ export async function createApp() {
           id: account.id,
           email: account.email,
           emailVerified: true,
-          role: getAccountRole(account.email, account.role),
+          role: getAccountRole(account.role),
         },
       });
     } catch (error) {
@@ -2931,13 +2901,8 @@ export async function createApp() {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
       return res.status(400).json({ error: 'Enter a valid email address.' });
     }
-    if (!isAdminEmail(email)) {
-      return res.status(403).json({
-        error: 'Super Admin accounts are limited to addresses configured in the server ADMIN_EMAILS allowlist.',
-      });
-    }
-    if (password.length < 12 || password.length > 128) {
-      return res.status(400).json({ error: 'Use an admin password between 12 and 128 characters.' });
+    if (password.length < 8 || password.length > 128) {
+      return res.status(400).json({ error: 'Use an admin password between 8 and 128 characters.' });
     }
     if (email === identity.email) {
       return res.status(400).json({ error: 'Use the password-change form to update your own admin password.' });

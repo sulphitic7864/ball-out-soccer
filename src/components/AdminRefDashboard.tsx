@@ -4349,7 +4349,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
               </form>
 
               <form onSubmit={handleGrantAdminAccess} className="space-y-3 rounded-xl border border-white/10 bg-[#090D12] p-4">
-                <h3 className="text-sm font-semibold text-white">Provision an allowlisted Super Admin</h3>
+                <h3 className="text-sm font-semibold text-white">Provision a Super Admin</h3>
                 <input
                   type="text"
                   required
@@ -4385,7 +4385,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                   className="w-full rounded-lg border border-white/15 bg-[#111821] px-3 py-2.5 text-sm text-white"
                 />
                 <p className="text-xs text-slate-400">
-                  The email must already be listed in the server ADMIN_EMAILS allowlist. This creates or resets that Super Admin account and signs out its other sessions.
+                  This creates or promotes the account to site-owner access in the user table, resets its password, and signs out its other sessions.
                 </p>
                 <button
                   type="submit"
