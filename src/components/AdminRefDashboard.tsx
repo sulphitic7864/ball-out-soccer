@@ -29,6 +29,7 @@ import {
   ExternalLink,
   KeyRound,
   Menu,
+  Search,
   X,
 } from 'lucide-react';
 import type {
@@ -395,6 +396,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const [editLeagueId, setEditLeagueId] = useState<string>(db.leagues[0]?.id || '');
   const [expandedEditLeagueId, setExpandedEditLeagueId] = useState<string>('');
   const [leagueDrafts, setLeagueDrafts] = useState<Record<string, Record<string, string | number | boolean>>>({});
+  const [leagueSearch, setLeagueSearch] = useState('');
   const [showNewLeagueForm, setShowNewLeagueForm] = useState(false);
   const [newLeagueName, setNewLeagueName] = useState('');
   const [newLeagueCity, setNewLeagueCity] = useState('');
@@ -441,6 +443,34 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
   const [calcHoursPerWeek, setCalcHoursPerWeek] = useState(3);
   const [calcRefPerGame, setCalcRefPerGame] = useState(35);
   const [calcPlannedPrize, setCalcPlannedPrize] = useState(750);
+
+  const normalizedLeagueSearch = leagueSearch.trim().toLowerCase();
+  const visibleLeagues = db.leagues.filter((league) => {
+    if (!normalizedLeagueSearch) return true;
+    const venue = db.venues.find((item) => item.id === league.venueId);
+    const leagueTeams = db.teams.filter((team) => team.leagueId === league.id);
+    return [
+      league.name,
+      league.leagueType,
+      league.status,
+      league.city,
+      league.region,
+      league.country,
+      league.locationName,
+      league.sport,
+      league.division,
+      league.format,
+      league.hostOrganizationName,
+      league.description,
+      venue?.name,
+      venue?.city,
+      venue?.region,
+      venue?.country,
+      ...leagueTeams.flatMap((team) => [team.name, team.tag, team.captainName]),
+      String(leagueTeams.length),
+      String(league.maxTeams),
+    ].some((value) => value?.toLowerCase().includes(normalizedLeagueSearch));
+  });
 
   // Staff & Partner states
   const [staffName, setStaffName] = useState('');
@@ -1986,7 +2016,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
       {/* 3. UNLIMITED LEAGUES, TOURNAMENTS, DUPLICATOR & PROFIT CALCULATOR */}
       {section === 'leagues' && authRole === 'admin' && (
         <div className="space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-col items-stretch gap-3">
             <div>
               <h2 className="font-display text-2xl font-bold text-white">
                 Leagues, Tournaments &amp; Profit Estimator
@@ -1995,18 +2025,41 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                 Admin creates and manages leagues only — players form, join, and manage their own teams directly in the League Hub &amp; Clubhouse.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setShowNewLeagueForm((p) => !p)}
-              className="min-h-[42px] inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 cursor-pointer"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Create League or Tournament</span>
-            </button>
+            <div className="flex w-full flex-col gap-2 sm:flex-row sm:items-center">
+              <label className="relative w-full min-w-0 flex-1">
+                <Search
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500"
+                />
+                <input
+                  type="search"
+                  value={leagueSearch}
+                  onChange={(event) => setLeagueSearch(event.target.value)}
+                  placeholder="Filter leagues..."
+                  aria-label="Filter leagues"
+                  className="min-h-[42px] w-full rounded-lg border border-white/10 bg-[#111821] py-2 pl-9 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-emerald-400/50 focus:outline-none focus:ring-2 focus:ring-emerald-400/15"
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => setShowNewLeagueForm((p) => !p)}
+                className="min-h-[42px] inline-flex w-full shrink-0 items-center justify-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 cursor-pointer sm:w-auto"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Create League or Tournament</span>
+              </button>
+            </div>
           </div>
 
           {showNewLeagueForm && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto bg-black/75 p-3 backdrop-blur-sm sm:p-5">
+              <section
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="league-builder-title"
+                className="my-auto max-h-[94vh] w-full max-w-7xl overflow-y-auto rounded-2xl border border-white/10 bg-[#090D12] p-3 shadow-2xl sm:p-5"
+              >
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
@@ -2106,7 +2159,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                         .split(/\r?\n/)
                         .map((date) => date.trim())
                         .filter(Boolean),
-                      status: 'OPEN',
+                      status: 'DRAFT',
                       dayOfWeek: newLeagueDay,
                       format: newLeagueFormat,
                       rosterMaxCap: newLeagueRosterCap,
@@ -2152,7 +2205,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                     setNewLeagueHostEmail('');
                     setNewLeagueHostSocialUrl('');
                     setStatusMsg(
-                      `Published "${newLeagueName}" at ${newLeagueVenueName} (${newLeagueCity}).${waitlistNotificationMessage(data.waitlistNotification)}`
+                      `Saved "${newLeagueName}" as a draft. Set its status to OPEN when you're ready to publish.`
                     );
                   } catch (error) {
                     setStatusMsg(error instanceof Error ? error.message : 'Could not create league.');
@@ -2162,9 +2215,24 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                 }}
                 className="lg:col-span-7 rounded-2xl border border-emerald-500/30 bg-[#111821] p-6 space-y-4"
               >
-                <h3 className="font-display text-xl font-bold text-white">
-                  League, Tournament &amp; Event Builder
-                </h3>
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <h3 id="league-builder-title" className="font-display text-xl font-bold text-white">
+                      League, Tournament &amp; Event Builder
+                    </h3>
+                    <p className="mt-1 text-xs text-slate-400">
+                      New competitions save as drafts and stay off the public directory until you publish them.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Close league builder"
+                    onClick={() => setShowNewLeagueForm(false)}
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-slate-300 hover:bg-white/10"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                   <input
                     type="text"
@@ -2760,7 +2828,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                       disabled={busy || imageUploading}
                       className="rounded-lg bg-emerald-500 px-5 py-2 text-xs font-semibold text-slate-950 cursor-pointer disabled:cursor-wait disabled:opacity-50"
                     >
-                      {busy ? 'Publishing…' : 'Publish League'}
+                      {busy ? 'Saving draft…' : 'Save as Draft'}
                     </button>
                   </div>
                 </div>
@@ -2838,6 +2906,8 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                   </div>
                 </div>
               </div>
+              </div>
+              </section>
             </div>
           )}
 
@@ -2852,8 +2922,13 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                   Click &quot;Create League or Tournament&quot; above to launch your first competition, type your venue/field location manually, and customize entry prices anytime.
                 </p>
               </div>
+            ) : visibleLeagues.length === 0 ? (
+              <div className="rounded-2xl border border-white/10 bg-[#111821] p-8 text-center space-y-3">
+                <div className="font-display text-xl font-bold text-white">No matching leagues</div>
+                <p className="text-xs text-slate-400">Try another name, location, type, or status.</p>
+              </div>
             ) : (
-              db.leagues.map((lg) => {
+              visibleLeagues.map((lg) => {
                 const teamCnt = db.teams.filter((t) => t.leagueId === lg.id).length;
                 const ven = db.venues.find((v) => v.id === lg.venueId);
                 const isExpanded = expandedEditLeagueId === lg.id;
@@ -2868,7 +2943,11 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                 return (
                   <div
                     key={lg.id}
-                    className="rounded-2xl border border-white/10 bg-[#111821] p-5 space-y-4"
+                    className="rounded-2xl border border-transparent p-5 space-y-4 transition-shadow hover:shadow-[0_0_24px_rgba(16,185,129,0.12)]"
+                    style={{
+                      background:
+                        'linear-gradient(#111821, #111821) padding-box, linear-gradient(130deg, rgba(16,185,129,0.72), rgba(56,189,248,0.28) 52%, rgba(245,158,11,0.5)) border-box',
+                    }}
                   >
                     <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                       <div>
@@ -2898,6 +2977,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                           onChange={(e) => handlePatchLeague(lg.id, { status: e.target.value as LeagueStatus })}
                           className="min-h-[38px] rounded-lg border border-amber-400/30 bg-[#090D12] px-3 py-1.5 text-xs font-semibold text-amber-300"
                         >
+                          <option value="DRAFT">DRAFT / NOT PUBLISHED</option>
                           <option value="TESTING">TESTING / PRE-SEASON</option>
                           <option value="OPEN">OPEN</option>
                           <option value="LIVE">LIVE</option>
@@ -3117,6 +3197,13 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
 
                     {/* Full "Edit Everything" Expanded Panel (Title, Field Name, City, Address, Fields, Pricing, Rules, Caps) */}
                     {isExpanded && (
+                      <div className="fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto bg-black/75 p-3 backdrop-blur-sm sm:p-5">
+                        <section
+                          role="dialog"
+                          aria-modal="true"
+                          aria-labelledby={`edit-league-title-${lg.id}`}
+                          className="my-auto max-h-[94vh] w-full max-w-6xl overflow-y-auto rounded-2xl border border-white/10 bg-[#111821] p-3 shadow-2xl sm:p-5"
+                        >
                       <form
                         onSubmit={async (e) => {
                           e.preventDefault();
@@ -3177,17 +3264,26 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                         }}
                         className="rounded-xl border border-emerald-500/30 bg-[#090D12] p-4 sm:p-5 space-y-4 text-xs"
                       >
-                        <div className="flex items-center justify-between border-b border-white/10 pb-2">
-                          <span className="font-bold text-emerald-400">
+                        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-2">
+                          <span id={`edit-league-title-${lg.id}`} className="font-bold text-emerald-400">
                             Edit Everything — Title, Field Name, Location, Pricing, Rules &amp; Caps
                           </span>
-                          <button
-                            type="submit"
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-1.5 font-bold text-slate-950 cursor-pointer"
-                          >
-                            <Save className="h-3.5 w-3.5" />
-                            <span>Save All Changes</span>
-                          </button>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setExpandedEditLeagueId('')}
+                              className="rounded-lg border border-white/15 px-3 py-1.5 font-semibold text-slate-300 hover:bg-white/5"
+                            >
+                              Close
+                            </button>
+                            <button
+                              type="submit"
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-1.5 font-bold text-slate-950 cursor-pointer"
+                            >
+                              <Save className="h-3.5 w-3.5" />
+                              <span>Save All Changes</span>
+                            </button>
+                          </div>
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
@@ -3944,6 +4040,8 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                           </div>
                         )}
                       </form>
+                        </section>
+                      </div>
                     )}
                   </div>
                 );

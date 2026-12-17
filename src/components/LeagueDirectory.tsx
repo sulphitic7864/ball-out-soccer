@@ -187,6 +187,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
   const filteredLeagues = useMemo(() => {
     const query = searchQuery.trim().toLocaleLowerCase();
     return db.leagues.filter((lg) => {
+      if (lg.status === 'DRAFT') return false;
       if (lg.visibility === 'private') {
         if (
           !query ||
@@ -326,6 +327,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
   };
 
   const getStatusLabel = (status: League['status']) => {
+    if (status === 'DRAFT') return 'Draft';
     if (status === 'TESTING') return 'Registration Open';
     if (status === 'OPEN') return 'Open Season';
     if (status === 'LIVE') return 'Live Season';
@@ -618,7 +620,9 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
             <div className="mt-2 inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#111821] px-3 py-1.5">
               <span className="text-[11px] text-slate-400">Leagues &amp; Tournaments</span>
               <span className="font-mono-num text-sm font-bold text-white">
-                {db.leagues.filter((league) => league.visibility !== 'private').length}
+                {db.leagues.filter(
+                  (league) => league.visibility !== 'private' && league.status !== 'DRAFT'
+                ).length}
               </span>
             </div>
           </div>

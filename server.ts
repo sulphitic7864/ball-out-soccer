@@ -5918,7 +5918,7 @@ export async function createApp() {
       return res.status(400).json({ error: 'Search text must be 100 characters or fewer.' });
     }
     const results = db.leagues
-      .filter((league) => league.visibility === 'private')
+      .filter((league) => league.visibility === 'private' && league.status !== 'DRAFT')
       .flatMap((league) => {
         const ownerProfile = db.hostProfiles.find(
           (profile) => profile.userId === league.ownerUserId
@@ -6657,7 +6657,8 @@ export async function createApp() {
       db.championsCup.linkedLeagueIds.push(newLeague.id);
     }
     saveDatabase(db);
-    const waitlistNotification = await notifyWaitlistForLeague(newLeague, 'posted');
+    const waitlistNotification =
+      newLeague.status === 'DRAFT' ? undefined : await notifyWaitlistForLeague(newLeague, 'posted');
     res.json({ db, waitlistNotification });
   });
 
@@ -7064,9 +7065,11 @@ export async function createApp() {
     }
     saveDatabase(db);
     const waitlistNotification =
-      previousStatus !== 'LIVE' && league.status === 'LIVE'
-        ? await notifyWaitlistForLeague(league, 'started')
-        : undefined;
+      previousStatus === 'DRAFT' && league.status !== 'DRAFT' && league.status !== 'COMPLETED'
+        ? await notifyWaitlistForLeague(league, 'posted')
+        : previousStatus !== 'LIVE' && league.status === 'LIVE'
+          ? await notifyWaitlistForLeague(league, 'started')
+          : undefined;
     const capacityWaitlistNotification =
       (isPickupTournamentFormat(league.tournamentEventFormat)
         ? (league.maxPlayers ?? 14) > (previousMaxPlayers ?? 14)
@@ -7948,6 +7951,9 @@ export async function createApp() {
 
     const league = db.leagues.find((entry) => entry.id === leagueId);
     if (!league) return res.status(404).json({ error: 'League not found.' });
+    if (league.status === 'DRAFT') {
+      return res.status(409).json({ error: 'This competition is still a draft and is not open for registration.' });
+    }
     const existingRegistration = db.players.find(
       (player) =>
         player.leagueId === league.id &&
@@ -8383,6 +8389,9 @@ export async function createApp() {
     }
     const league = db.leagues.find((l) => l.id === team.leagueId);
     if (!league) return res.status(404).json({ error: 'League not found' });
+    if (league.status === 'DRAFT') {
+      return res.status(409).json({ error: 'This competition is still a draft and is not open for registration.' });
+    }
     if (league.registrationAudience === 'free-agents-only') {
       return res.status(409).json({ error: 'This event is open to free-agent registrations only; team-code registration is disabled.' });
     }
@@ -8603,6 +8612,9 @@ export async function createApp() {
 
     const league = db.leagues.find((l) => l.id === leagueId);
     if (!league) return res.status(404).json({ error: 'League not found' });
+    if (league.status === 'DRAFT') {
+      return res.status(409).json({ error: 'This competition is still a draft and is not open for registration.' });
+    }
     if (!playerName?.trim() || !playerEmail?.trim() || !playerEmail.includes('@')) {
       return res.status(400).json({ error: 'Player full name and valid email are required.' });
     }
