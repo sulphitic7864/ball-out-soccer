@@ -48,7 +48,7 @@ export const StandardModal: React.FC<StandardModalProps> = ({
         aria-labelledby={titleId}
         aria-describedby={description ? descriptionId : undefined}
         className={`my-auto flex max-h-[90vh] w-full flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#111821] shadow-2xl ${
-          size === 'wide' ? 'max-w-7xl' : 'max-w-6xl'
+          size === 'wide' ? 'max-w-[80vw]' : 'max-w-[min(80vw,48rem)]'
         }`}
       >
         <header className="flex shrink-0 items-start justify-between gap-4 border-b border-white/10 px-4 py-4 sm:px-6">
@@ -71,7 +71,7 @@ export const StandardModal: React.FC<StandardModalProps> = ({
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </header>
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
+        <div className="scrollbar-hidden min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5">
           {children}
         </div>
         <footer className="shrink-0 border-t border-white/10 bg-[#111821] px-4 py-3 sm:px-6">
