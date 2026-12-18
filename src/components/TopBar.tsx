@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { LogOut, Trophy, Calendar, ArrowLeftRight, MessageSquare, Users } from 'lucide-react';
+import { LogOut, Trophy, Calendar, ArrowLeftRight, MessageSquare, Users, Menu, X } from 'lucide-react';
 import type { BrandConfig } from '../types.ts';
 import { useAppAuth } from '../auth/AuthProvider.tsx';
 import { notifyToastFromMessage } from '../utils/toastNotifications.ts';
@@ -37,6 +37,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 }) => {
   const auth = useAppAuth();
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement>(null);
   const navItems: {
     label: string;
@@ -63,12 +64,6 @@ export const TopBar: React.FC<TopBarProps> = ({
       onClick: () => onNavigateToPage('/players'),
     },
     {
-      label: 'Admin',
-      href: '/admin',
-      isActive: activePath === '/admin' || activePath.startsWith('/admin/'),
-      onClick: () => onNavigateToPage('/admin'),
-    },
-    {
       label: 'Community',
       href: '/community',
       isActive: activePath === '/community',
@@ -87,6 +82,15 @@ export const TopBar: React.FC<TopBarProps> = ({
       onClick: () => onNavigateToPage('/features'),
     },
   ];
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMobileMenuOpen(false);
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [mobileMenuOpen]);
 
   useEffect(() => {
     if (!accountMenuOpen) return;
@@ -120,7 +124,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   return (
     <header className="sticky top-0 z-40 border-b border-white/10 bg-[#090D12]/95 backdrop-blur-md">
-      <div className="mx-auto flex min-h-20 max-w-7xl items-center justify-between gap-5 px-4 sm:px-6">
+      <div className="mx-auto flex min-h-20 max-w-7xl items-center justify-between gap-3 px-4 sm:gap-5 sm:px-6">
         <a
           href="/"
           onClick={(event) => {
@@ -136,7 +140,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           />
         </a>
 
-        <nav className="hidden xl:flex flex-1 items-center justify-center gap-5" aria-label="Primary Navigation">
+        <nav className="hidden min-[1200px]:flex flex-1 items-center justify-center gap-5" aria-label="Primary Navigation">
           {navItems.map((item) => {
             return (
               <a
@@ -162,7 +166,17 @@ export const TopBar: React.FC<TopBarProps> = ({
           })}
         </nav>
 
-        <div className="flex items-center shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-white/15 text-slate-200 hover:bg-white/5 min-[1200px]:hidden"
+            aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            aria-expanded={mobileMenuOpen}
+            aria-controls="mobile-primary-navigation"
+            onClick={() => setMobileMenuOpen((open) => !open)}
+          >
+            {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          </button>
           {auth.isSignedIn && playerLeagues.length > 1 && (
             <label className="mr-3 hidden md:block">
               <span className="sr-only">Active league</span>
@@ -252,7 +266,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               )}
             </div>
           ) : (
-            <div className="flex items-center gap-2">
+            <div className="hidden items-center gap-2 min-[1200px]:flex">
               <button
                 type="button"
                 onClick={onOpenLogin}
@@ -272,6 +286,60 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
         </div>
       </div>
+      {mobileMenuOpen && (
+        <nav
+          id="mobile-primary-navigation"
+          className="border-t border-white/10 bg-[#090D12] px-4 py-3 min-[1200px]:hidden sm:px-6"
+          aria-label="Mobile Primary Navigation"
+        >
+          <div className="mx-auto grid max-w-7xl gap-1 sm:grid-cols-2">
+            {navItems.map((item) => (
+              <a
+                key={item.label}
+                href={item.href}
+                onClick={(event) => {
+                  event.preventDefault();
+                  item.onClick();
+                  setMobileMenuOpen(false);
+                }}
+                aria-current={item.isActive ? 'page' : undefined}
+                className={`flex min-h-11 items-center rounded-lg px-3 text-sm font-semibold transition-colors ${
+                  item.isActive
+                    ? 'bg-white/10 text-white'
+                    : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                }`}
+              >
+                {item.label}
+              </a>
+            ))}
+            {!auth.isSignedIn && (
+              <div className="mt-2 flex w-full gap-2 border-t border-white/10 pt-3 sm:col-span-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onOpenLogin();
+                  }}
+                  className="min-h-10 flex-1 rounded-lg border border-white/15 px-3 py-2 text-sm font-semibold text-white hover:bg-white/5"
+                >
+                  Log In
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onGetStarted();
+                  }}
+                  style={{ backgroundColor: brand.primaryColor }}
+                  className="min-h-10 flex-1 rounded-lg px-3 py-2 text-sm font-semibold text-slate-950 hover:opacity-90"
+                >
+                  Get Started
+                </button>
+              </div>
+            )}
+          </div>
+        </nav>
+      )}
     </header>
   );
 };
