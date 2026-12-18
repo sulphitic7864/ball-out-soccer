@@ -42,6 +42,7 @@ import type {
   TransferOrLoanRequest,
   Venue,
   WaitlistEntry,
+  HostingFeature,
 } from './src/types.ts';
 import {
   checkDivisionGenderEligibility,
@@ -52,7 +53,7 @@ import {
   MATCH_OF_NIGHT_HYPE_THRESHOLD,
 } from './src/utils/leagueHelpers.ts';
 import { HOSTING_LAYOUTS, HOSTING_PLAN_TIER_DETAILS } from './src/utils/hostingPlanTiers.ts';
-import { DEFAULT_HOSTING_PLANS } from './src/utils/hostingPlanTiers.ts';
+import { DEFAULT_HOSTING_FEATURES, DEFAULT_HOSTING_PLANS } from './src/utils/hostingPlanTiers.ts';
 
 dotenv.config({ path: '.env.local' });
 dotenv.config();
@@ -225,6 +226,13 @@ function createDefaultHostingPlans(): HostingPlan[] {
   return DEFAULT_HOSTING_PLANS.map((plan) => ({ ...plan, features: [...plan.features] }));
 }
 
+function createDefaultHostingFeatures(): HostingFeature[] {
+  return DEFAULT_HOSTING_FEATURES.map((feature) => ({
+    ...feature,
+    planIds: [...feature.planIds],
+  }));
+}
+
 function createEmptyDatabase(): LeagueDatabase {
   const brand: BrandConfig = {
     siteName: 'Ball Out Soccer',
@@ -289,6 +297,7 @@ function createEmptyDatabase(): LeagueDatabase {
   return {
     brand,
     hostingPlans: createDefaultHostingPlans(),
+    hostingFeatures: createDefaultHostingFeatures(),
     hostingSubscriptions: [],
     hostProfiles: [],
     hostPerks: [],
@@ -390,8 +399,18 @@ function normalizeLeagueDatabase(state: LeagueDatabase): LeagueDatabase {
             monthlyPriceCad: plan.monthlyPriceCad ?? defaults.monthlyPriceCad,
             perSeasonPriceCad: plan.perSeasonPriceCad ?? defaults.perSeasonPriceCad,
             perEventPriceCad: plan.perEventPriceCad ?? defaults.perEventPriceCad,
+            featureIds: Array.isArray(plan.featureIds) ? plan.featureIds : defaults.featureIds,
+            maxEvents: plan.maxEvents ?? defaults.maxEvents,
+            maxTeams: plan.maxTeams ?? defaults.maxTeams,
+            maxPlayers: plan.maxPlayers ?? defaults.maxPlayers,
+            platformFee: plan.platformFee ?? defaults.platformFee,
+            uiLayouts: plan.uiLayouts ?? defaults.uiLayouts,
+            annualPerk: plan.annualPerk ?? defaults.annualPerk,
           };
         });
+  if (!Array.isArray(state.hostingFeatures) || state.hostingFeatures.length === 0) {
+    state.hostingFeatures = createDefaultHostingFeatures();
+  }
   state.hostingSubscriptions = Array.isArray(state.hostingSubscriptions)
     ? state.hostingSubscriptions
     : [];
@@ -1220,6 +1239,10 @@ export async function createApp() {
     }
     return 'starter';
   };
+  const hostingFeatureEnabled = (userId: string, featureId: string): boolean =>
+    db.hostingFeatures?.some(
+      (feature) => feature.id === featureId && feature.planIds.includes(hostingPlanForUser(userId))
+    ) ?? false;
   const hostCapacityUsage = (userId: string) => {
     const hostLeagues = db.leagues.filter(
       (league) => league.ownerUserId === userId && league.status !== 'COMPLETED'
@@ -1274,9 +1297,14 @@ export async function createApp() {
   const hostCapacityLimit = (
     userId: string,
     resource: 'events' | 'teams' | 'players'
-  ): number | null => HOSTING_PLAN_TIER_DETAILS[hostingPlanForUser(userId)][
-    resource === 'events' ? 'maxEvents' : resource === 'teams' ? 'maxTeams' : 'maxPlayers'
-  ];
+  ): number | null => {
+    const planId = hostingPlanForUser(userId);
+    const plan = db.hostingPlans.find((entry) => entry.id === planId);
+    const fallback = HOSTING_PLAN_TIER_DETAILS[planId];
+    if (resource === 'events') return plan?.maxEvents ?? fallback.maxEvents;
+    if (resource === 'teams') return plan?.maxTeams ?? fallback.maxTeams;
+    return plan?.maxPlayers ?? fallback.maxPlayers;
+  };
   const hostCapacityErrorForAddition = (
     userId: string,
     addition: ReturnType<typeof hostCapacityUsage>,
@@ -5456,6 +5484,7 @@ export async function createApp() {
     }
 
     const plans = req.body?.plans;
+    const features = req.body?.features;
     if (!Array.isArray(plans) || plans.length !== 3) {
       return res.status(400).json({ error: 'Submit all three organizer plans.' });
     }
@@ -5505,6 +5534,15 @@ export async function createApp() {
         perSeasonPriceCad: plan.perSeasonPriceCad,
         perEventPriceCad: plan.perEventPriceCad,
         features: plan.features.map((feature: string) => feature.trim()),
+        featureIds: Array.isArray(plan.featureIds)
+          ? plan.featureIds.filter((id: unknown) => typeof id === 'string')
+          : [],
+        maxEvents: plan.maxEvents === null || Number.isInteger(Number(plan.maxEvents)) ? (plan.maxEvents === null ? null : Number(plan.maxEvents)) : undefined,
+        maxTeams: plan.maxTeams === null || Number.isInteger(Number(plan.maxTeams)) ? (plan.maxTeams === null ? null : Number(plan.maxTeams)) : undefined,
+        maxPlayers: plan.maxPlayers === null || Number.isInteger(Number(plan.maxPlayers)) ? (plan.maxPlayers === null ? null : Number(plan.maxPlayers)) : undefined,
+        platformFee: typeof plan.platformFee === 'string' ? plan.platformFee.trim().slice(0, 80) : undefined,
+        uiLayouts: Number.isInteger(Number(plan.uiLayouts)) ? Number(plan.uiLayouts) : undefined,
+        annualPerk: typeof plan.annualPerk === 'string' ? plan.annualPerk.trim().slice(0, 160) : undefined,
         active: plan.active,
       });
     }
@@ -5512,6 +5550,38 @@ export async function createApp() {
       return res.status(400).json({ error: 'Submit each organizer plan exactly once.' });
     }
 
+    if (features !== undefined) {
+      if (!Array.isArray(features) || features.length > 50) {
+        return res.status(400).json({ error: 'Submit a valid organizer feature list.' });
+      }
+      const normalizedFeatures: HostingFeature[] = [];
+      for (const feature of features) {
+        if (
+          !feature ||
+          typeof feature !== 'object' ||
+          typeof feature.id !== 'string' ||
+          !/^[-a-z0-9]+$/i.test(feature.id) ||
+          typeof feature.title !== 'string' ||
+          !feature.title.trim() ||
+          feature.title.trim().length > 120 ||
+          typeof feature.description !== 'string' ||
+          feature.description.trim().length > 500 ||
+          !Array.isArray(feature.planIds) ||
+          feature.planIds.some((id: unknown) => !['starter', 'league', 'club'].includes(String(id)))
+        ) {
+          return res.status(400).json({ error: 'One or more feature settings are invalid.' });
+        }
+        normalizedFeatures.push({
+          id: feature.id,
+          title: feature.title.trim(),
+          description: feature.description.trim(),
+          planIds: Array.from(new Set(feature.planIds as HostingPlan['id'][])).filter((id) =>
+            ['starter', 'league', 'club'].includes(id)
+          ),
+        });
+      }
+      db.hostingFeatures = normalizedFeatures;
+    }
     db.hostingPlans = normalizedPlans;
     res.json(db);
   });
@@ -6607,15 +6677,19 @@ export async function createApp() {
       typeof body.customSlug === 'string' &&
       body.customSlug.trim() !== '' &&
       identity.role === 'host-admin' &&
-      hostingPlanForUser(ownerUserId || identity.userId) !== 'club'
+      !hostingFeatureEnabled(ownerUserId || identity.userId, 'custom-slug')
     ) {
       return res.status(403).json({ error: 'Custom event URLs are available on the Enterprise plan.' });
     }
     if (
       body.layoutId !== undefined &&
       identity.role === 'host-admin' &&
-      HOSTING_LAYOUTS.findIndex((layout) => layout.id === body.layoutId) >=
-        HOSTING_PLAN_TIER_DETAILS[hostingPlanForUser(ownerUserId || identity.userId)].uiLayouts
+      (
+        !hostingFeatureEnabled(ownerUserId || identity.userId, 'customization') ||
+        HOSTING_LAYOUTS.findIndex((layout) => layout.id === body.layoutId) >=
+          (db.hostingPlans.find((plan) => plan.id === hostingPlanForUser(ownerUserId || identity.userId))?.uiLayouts ??
+            HOSTING_PLAN_TIER_DETAILS[hostingPlanForUser(ownerUserId || identity.userId)].uiLayouts)
+      )
     ) {
       return res.status(403).json({ error: 'Upgrade your hosting plan to access this layout.' });
     }
@@ -6962,8 +7036,12 @@ export async function createApp() {
     if (
       body.layoutId !== undefined &&
       identity.role === 'host-admin' &&
-      HOSTING_LAYOUTS.findIndex((layout) => layout.id === body.layoutId) >=
-        HOSTING_PLAN_TIER_DETAILS[hostingPlanForUser(identity.userId)].uiLayouts
+      (
+        !hostingFeatureEnabled(identity.userId, 'customization') ||
+        HOSTING_LAYOUTS.findIndex((layout) => layout.id === body.layoutId) >=
+          (db.hostingPlans.find((plan) => plan.id === hostingPlanForUser(identity.userId))?.uiLayouts ??
+            HOSTING_PLAN_TIER_DETAILS[hostingPlanForUser(identity.userId)].uiLayouts)
+      )
     ) {
       return res.status(403).json({ error: 'Upgrade your hosting plan to access this layout.' });
     }
@@ -6975,7 +7053,7 @@ export async function createApp() {
       if (db.leagues.some((entry) => entry.id !== league.id && entry.customSlug?.toLowerCase() === customSlug)) {
         return res.status(409).json({ error: 'That custom URL slug is already in use.' });
       }
-      if (identity.role === 'host-admin' && hostingPlanForUser(identity.userId) !== 'club') {
+      if (identity.role === 'host-admin' && !hostingFeatureEnabled(identity.userId, 'custom-slug')) {
         return res.status(403).json({ error: 'Custom event URLs are available on the Enterprise plan.' });
       }
     }

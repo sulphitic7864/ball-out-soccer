@@ -36,7 +36,21 @@ export interface HostingPlan {
   perSeasonPriceCad: number | null;
   perEventPriceCad: number | null;
   features: string[];
+  featureIds?: string[];
+  maxEvents?: number | null;
+  maxTeams?: number | null;
+  maxPlayers?: number | null;
+  platformFee?: string;
+  uiLayouts?: number;
+  annualPerk?: string;
   active: boolean;
+}
+
+export interface HostingFeature {
+  id: string;
+  title: string;
+  description: string;
+  planIds: HostingPlan['id'][];
 }
 
 export interface HostingSubscription {
@@ -840,6 +854,7 @@ export interface FreeAgentFriendInvite {
 export interface LeagueDatabase {
   brand: BrandConfig;
   hostingPlans: HostingPlan[];
+  hostingFeatures?: HostingFeature[];
   hostingSubscriptions: HostingSubscription[];
   hostProfiles: HostSetupProfile[];
   hostPerks: HostPerk[];

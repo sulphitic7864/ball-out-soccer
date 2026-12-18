@@ -226,9 +226,21 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
   const hostingAccessActive =
     hostProfile?.status !== 'paused' && Boolean(activeSubscription || activePass || gracePeriodActive);
   const activePlanId: HostingPlan['id'] = activeSubscription?.planId || 'starter';
-  const planTierDetails = HOSTING_PLAN_TIER_DETAILS[activePlanId];
+  const activePlan = db.hostingPlans.find((plan) => plan.id === activePlanId);
+  const planTierDetails = {
+    ...HOSTING_PLAN_TIER_DETAILS[activePlanId],
+    maxEvents: activePlan?.maxEvents ?? HOSTING_PLAN_TIER_DETAILS[activePlanId].maxEvents,
+    maxTeams: activePlan?.maxTeams ?? HOSTING_PLAN_TIER_DETAILS[activePlanId].maxTeams,
+    maxPlayers: activePlan?.maxPlayers ?? HOSTING_PLAN_TIER_DETAILS[activePlanId].maxPlayers,
+    uiLayouts: activePlan?.uiLayouts ?? HOSTING_PLAN_TIER_DETAILS[activePlanId].uiLayouts,
+  };
   const availableLayouts = HOSTING_LAYOUTS.slice(0, planTierDetails.uiLayouts);
-  const hasEnterpriseCustomSlug = activePlanId === 'club';
+  const hostingFeatureEnabled = (featureId: string) =>
+    Boolean(db.hostingFeatures?.some((feature) =>
+      feature.id === featureId && feature.planIds.includes(activePlanId)
+    ));
+  const hasCustomSlugFeature = hostingFeatureEnabled('custom-slug');
+  const hasCustomizationFeature = hostingFeatureEnabled('customization');
   const activeLeague = hostedLeagues.find((league) => league.id === selectedLeagueId);
   const competitionStructure =
     activeLeague?.competitionStructure ??
@@ -1178,7 +1190,7 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                     </div>
                     <label className="block text-xs text-slate-400">Player-facing layout
                       <select value={layoutDraft} onChange={(event) => setLayoutDraft(event.target.value as HostingLayoutId)} className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#111821] px-3 text-sm text-white">
-                        {availableLayouts.map((layout) => <option key={layout.id} value={layout.id}>{layout.name}</option>)}
+                        {(hasCustomizationFeature ? availableLayouts : []).map((layout) => <option key={layout.id} value={layout.id}>{layout.name}</option>)}
                       </select>
                       <span className="mt-1 block">Your {planTierDetails.displayName} plan includes {planTierDetails.uiLayouts} layout options.</span>
                     </label>
@@ -1204,15 +1216,15 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                       <input
                         maxLength={40}
                         value={customSlugDraft}
-                        disabled={!hasEnterpriseCustomSlug}
+                        disabled={!hasCustomSlugFeature}
                         onChange={(event) => setCustomSlugDraft(event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
-                        placeholder={hasEnterpriseCustomSlug ? 'city-soccer-league' : 'Enterprise plan required'}
+                        placeholder={hasCustomSlugFeature ? 'city-soccer-league' : 'Not included in your plan'}
                         className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#111821] px-3 text-sm text-white disabled:opacity-50"
                       />
-                      {hasEnterpriseCustomSlug ? (
+                      {hasCustomSlugFeature ? (
                         <span className="mt-1 block">Use 2–6 words separated by hyphens. {customSlugDraft && <a className="text-emerald-300 underline" href={`/o/${customSlugDraft}`} target="_blank" rel="noreferrer">Preview /o/{customSlugDraft}</a>}</span>
                       ) : (
-                        <span className="mt-1 block">Custom event URLs are included with Enterprise.</span>
+                        <span className="mt-1 block">Custom event URLs are not included in this plan.</span>
                       )}
                     </label>
                     <div className="grid gap-3 sm:grid-cols-2">

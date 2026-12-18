@@ -575,6 +575,7 @@ export default function App() {
         {currentPath === '/plans' && (
           <PlansPage
             plans={db.hostingPlans}
+            hostingFeatures={db.hostingFeatures?.length ? db.hostingFeatures : undefined}
             onHostSignUp={() => navigateToPage('/admin')}
           />
         )}

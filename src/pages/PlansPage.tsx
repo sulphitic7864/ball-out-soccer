@@ -1,16 +1,25 @@
 import React, { useState } from 'react';
 import { Check, PackageCheck, Sparkles, Trophy } from 'lucide-react';
-import type { HostingPlan } from '../types.ts';
-import { DEFAULT_HOSTING_PLANS, HOSTING_PLAN_TIER_DETAILS } from '../utils/hostingPlanTiers.ts';
+import type { HostingFeature, HostingPlan } from '../types.ts';
+import {
+  DEFAULT_HOSTING_FEATURES,
+  DEFAULT_HOSTING_PLANS,
+  HOSTING_PLAN_TIER_DETAILS,
+} from '../utils/hostingPlanTiers.ts';
 
 type BillingCycle = 'monthly' | 'season';
 
 interface PlansPageProps {
   plans: HostingPlan[];
+  hostingFeatures?: HostingFeature[];
   onHostSignUp: () => void;
 }
 
-export const PlansPage: React.FC<PlansPageProps> = ({ plans, onHostSignUp }) => {
+export const PlansPage: React.FC<PlansPageProps> = ({
+  plans,
+  hostingFeatures = DEFAULT_HOSTING_FEATURES,
+  onHostSignUp,
+}) => {
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('monthly');
   const priceField = ({
     monthly: 'monthlyPriceCad',
@@ -52,7 +61,15 @@ export const PlansPage: React.FC<PlansPageProps> = ({ plans, onHostSignUp }) => 
         {activePlans.map((plan) => {
           const defaultPlan = DEFAULT_HOSTING_PLANS.find((entry) => entry.id === plan.id);
           const price = plan[priceField] ?? defaultPlan?.[priceField] ?? null;
-          const displayName = HOSTING_PLAN_TIER_DETAILS[plan.id].displayName;
+          const displayName = plan.name;
+          const editableDetails = {
+            maxEvents: plan.maxEvents ?? HOSTING_PLAN_TIER_DETAILS[plan.id].maxEvents,
+            maxTeams: plan.maxTeams ?? HOSTING_PLAN_TIER_DETAILS[plan.id].maxTeams,
+            maxPlayers: plan.maxPlayers ?? HOSTING_PLAN_TIER_DETAILS[plan.id].maxPlayers,
+            platformFee: plan.platformFee || HOSTING_PLAN_TIER_DETAILS[plan.id].platformFee,
+            uiLayouts: plan.uiLayouts ?? HOSTING_PLAN_TIER_DETAILS[plan.id].uiLayouts,
+            annualPerk: plan.annualPerk || HOSTING_PLAN_TIER_DETAILS[plan.id].annualPerk,
+          };
           return (
             <article key={plan.id} className="flex flex-col rounded-2xl border border-white/10 bg-[#111821] p-6">
               <h2 className="font-display text-2xl font-bold text-white">{displayName}</h2>
@@ -69,28 +86,28 @@ export const PlansPage: React.FC<PlansPageProps> = ({ plans, onHostSignUp }) => 
                 <div className="flex justify-between gap-3 text-slate-300">
                   <dt>Event capacity</dt>
                   <dd className="text-right">
-                    {HOSTING_PLAN_TIER_DETAILS[plan.id].maxEvents ?? 'Unlimited'} events
+                    {editableDetails.maxEvents ?? 'Unlimited'} events
                   </dd>
                 </div>
                 <div className="flex justify-between gap-3 text-slate-300">
                   <dt>Teams / players</dt>
                   <dd className="text-right">
-                    {HOSTING_PLAN_TIER_DETAILS[plan.id].maxTeams === null
+                    {editableDetails.maxTeams === null
                       ? 'Unlimited'
-                      : `${HOSTING_PLAN_TIER_DETAILS[plan.id].maxTeams} teams / ${HOSTING_PLAN_TIER_DETAILS[plan.id].maxPlayers} players`}
+                      : `${editableDetails.maxTeams} teams / ${editableDetails.maxPlayers ?? 'Unlimited'} players`}
                   </dd>
                 </div>
                 <div className="flex justify-between gap-3 text-slate-300">
                   <dt>Platform fee</dt>
-                  <dd>{HOSTING_PLAN_TIER_DETAILS[plan.id].platformFee}</dd>
+                  <dd>{editableDetails.platformFee}</dd>
                 </div>
                 <div className="flex justify-between gap-3 text-slate-300">
                   <dt>UI layouts</dt>
-                  <dd>{HOSTING_PLAN_TIER_DETAILS[plan.id].uiLayouts}</dd>
+                  <dd>{editableDetails.uiLayouts}</dd>
                 </div>
                 <div className="flex justify-between gap-3 text-slate-300">
                   <dt>Annual perk</dt>
-                  <dd className="text-right">{HOSTING_PLAN_TIER_DETAILS[plan.id].annualPerk}</dd>
+                  <dd className="text-right">{editableDetails.annualPerk}</dd>
                 </div>
               </dl>
               <ul className="mt-6 flex-1 space-y-3 border-t border-white/10 pt-5">
@@ -149,17 +166,20 @@ export const PlansPage: React.FC<PlansPageProps> = ({ plans, onHostSignUp }) => 
             <tr>
               <th className="px-4 py-3">Feature</th>
               {activePlans.map((plan) => (
-                <th key={plan.id} className="px-4 py-3">{HOSTING_PLAN_TIER_DETAILS[plan.id].displayName}</th>
+                <th key={plan.id} className="px-4 py-3">{plan.name}</th>
               ))}
             </tr>
           </thead>
           <tbody className="divide-y divide-white/5">
-            {Array.from(new Set(activePlans.flatMap((plan) => plan.features))).map((feature) => (
-              <tr key={feature}>
-                <th className="px-4 py-3 font-medium text-slate-300">{feature}</th>
+            {hostingFeatures.map((feature) => (
+              <tr key={feature.id}>
+                <th className="px-4 py-3 font-medium text-slate-300">
+                  <span className="block text-white">{feature.title}</span>
+                  <span className="mt-1 block text-xs text-slate-400">{feature.description}</span>
+                </th>
                 {activePlans.map((plan) => (
                   <td key={plan.id} className="px-4 py-3">
-                    {plan.features.includes(feature)
+                    {feature.planIds.includes(plan.id)
                       ? <Check className="h-4 w-4 text-emerald-300" aria-label="Included" />
                       : <span className="text-slate-600">—</span>}
                   </td>

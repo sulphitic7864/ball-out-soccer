@@ -1,4 +1,5 @@
 import type { HostingLayoutId, HostingPlan } from '../types.ts';
+import type { HostingFeature } from '../types.ts';
 
 export const HOSTING_LAYOUTS: { id: HostingLayoutId; name: string }[] = [
   { id: 'classic', name: 'Classic' },
@@ -61,6 +62,12 @@ export const DEFAULT_HOSTING_PLANS: HostingPlan[] = [
     monthlyPriceCad: 49,
     perSeasonPriceCad: 150,
     perEventPriceCad: 150,
+    maxEvents: 4,
+    maxTeams: 12,
+    maxPlayers: 180,
+    platformFee: '10%',
+    uiLayouts: 2,
+    annualPerk: 'Paid gear add-ons available',
     features: [
       'Up to 4 events',
       'Up to 12 teams and 180 players',
@@ -78,6 +85,12 @@ export const DEFAULT_HOSTING_PLANS: HostingPlan[] = [
     monthlyPriceCad: 119,
     perSeasonPriceCad: 350,
     perEventPriceCad: 350,
+    maxEvents: 10,
+    maxTeams: 36,
+    maxPlayers: 600,
+    platformFee: '6%',
+    uiLayouts: 6,
+    annualPerk: 'Annual organizer gear pack',
     features: [
       'Up to 10 events',
       'Up to 36 teams and 600 players',
@@ -96,6 +109,12 @@ export const DEFAULT_HOSTING_PLANS: HostingPlan[] = [
     monthlyPriceCad: 249,
     perSeasonPriceCad: 800,
     perEventPriceCad: 800,
+    maxEvents: null,
+    maxTeams: null,
+    maxPlayers: null,
+    platformFee: 'Custom',
+    uiLayouts: 10,
+    annualPerk: 'Annual league starter pack',
     features: [
       'Unlimited events and teams',
       'Custom platform fee',
@@ -107,4 +126,16 @@ export const DEFAULT_HOSTING_PLANS: HostingPlan[] = [
     ],
     active: true,
   },
+];
+
+export const DEFAULT_HOSTING_FEATURES: HostingFeature[] = [
+  { id: 'events', title: 'Create leagues, tournaments & pickup runs', description: 'Host supported soccer, basketball, and volleyball events.', planIds: ['starter', 'league', 'club'] },
+  { id: 'registrations', title: 'Registration & rosters', description: 'Accept team, solo, and split registration workflows.', planIds: ['starter', 'league', 'club'] },
+  { id: 'schedules', title: 'Schedules & standings', description: 'Publish fixtures, scores, tables, and match details.', planIds: ['starter', 'league', 'club'] },
+  { id: 'transfer-market', title: 'Transfer market', description: 'Enable swaps, loans, subs, and open-roster requests.', planIds: ['starter', 'league', 'club'] },
+  { id: 'clubhouse', title: 'League clubhouse', description: 'Locker rooms, press voting, badges, rides, and team tools.', planIds: ['starter', 'league', 'club'] },
+  { id: 'community', title: 'Community & direct messages', description: 'Enable league and platform-wide community communication.', planIds: ['starter', 'league', 'club'] },
+  { id: 'customization', title: 'Customization studio', description: 'Colors, layouts, branding, and sponsor slots.', planIds: ['starter', 'league', 'club'] },
+  { id: 'custom-slug', title: 'Custom event URL slug', description: 'Use a branded event address such as /o/your-league.', planIds: ['club'] },
+  { id: 'open-network-sub', title: 'Open Network substitutes', description: 'Allow verified cross-league substitute requests.', planIds: ['league', 'club'] },
 ];

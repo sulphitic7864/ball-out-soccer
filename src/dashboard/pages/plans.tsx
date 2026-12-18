@@ -21,7 +21,14 @@ import type {
 import type { AdminDashboardPageScope } from '../useAdminDashboardState.tsx';
 
 export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
-  const { Save, handleSaveHostingPlans, hostingPlansDraft, savingHostingPlans, section, updateHostingPlan } = scope;
+  const {
+    handleSaveHostingPlans,
+    hostingPlansDraft,
+    hostingFeaturesDraft,
+    savingHostingPlans,
+    updateHostingPlan,
+    updateHostingFeature,
+  } = scope;
   return (
         <section className="space-y-5 rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
     <div>
@@ -87,6 +94,48 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                     </label>
                   ))}
                 </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {([
+                    ['maxEvents', 'Active events'],
+                    ['maxTeams', 'Teams'],
+                    ['maxPlayers', 'Players'],
+                    ['uiLayouts', 'UI layouts'],
+                  ] as const).map(([field, label]) => (
+                    <label key={field} className="text-xs text-slate-400">
+                      {label}
+                      <input
+                        type="number"
+                        min="0"
+                        max={field === 'uiLayouts' ? 10 : 10000}
+                        value={plan[field] ?? ''}
+                        placeholder="Unlimited"
+                        onChange={(event) => {
+                          const raw = event.target.value;
+                          updateHostingPlan(plan.id, { [field]: raw === '' ? null : Number(raw) });
+                        }}
+                        className="mt-1 w-full rounded-lg border border-white/10 bg-[#111821] px-2 py-2 text-sm text-white"
+                      />
+                    </label>
+                  ))}
+                </div>
+                <label className="block text-xs text-slate-400">
+                  Platform fee
+                  <input
+                    value={plan.platformFee || ''}
+                    maxLength={80}
+                    onChange={(event) => updateHostingPlan(plan.id, { platformFee: event.target.value })}
+                    className="mt-1 w-full rounded-lg border border-white/10 bg-[#111821] px-3 py-2 text-sm text-white"
+                  />
+                </label>
+                <label className="block text-xs text-slate-400">
+                  Annual perk
+                  <input
+                    value={plan.annualPerk || ''}
+                    maxLength={160}
+                    onChange={(event) => updateHostingPlan(plan.id, { annualPerk: event.target.value })}
+                    className="mt-1 w-full rounded-lg border border-white/10 bg-[#111821] px-3 py-2 text-sm text-white"
+                  />
+                </label>
                 <label className="block text-xs text-slate-400">
                   Features (one per line)
                   <textarea
@@ -103,6 +152,41 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
               </article>
             ))}
           </div>
+          {hostingFeaturesDraft.length > 0 && (
+            <div className="overflow-x-auto rounded-xl border border-white/10">
+              <table className="w-full min-w-[700px] text-left text-sm">
+                <thead className="bg-[#090D12] text-slate-300">
+                  <tr>
+                    <th className="px-4 py-3">Feature</th>
+                    {hostingPlansDraft.map((plan) => (
+                      <th key={plan.id} className="px-4 py-3 text-center">{plan.name}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/5">
+                  {hostingFeaturesDraft.map((feature) => (
+                    <tr key={feature.id}>
+                      <td className="px-4 py-3">
+                        <strong className="block text-white">{feature.title}</strong>
+                        <span className="mt-1 block text-xs text-slate-400">{feature.description}</span>
+                      </td>
+                      {hostingPlansDraft.map((plan) => (
+                        <td key={plan.id} className="px-4 py-3 text-center">
+                          <input
+                            type="checkbox"
+                            checked={feature.planIds.includes(plan.id)}
+                            onChange={(event) => updateHostingFeature(feature.id, plan.id, event.target.checked)}
+                            className="h-4 w-4 accent-emerald-500"
+                            aria-label={`${feature.title} included in ${plan.name}`}
+                          />
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
           <button
             type="button"
             disabled={savingHostingPlans}
