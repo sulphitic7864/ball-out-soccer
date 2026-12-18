@@ -49,6 +49,50 @@
   }
 }
 
+.league-theme {
+  color: var(--league-text, #F1F5F9);
+  background-color: var(--league-background, #090D12);
+  --league-card-radius: 1rem;
+}
+
+.league-theme [class*="bg-[#111821]"] {
+  background-color: var(--league-surface, #111821) !important;
+}
+
+.league-theme [class*="bg-[#090D12]"] {
+  background-color: var(--league-background, #090D12) !important;
+}
+
+.league-theme [class*="bg-emerald-"] {
+  background-color: var(--league-primary, #10B981) !important;
+}
+
+.league-theme [class*="text-emerald-"] {
+  color: var(--league-text-accent, #34D399) !important;
+}
+
+.league-theme [class*="border-emerald-"] {
+  border-color: var(--league-secondary, #10B981) !important;
+}
+
+.league-theme [class~="text-white"] {
+  color: var(--league-text, #F1F5F9) !important;
+}
+
+.league-theme [class*="rounded-2xl"] {
+  border-radius: var(--league-card-radius);
+}
+
+.league-theme[data-layout="spotlight"] { --league-card-radius: 1.5rem; }
+.league-theme[data-layout="compact"] { --league-card-radius: 0.75rem; }
+.league-theme[data-layout="editorial"] { --league-card-radius: 0.35rem; }
+.league-theme[data-layout="scoreboard"] { --league-card-radius: 0.5rem; }
+.league-theme[data-layout="clubhouse"] { --league-card-radius: 1.25rem; }
+.league-theme[data-layout="minimal"] { --league-card-radius: 0.625rem; }
+.league-theme[data-layout="neon"] { --league-card-radius: 1rem; }
+.league-theme[data-layout="tournament"] { --league-card-radius: 1.375rem; }
+.league-theme[data-layout="academy"] { --league-card-radius: 0.875rem; }
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }

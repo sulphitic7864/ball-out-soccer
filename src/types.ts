@@ -55,6 +55,25 @@ export interface HostingSubscription {
 export type HostOrganizationType = 'school' | 'business' | 'personal';
 export type HostSport = 'soccer' | 'basketball' | 'volleyball';
 export type HostDefaultMode = 'league' | 'tournament' | 'pickup';
+export type HostingLayoutId =
+  | 'classic'
+  | 'spotlight'
+  | 'compact'
+  | 'editorial'
+  | 'scoreboard'
+  | 'clubhouse'
+  | 'minimal'
+  | 'neon'
+  | 'tournament'
+  | 'academy';
+
+export interface LeagueTheme {
+  primary: string;
+  secondary: string;
+  background: string;
+  surface: string;
+  textAccent: string;
+}
 
 export interface HostSetupProfile {
   userId: string;
@@ -126,6 +145,12 @@ export interface League {
   blockSubRequestsDuringPlayoffs?: boolean;
   inviteCodeHash?: string;
   primaryColor?: string;
+  theme?: LeagueTheme;
+  layoutId?: HostingLayoutId;
+  customSlug?: string;
+  sponsorName?: string;
+  sponsorUrl?: string;
+  sponsorImageUrl?: string;
   logoUrl?: string;
   name: string;
   city: string;

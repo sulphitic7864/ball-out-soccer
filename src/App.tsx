@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import type { LeagueDatabase } from './types.ts';
 import { TopBar, MobileBottomBar, type AppTab } from './components/TopBar.tsx';
 import { LeagueDirectory } from './pages/LeagueDirectory.tsx';
@@ -83,6 +83,7 @@ export default function App() {
   const [selectedLeagueType, setSelectedLeagueType] = useState(initialRoute.leagueType);
   const [activeAdminSection, setActiveAdminSection] = useState<AdminSection>(initialRoute.adminSection);
   const [currentPath, setCurrentPath] = useState(window.location.pathname);
+  const organizerSlug = /^\/o\/([^/]+)$/i.exec(currentPath)?.[1]?.toLowerCase();
   const [communitySection, setCommunitySection] = useState<CommunitySection>('chat');
   const [marketSubTab, setMarketSubTab] = useState<
     'board' | 'requests' | 'subs' | 'deals' | 'roster'
@@ -451,6 +452,10 @@ export default function App() {
     );
   }
 
+  const themedLeague =
+    db.leagues.find((league) => league.id === selectedLeagueId) ||
+    (organizerSlug ? db.leagues.find((league) => league.customSlug?.toLowerCase() === organizerSlug) : undefined);
+
   return (
     <div className="min-h-screen bg-[#090D12] text-slate-100 flex flex-col">
       {activeTab !== 'admin' && (
@@ -543,7 +548,18 @@ export default function App() {
         </section>
       )}
 
-      <main className="flex-1">
+      <main
+        className="league-theme flex-1"
+        data-layout={themedLeague?.layoutId || 'classic'}
+        style={{
+          '--league-primary': themedLeague?.theme?.primary || themedLeague?.primaryColor || db.brand.primaryColor,
+          '--league-secondary': themedLeague?.theme?.secondary || db.brand.accentColor,
+          '--league-background': themedLeague?.theme?.background || '#090D12',
+          '--league-surface': themedLeague?.theme?.surface || '#111821',
+          '--league-text-accent': themedLeague?.theme?.textAccent || '#34D399',
+          '--league-text': themedLeague?.theme?.textAccent || '#F1F5F9',
+        } as CSSProperties}
+      >
         {currentPath === '/what-are-we' && (
           <WhatAreWePage
             onBrowseLeagues={() => navigateToLeagueType('All')}
@@ -603,6 +619,7 @@ export default function App() {
             onOpenAccount={() => navigateToTab('account')}
             onDatabaseUpdate={handleDatabaseUpdate}
             onUnlockPrivateLeague={unlockPrivateLeague}
+            organizerSlug={organizerSlug}
           />
         )}
 

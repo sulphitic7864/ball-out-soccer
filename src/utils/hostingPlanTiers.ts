@@ -1,4 +1,17 @@
-import type { HostingPlan } from '../types.ts';
+import type { HostingLayoutId, HostingPlan } from '../types.ts';
+
+export const HOSTING_LAYOUTS: { id: HostingLayoutId; name: string }[] = [
+  { id: 'classic', name: 'Classic' },
+  { id: 'spotlight', name: 'Spotlight' },
+  { id: 'compact', name: 'Compact' },
+  { id: 'editorial', name: 'Editorial' },
+  { id: 'scoreboard', name: 'Scoreboard' },
+  { id: 'clubhouse', name: 'Clubhouse' },
+  { id: 'minimal', name: 'Minimal' },
+  { id: 'neon', name: 'Neon' },
+  { id: 'tournament', name: 'Tournament' },
+  { id: 'academy', name: 'Academy' },
+];
 
 export interface HostingPlanTierDetails {
   displayName: string;

@@ -51,6 +51,7 @@ import {
   isPickupTournamentFormat,
   MATCH_OF_NIGHT_HYPE_THRESHOLD,
 } from './src/utils/leagueHelpers.ts';
+import { HOSTING_LAYOUTS, HOSTING_PLAN_TIER_DETAILS } from './src/utils/hostingPlanTiers.ts';
 import { DEFAULT_HOSTING_PLANS } from './src/utils/hostingPlanTiers.ts';
 
 dotenv.config({ path: '.env.local' });
@@ -1194,6 +1195,107 @@ export async function createApp() {
       );
       return hasSubscription || hasPass || hasGracePeriod;
     })();
+  const hostingPlanForUser = (userId: string): HostingPlan['id'] => {
+    const subscriptions = db.hostingSubscriptions
+      .filter(
+        (subscription) =>
+          subscription.userId === userId && subscription.status !== 'cancelled'
+      )
+      .sort((left, right) => {
+        const leftEnd = Date.parse(left.currentPeriodEnd || left.expiresAt || '') || 0;
+        const rightEnd = Date.parse(right.currentPeriodEnd || right.expiresAt || '') || 0;
+        return rightEnd - leftEnd;
+      });
+    const now = Date.now();
+    const activeSubscription = subscriptions.find((subscription) => {
+      if (subscription.status !== 'active') return false;
+      const end = Date.parse(subscription.expiresAt || subscription.currentPeriodEnd || '');
+      return !Number.isFinite(end) || end > now;
+    });
+    if (activeSubscription) return activeSubscription.planId;
+    const profile = db.hostProfiles.find((entry) => entry.userId === userId);
+    if (profile?.gracePeriodEndsAt && Date.parse(profile.gracePeriodEndsAt) > now) {
+      return subscriptions.find((subscription) => subscription.status === 'active' || subscription.status === 'past_due')
+        ?.planId || 'starter';
+    }
+    return 'starter';
+  };
+  const hostCapacityUsage = (userId: string) => {
+    const hostLeagues = db.leagues.filter(
+      (league) => league.ownerUserId === userId && league.status !== 'COMPLETED'
+    );
+    const hostLeagueIds = new Set(hostLeagues.map((league) => league.id));
+    const hostTeams = db.teams.filter(
+      (team) =>
+        hostLeagueIds.has(team.leagueId) &&
+        !team.registrationUnavailable &&
+        !team.registrationCancelledAt
+    );
+    const hostTeamIds = new Set(hostTeams.map((team) => team.id));
+    const hostPlayers = db.players.filter(
+      (player) =>
+        hostLeagueIds.has(player.leagueId) &&
+        hostTeamIds.has(player.teamId) &&
+        !player.registrationCancelledAt
+    );
+    const activePlayerMemberships = new Set(
+      hostPlayers
+        .map((player) => `${player.leagueId}:${player.email.trim().toLowerCase()}`)
+        .filter((key) => !key.endsWith(':'))
+    );
+    const reservedInviteEmails = new Set(
+      db.teamInvites
+        .filter(
+          (invite) =>
+            hostLeagueIds.has(invite.leagueId) &&
+            hostTeamIds.has(invite.teamId) &&
+            (invite.status === 'Pending' || invite.status === 'Payment Pending') &&
+            (!invite.invitedEmail ||
+              !activePlayerMemberships.has(`${invite.leagueId}:${invite.invitedEmail.trim().toLowerCase()}`))
+        )
+        .map((invite) => `${invite.leagueId}:${invite.invitedEmail?.trim().toLowerCase() || invite.id}`)
+    );
+    for (const invite of db.freeAgentInvites) {
+      if (
+        hostLeagueIds.has(invite.leagueId) &&
+        invite.status === 'Pending' &&
+        (!invite.friendEmail ||
+          !activePlayerMemberships.has(`${invite.leagueId}:${invite.friendEmail.trim().toLowerCase()}`))
+      ) {
+        reservedInviteEmails.add(`${invite.leagueId}:${invite.friendEmail?.trim().toLowerCase() || invite.id}`);
+      }
+    }
+    return {
+      events: hostLeagues.length,
+      teams: hostTeams.length,
+      players: hostPlayers.length + reservedInviteEmails.size,
+    };
+  };
+  const hostCapacityLimit = (
+    userId: string,
+    resource: 'events' | 'teams' | 'players'
+  ): number | null => HOSTING_PLAN_TIER_DETAILS[hostingPlanForUser(userId)][
+    resource === 'events' ? 'maxEvents' : resource === 'teams' ? 'maxTeams' : 'maxPlayers'
+  ];
+  const hostCapacityErrorForAddition = (
+    userId: string,
+    addition: ReturnType<typeof hostCapacityUsage>,
+    usage = hostCapacityUsage(userId)
+  ): string | undefined => {
+    const limits = {
+      events: hostCapacityLimit(userId, 'events'),
+      teams: hostCapacityLimit(userId, 'teams'),
+      players: hostCapacityLimit(userId, 'players'),
+    };
+    for (const resource of ['events', 'teams', 'players'] as const) {
+      const limit = limits[resource];
+      if (limit !== null && usage[resource] + addition[resource] > limit) {
+        const label = resource === 'events' ? 'events' : resource;
+        return `Your hosting plan allows up to ${limit} active ${label}. Upgrade your plan to add more.`;
+      }
+    }
+    return undefined;
+  };
   const canManageLeague = (identity: AuthIdentity, leagueId: string): boolean =>
     identity.role === 'admin' ||
     (identity.role === 'host-admin' &&
@@ -2993,6 +3095,7 @@ export async function createApp() {
       let client: PoolConnection | undefined;
       let transactionOpen = false;
       let released = false;
+      let capacityBaselines = new Map<string, ReturnType<typeof hostCapacityUsage>>();
       const finishTransaction = async (commit: boolean) => {
         if (!client || released) return;
         try {
@@ -3116,6 +3219,18 @@ export async function createApp() {
           return res.status(404).json({ error: 'Competition not found or invite access is required.' });
         }
 
+        if (identity?.role !== 'admin') {
+          const capacityOwners = new Set<string>();
+          for (const leagueId of requestLeagueIds(req)) {
+            const ownerUserId = db.leagues.find((league) => league.id === leagueId)?.ownerUserId;
+            if (ownerUserId) capacityOwners.add(ownerUserId);
+          }
+          if (identity?.role === 'host-admin') capacityOwners.add(identity.userId);
+          capacityBaselines = new Map(
+            Array.from(capacityOwners, (userId) => [userId, hostCapacityUsage(userId)])
+          );
+        }
+
         const sendJson = res.json.bind(res);
         let responseStarted = false;
         res.once('finish', () => {
@@ -3134,6 +3249,24 @@ export async function createApp() {
           if (responseStarted) return res;
           responseStarted = true;
           void (async () => {
+            if (res.statusCode < 400) {
+              for (const [userId, before] of capacityBaselines) {
+                const after = hostCapacityUsage(userId);
+                const addition = {
+                  events: Math.max(0, after.events - before.events),
+                  teams: Math.max(0, after.teams - before.teams),
+                  players: Math.max(0, after.players - before.players),
+                };
+                const capacityError = hostCapacityErrorForAddition(userId, addition, before);
+                if (capacityError) {
+                  await finishTransaction(false);
+                  mariaDbWritePending = false;
+                  res.status(409);
+                  sendJson({ error: capacityError });
+                  return;
+                }
+              }
+            }
             if (
               identity?.role === 'host-admin' &&
               res.statusCode < 400 &&
@@ -3536,6 +3669,14 @@ export async function createApp() {
         simulatedTeam.customFemaleCap = 7;
         simulatedTeam.autoFlippedCoEd = true;
       }
+    }
+    if (league.ownerUserId) {
+      const capacityError = hostCapacityErrorForAddition(league.ownerUserId, {
+        events: 0,
+        teams: 0,
+        players: normalizedRows.length,
+      });
+      if (capacityError) return res.status(409).json({ error: capacityError });
     }
 
     const now = new Date().toISOString();
@@ -4848,6 +4989,14 @@ export async function createApp() {
     if (!evaluation.allowed) {
       return res.status(409).json({ error: evaluation.reason });
     }
+    if (league.ownerUserId) {
+      const capacityError = hostCapacityErrorForAddition(league.ownerUserId, {
+        events: 0,
+        teams: 0,
+        players: 1,
+      });
+      if (capacityError) return res.status(409).json({ error: capacityError });
+    }
 
     const nowIso = new Date().toISOString();
     const player: Player = {
@@ -4956,6 +5105,14 @@ export async function createApp() {
     const teamLimit = Math.max(0, Math.floor(Number(league.maxTeams) || 0));
     if (teamCapacityCount(league.id) >= teamLimit) {
       return res.status(409).json({ error: 'This league has reached its team capacity.' });
+    }
+    if (league.ownerUserId) {
+      const capacityError = hostCapacityErrorForAddition(league.ownerUserId, {
+        events: 0,
+        teams: 1,
+        players: 1,
+      });
+      if (capacityError) return res.status(409).json({ error: capacityError });
     }
 
     const eligibility = checkDivisionGenderEligibility(league.division, gender);
@@ -6398,6 +6555,42 @@ export async function createApp() {
     if (body.primaryColor !== undefined && !/^#[0-9a-f]{6}$/i.test(body.primaryColor)) {
       return res.status(400).json({ error: 'Enter a valid six-digit hex color for the league theme.' });
     }
+    if (
+      body.theme !== undefined &&
+      (!body.theme ||
+        ![body.theme.primary, body.theme.secondary, body.theme.background, body.theme.surface, body.theme.textAccent]
+          .every((color) => typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color)))
+    ) {
+      return res.status(400).json({ error: 'All five theme colors must be valid six-digit hex colors.' });
+    }
+    if (body.layoutId !== undefined && !HOSTING_LAYOUTS.some((layout) => layout.id === body.layoutId)) {
+      return res.status(400).json({ error: 'Choose a valid competition layout.' });
+    }
+    if (body.customSlug !== undefined && body.customSlug !== '') {
+      const customSlug = typeof body.customSlug === 'string' ? body.customSlug.trim().toLowerCase() : '';
+      if (!/^[a-z0-9]+(?:-[a-z0-9]+){1,5}$/.test(customSlug) || customSlug.length > 40) {
+        return res.status(400).json({ error: 'Custom URL slugs must use 2–6 lowercase words separated by hyphens.' });
+      }
+      if (db.leagues.some((league) => league.customSlug?.toLowerCase() === customSlug)) {
+        return res.status(409).json({ error: 'That custom URL slug is already in use.' });
+      }
+    }
+    for (const [label, value, isImage] of [
+      ['Sponsor URL', body.sponsorUrl, false],
+      ['Sponsor image URL', body.sponsorImageUrl, true],
+    ] as const) {
+      if (
+        value !== undefined &&
+        (typeof value !== 'string' ||
+          value.trim().length > 2048 ||
+          (isImage ? !isValidLeagueImageUrl(value) : value.trim() !== '' && !isValidPublicHttpUrl(value)))
+      ) {
+        return res.status(400).json({ error: `Enter a valid ${label}.` });
+      }
+    }
+    if (body.sponsorName !== undefined && (typeof body.sponsorName !== 'string' || body.sponsorName.trim().length > 100)) {
+      return res.status(400).json({ error: 'Sponsor names must be 100 characters or fewer.' });
+    }
     if (body.sport !== undefined && !['soccer', 'basketball', 'volleyball'].includes(body.sport)) {
       return res.status(400).json({ error: 'Choose Soccer, Basketball, or Volleyball as the sport.' });
     }
@@ -6410,6 +6603,30 @@ export async function createApp() {
     const ownerUserId = identity.role === 'host-admin'
       ? identity.userId
       : await findHostUserId(hostEmail);
+    if (
+      typeof body.customSlug === 'string' &&
+      body.customSlug.trim() !== '' &&
+      identity.role === 'host-admin' &&
+      hostingPlanForUser(ownerUserId || identity.userId) !== 'club'
+    ) {
+      return res.status(403).json({ error: 'Custom event URLs are available on the Enterprise plan.' });
+    }
+    if (
+      body.layoutId !== undefined &&
+      identity.role === 'host-admin' &&
+      HOSTING_LAYOUTS.findIndex((layout) => layout.id === body.layoutId) >=
+        HOSTING_PLAN_TIER_DETAILS[hostingPlanForUser(ownerUserId || identity.userId)].uiLayouts
+    ) {
+      return res.status(403).json({ error: 'Upgrade your hosting plan to access this layout.' });
+    }
+    if (ownerUserId) {
+      const capacityError = hostCapacityErrorForAddition(ownerUserId, {
+        events: 1,
+        teams: 0,
+        players: 0,
+      });
+      if (capacityError) return res.status(409).json({ error: capacityError });
+    }
     if (
       hostSocialUrl.length > 2048 ||
       (!managedByBallOut && hostSocialUrl !== '' && !isValidPublicHttpUrl(hostSocialUrl))
@@ -6611,7 +6828,13 @@ export async function createApp() {
       allowPublicFreeAgentApplications: Boolean(body.allowPublicFreeAgentApplications),
       allowCrossLeagueSubs: Boolean(body.allowCrossLeagueSubs),
       blockSubRequestsDuringPlayoffs: body.blockSubRequestsDuringPlayoffs !== false,
-      primaryColor: body.primaryColor || undefined,
+      primaryColor: body.theme?.primary || body.primaryColor || undefined,
+      theme: body.theme,
+      layoutId: body.layoutId || 'classic',
+      customSlug: typeof body.customSlug === 'string' ? body.customSlug.trim().toLowerCase() || undefined : undefined,
+      sponsorName: typeof body.sponsorName === 'string' ? body.sponsorName.trim() || undefined : undefined,
+      sponsorUrl: typeof body.sponsorUrl === 'string' ? body.sponsorUrl.trim() || undefined : undefined,
+      sponsorImageUrl: typeof body.sponsorImageUrl === 'string' ? body.sponsorImageUrl.trim() || undefined : undefined,
       logoUrl: body.logoUrl || undefined,
       name: body.name.trim(),
       city: cityName,
@@ -6724,6 +6947,53 @@ export async function createApp() {
     }
     if (body.primaryColor !== undefined && !/^#[0-9a-f]{6}$/i.test(body.primaryColor)) {
       return res.status(400).json({ error: 'Enter a valid six-digit hex color for the league theme.' });
+    }
+    if (
+      body.theme !== undefined &&
+      (!body.theme ||
+        ![body.theme.primary, body.theme.secondary, body.theme.background, body.theme.surface, body.theme.textAccent]
+          .every((color) => typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color)))
+    ) {
+      return res.status(400).json({ error: 'All five theme colors must be valid six-digit hex colors.' });
+    }
+    if (body.layoutId !== undefined && !HOSTING_LAYOUTS.some((layout) => layout.id === body.layoutId)) {
+      return res.status(400).json({ error: 'Choose a valid competition layout.' });
+    }
+    if (
+      body.layoutId !== undefined &&
+      identity.role === 'host-admin' &&
+      HOSTING_LAYOUTS.findIndex((layout) => layout.id === body.layoutId) >=
+        HOSTING_PLAN_TIER_DETAILS[hostingPlanForUser(identity.userId)].uiLayouts
+    ) {
+      return res.status(403).json({ error: 'Upgrade your hosting plan to access this layout.' });
+    }
+    if (body.customSlug !== undefined && body.customSlug !== '') {
+      const customSlug = typeof body.customSlug === 'string' ? body.customSlug.trim().toLowerCase() : '';
+      if (!/^[a-z0-9]+(?:-[a-z0-9]+){1,5}$/.test(customSlug) || customSlug.length > 40) {
+        return res.status(400).json({ error: 'Custom URL slugs must use 2–6 lowercase words separated by hyphens.' });
+      }
+      if (db.leagues.some((entry) => entry.id !== league.id && entry.customSlug?.toLowerCase() === customSlug)) {
+        return res.status(409).json({ error: 'That custom URL slug is already in use.' });
+      }
+      if (identity.role === 'host-admin' && hostingPlanForUser(identity.userId) !== 'club') {
+        return res.status(403).json({ error: 'Custom event URLs are available on the Enterprise plan.' });
+      }
+    }
+    for (const [label, value, isImage] of [
+      ['Sponsor URL', body.sponsorUrl, false],
+      ['Sponsor image URL', body.sponsorImageUrl, true],
+    ] as const) {
+      if (
+        value !== undefined &&
+        (typeof value !== 'string' ||
+          value.trim().length > 2048 ||
+          (isImage ? !isValidLeagueImageUrl(value) : value.trim() !== '' && !isValidPublicHttpUrl(value)))
+      ) {
+        return res.status(400).json({ error: `Enter a valid ${label}.` });
+      }
+    }
+    if (body.sponsorName !== undefined && (typeof body.sponsorName !== 'string' || body.sponsorName.trim().length > 100)) {
+      return res.status(400).json({ error: 'Sponsor names must be 100 characters or fewer.' });
     }
     if (
       body.imageUrl !== undefined &&
@@ -8070,6 +8340,14 @@ export async function createApp() {
         canJoinWaitlist: true,
       });
     }
+    if (league.ownerUserId) {
+      const capacityError = hostCapacityErrorForAddition(league.ownerUserId, {
+        events: 0,
+        teams: 1,
+        players: 1 + normalizedInvites.length,
+      });
+      if (capacityError) return res.status(409).json({ error: capacityError });
+    }
 
     let discount = 0;
     if (promoCode?.trim()) {
@@ -8483,6 +8761,14 @@ export async function createApp() {
         error: 'All remaining team-fee shares are already assigned to pending players or invitations.',
       });
     }
+    if (league.ownerUserId) {
+      const capacityError = hostCapacityErrorForAddition(league.ownerUserId, {
+        events: 0,
+        teams: 0,
+        players: 1,
+      });
+      if (capacityError) return res.status(409).json({ error: capacityError });
+    }
 
     if (expectedShare > 0) {
       const paymentClient = requireStripe(res);
@@ -8724,6 +9010,14 @@ export async function createApp() {
     });
 
     const isNewHouseTeam = !houseTeam;
+    if (league.ownerUserId) {
+      const capacityError = hostCapacityErrorForAddition(league.ownerUserId, {
+        events: 0,
+        teams: isNewHouseTeam ? 1 : 0,
+        players: 1 + (inviteFriend ? 1 : 0),
+      });
+      if (capacityError) return res.status(409).json({ error: capacityError });
+    }
     const nowIso = new Date().toISOString();
     if (!houseTeam) {
       const tid = uid('tm');
@@ -11560,7 +11854,8 @@ export async function createApp() {
       category,
       subject,
       status: 'open',
-      escalatedToPlatform: false,
+      escalatedToPlatform:
+        identity.role === 'host-admin' && isHost && req.body?.escalateToPlatform === true,
       createdAt: now,
       updatedAt: now,
       messages: [{

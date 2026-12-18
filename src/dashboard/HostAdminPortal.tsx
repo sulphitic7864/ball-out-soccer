@@ -7,6 +7,8 @@ import type {
   HostSetupProfile,
   HostSport,
   HostingPlan,
+  HostingLayoutId,
+  LeagueTheme,
   League,
   LeagueDatabase,
   Player,
@@ -14,7 +16,11 @@ import type {
 } from '../types.ts';
 import { computeStandings } from '../utils/leagueHelpers.ts';
 import { notifyToastFromMessage } from '../utils/toastNotifications.ts';
-import { DEFAULT_HOSTING_PLANS, HOSTING_PLAN_TIER_DETAILS } from '../utils/hostingPlanTiers.ts';
+import {
+  DEFAULT_HOSTING_PLANS,
+  HOSTING_LAYOUTS,
+  HOSTING_PLAN_TIER_DETAILS,
+} from '../utils/hostingPlanTiers.ts';
 import { SupportDeskPanel } from '../components/SupportDeskPanel.tsx';
 
 interface HostAdminPortalProps {
@@ -115,6 +121,18 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
   const setupComplete = Boolean(hostProfile?.setupCompletedAt);
   const maxAccessEndsAt = dateInputMonthsFromNow(4);
   const hostedLeagues = db.leagues.filter((league) => league.ownerUserId === auth.userId);
+  const activeHostedLeagues = hostedLeagues.filter((league) => league.status !== 'COMPLETED');
+  const activeHostedLeagueIds = new Set(activeHostedLeagues.map((league) => league.id));
+  const activeHostedTeams = db.teams.filter(
+    (team) => activeHostedLeagueIds.has(team.leagueId) && !team.registrationUnavailable && !team.registrationCancelledAt
+  );
+  const activeHostedTeamIds = new Set(activeHostedTeams.map((team) => team.id));
+  const activeHostedPlayers = db.players.filter(
+    (player) =>
+      activeHostedLeagueIds.has(player.leagueId) &&
+      activeHostedTeamIds.has(player.teamId) &&
+      !player.registrationCancelledAt
+  );
   const [selectedLeagueId, setSelectedLeagueId] = useState(hostedLeagues[0]?.id || '');
   const [selectedPlanId, setSelectedPlanId] = useState<HostingPlan['id']>(
     db.hostingPlans.find((plan) => plan.active)?.id || 'starter'
@@ -159,7 +177,19 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
   const [publicApplicationsDraft, setPublicApplicationsDraft] = useState(false);
   const [allowCrossLeagueSubsDraft, setAllowCrossLeagueSubsDraft] = useState(false);
   const [blockPlayoffSubsDraft, setBlockPlayoffSubsDraft] = useState(true);
-  const [primaryColorDraft, setPrimaryColorDraft] = useState('#10B981');
+  const [themeDraft, setThemeDraft] = useState<LeagueTheme>({
+    primary: '#10B981',
+    secondary: '#059669',
+    background: '#090D12',
+    surface: '#111821',
+    textAccent: '#34D399',
+  });
+  const [layoutDraft, setLayoutDraft] = useState<HostingLayoutId>('classic');
+  const [customSlugDraft, setCustomSlugDraft] = useState('');
+  const [sponsorNameDraft, setSponsorNameDraft] = useState('');
+  const [sponsorUrlDraft, setSponsorUrlDraft] = useState('');
+  const [sponsorImageUrlDraft, setSponsorImageUrlDraft] = useState('');
+  const [addonRequestDraft, setAddonRequestDraft] = useState('sponsor-slot');
   const [setupCodeDraft, setSetupCodeDraft] = useState(
     hostProfile?.setupCode || String(Math.floor(100000 + Math.random() * 900000))
   );
@@ -178,7 +208,7 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
   const [logoUrlDraft, setLogoUrlDraft] = useState(hostProfile?.logoUrl || '');
 
   const activeSubscription = db.hostingSubscriptions.find((subscription) => {
-    if (subscription.status !== 'active') return false;
+    if (subscription.userId !== auth.userId || subscription.status !== 'active') return false;
     const expiresAt = subscription.expiresAt || subscription.currentPeriodEnd;
     return !expiresAt || Date.parse(expiresAt) > Date.now();
   });
@@ -195,6 +225,10 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
   );
   const hostingAccessActive =
     hostProfile?.status !== 'paused' && Boolean(activeSubscription || activePass || gracePeriodActive);
+  const activePlanId: HostingPlan['id'] = activeSubscription?.planId || 'starter';
+  const planTierDetails = HOSTING_PLAN_TIER_DETAILS[activePlanId];
+  const availableLayouts = HOSTING_LAYOUTS.slice(0, planTierDetails.uiLayouts);
+  const hasEnterpriseCustomSlug = activePlanId === 'club';
   const activeLeague = hostedLeagues.find((league) => league.id === selectedLeagueId);
   const competitionStructure =
     activeLeague?.competitionStructure ??
@@ -349,7 +383,18 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
     setPublicApplicationsDraft(Boolean(activeLeague.allowPublicFreeAgentApplications));
     setAllowCrossLeagueSubsDraft(Boolean(activeLeague.allowCrossLeagueSubs));
     setBlockPlayoffSubsDraft(activeLeague.blockSubRequestsDuringPlayoffs !== false);
-    setPrimaryColorDraft(activeLeague.primaryColor || '#10B981');
+    setThemeDraft(activeLeague.theme || {
+      primary: activeLeague.primaryColor || '#10B981',
+      secondary: '#059669',
+      background: '#090D12',
+      surface: '#111821',
+      textAccent: '#34D399',
+    });
+    setLayoutDraft(activeLeague.layoutId || 'classic');
+    setCustomSlugDraft(activeLeague.customSlug || '');
+    setSponsorNameDraft(activeLeague.sponsorName || '');
+    setSponsorUrlDraft(activeLeague.sponsorUrl || '');
+    setSponsorImageUrlDraft(activeLeague.sponsorImageUrl || '');
     setSelectedTeamId((current) =>
       leagueTeams.some((team) => team.id === current) ? current : leagueTeams[0]?.id || ''
     );
@@ -528,11 +573,45 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
           visibilityDraft === 'private' && publicApplicationsDraft,
         allowCrossLeagueSubs: allowCrossLeagueSubsDraft,
         blockSubRequestsDuringPlayoffs: blockPlayoffSubsDraft,
-        primaryColor: primaryColorDraft,
+        primaryColor: themeDraft.primary,
+        theme: themeDraft,
+        layoutId: layoutDraft,
+        customSlug: customSlugDraft.trim().toLowerCase(),
+        sponsorName: sponsorNameDraft.trim(),
+        sponsorUrl: sponsorUrlDraft.trim(),
+        sponsorImageUrl: sponsorImageUrlDraft.trim(),
       }, 'PATCH');
-      setFeedback('Competition visibility and theme saved.');
+      setFeedback('Competition settings, theme, layout, and sponsor details saved.');
     } catch (error) {
       setFeedback(error instanceof Error ? error.message : 'Could not save competition settings.');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleRequestAddonQuote = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!activeLeague) return;
+    setBusyAction('addon-quote');
+    setFeedback('');
+    try {
+      const requestLabels: Record<string, string> = {
+        'sponsor-slot': 'Sponsor placement quote',
+        'gear-bundle': 'Sport-specific gear bundle quote',
+        'organizer-gear': 'Annual organizer gear pack fulfillment',
+        'league-starter-pack': 'Annual league starter pack fulfillment',
+      };
+      const subject = requestLabels[addonRequestDraft] || 'Host add-on inquiry';
+      await makeRequest('/api/support/tickets', {
+        leagueId: activeLeague.id,
+        category: 'other',
+        subject,
+        text: `Host add-on request for ${activeLeague.name}: ${subject}. Please follow up with the available options and any applicable pricing.`,
+        escalateToPlatform: true,
+      });
+      setFeedback('Request sent to platform support. You can follow its status in your host support inbox.');
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : 'Could not send this request.');
     } finally {
       setBusyAction('');
     }
@@ -682,6 +761,8 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
 
   const formatPrice = (price: number | null) =>
     price === null ? 'Not configured' : `$${price.toFixed(2)} CAD`;
+  const capacityDisplay = (count: number, limit: number | null) =>
+    `${count} / ${limit === null ? 'Unlimited' : limit}`;
 
   return (
     <main className="mx-auto w-full max-w-6xl flex-1 space-y-7 px-4 py-10 sm:px-6">
@@ -719,6 +800,27 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
           </div>
         </div>
       </section>
+
+      {setupComplete && (
+        <section className="rounded-2xl border border-white/10 bg-[#111821] p-5">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="font-display text-xl font-bold text-white">{planTierDetails.displayName} capacity</h2>
+            <span className="text-xs text-slate-400">Completed events are excluded from active-event limits.</span>
+          </div>
+          <div className="mt-4 grid gap-3 sm:grid-cols-3">
+            {[
+              ['Active events', capacityDisplay(activeHostedLeagues.length, planTierDetails.maxEvents)],
+              ['Teams', capacityDisplay(activeHostedTeams.length, planTierDetails.maxTeams)],
+              ['Registered players', capacityDisplay(activeHostedPlayers.length, planTierDetails.maxPlayers)],
+            ].map(([label, value]) => (
+              <div key={label} className="rounded-xl border border-white/10 bg-[#090D12] p-3">
+                <span className="block text-xs text-slate-400">{label}</span>
+                <strong className="mt-1 block text-lg text-white">{value}</strong>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {!setupComplete ? (
         <form onSubmit={handleSaveSetup} className="space-y-5 rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
@@ -1066,9 +1168,65 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                         <option value="private">Private / invite required</option>
                       </select>
                     </label>
-                    <label className="text-xs text-slate-400">League color
-                      <input type="color" value={primaryColorDraft} onChange={(event) => setPrimaryColorDraft(event.target.value)} className="mt-1 h-10 w-full rounded-lg border border-white/10 bg-[#090D12] p-1" />
+                  </div>
+                  <div className="space-y-3 rounded-xl border border-white/10 bg-[#090D12] p-3">
+                    <div>
+                      <h4 className="text-sm font-semibold text-white">Customization studio</h4>
+                      <p className="mt-1 text-xs text-slate-400">
+                        Choose a layout and five colors. These theme settings are applied to player-facing pages.
+                      </p>
+                    </div>
+                    <label className="block text-xs text-slate-400">Player-facing layout
+                      <select value={layoutDraft} onChange={(event) => setLayoutDraft(event.target.value as HostingLayoutId)} className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#111821] px-3 text-sm text-white">
+                        {availableLayouts.map((layout) => <option key={layout.id} value={layout.id}>{layout.name}</option>)}
+                      </select>
+                      <span className="mt-1 block">Your {planTierDetails.displayName} plan includes {planTierDetails.uiLayouts} layout options.</span>
                     </label>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {([
+                        ['primary', 'Primary'],
+                        ['secondary', 'Secondary'],
+                        ['background', 'Background'],
+                        ['surface', 'Surface / card'],
+                        ['textAccent', 'Text / accent'],
+                      ] as const).map(([key, label]) => (
+                        <label key={key} className="text-xs text-slate-400">{label}
+                          <input
+                            type="color"
+                            value={themeDraft[key]}
+                            onChange={(event) => setThemeDraft((current) => ({ ...current, [key]: event.target.value }))}
+                            className="mt-1 h-10 w-full rounded-lg border border-white/10 bg-[#111821] p-1"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                    <label className="block text-xs text-slate-400">Custom event URL slug
+                      <input
+                        maxLength={40}
+                        value={customSlugDraft}
+                        disabled={!hasEnterpriseCustomSlug}
+                        onChange={(event) => setCustomSlugDraft(event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
+                        placeholder={hasEnterpriseCustomSlug ? 'city-soccer-league' : 'Enterprise plan required'}
+                        className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#111821] px-3 text-sm text-white disabled:opacity-50"
+                      />
+                      {hasEnterpriseCustomSlug ? (
+                        <span className="mt-1 block">Use 2–6 words separated by hyphens. {customSlugDraft && <a className="text-emerald-300 underline" href={`/o/${customSlugDraft}`} target="_blank" rel="noreferrer">Preview /o/{customSlugDraft}</a>}</span>
+                      ) : (
+                        <span className="mt-1 block">Custom event URLs are included with Enterprise.</span>
+                      )}
+                    </label>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="text-xs text-slate-400">Sponsor name
+                        <input maxLength={100} value={sponsorNameDraft} onChange={(event) => setSponsorNameDraft(event.target.value)} className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#111821] px-3 text-sm text-white" />
+                      </label>
+                      <label className="text-xs text-slate-400">Sponsor website
+                        <input type="url" maxLength={2048} value={sponsorUrlDraft} onChange={(event) => setSponsorUrlDraft(event.target.value)} placeholder="https://" className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#111821] px-3 text-sm text-white" />
+                      </label>
+                      <label className="text-xs text-slate-400 sm:col-span-2">Sponsor logo URL (optional)
+                        <input type="url" maxLength={2048} value={sponsorImageUrlDraft} onChange={(event) => setSponsorImageUrlDraft(event.target.value)} placeholder="https://" className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#111821] px-3 text-sm text-white" />
+                      </label>
+                    </div>
+                    <p className="text-xs text-slate-400">Sponsor placements are quote-only. Submit an inquiry below before activating a paid placement.</p>
                   </div>
                   <div className="space-y-3 rounded-xl border border-white/10 bg-[#090D12] p-3">
                     <label className="flex items-start gap-2 text-xs text-slate-300">
@@ -1095,6 +1253,21 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                     <button type="button" disabled={busyAction === 'invite-code'} onClick={() => void handleGenerateInviteCode()} className="min-h-10 rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Generate invite code</button>
                   </div>
                   {inviteCode && <p className="text-sm text-amber-200">Invite code: <strong className="font-mono tracking-widest">{inviteCode}</strong></p>}
+                  <form onSubmit={(event) => void handleRequestAddonQuote(event)} className="space-y-3 rounded-xl border border-emerald-400/20 bg-emerald-500/5 p-3">
+                    <div>
+                      <h4 className="text-sm font-semibold text-white">Add-ons &amp; included gear</h4>
+                      <p className="mt-1 text-xs text-slate-400">Requests go to platform support for a quote or manual benefit fulfillment; no checkout or price is assumed.</p>
+                    </div>
+                    <select value={addonRequestDraft} onChange={(event) => setAddonRequestDraft(event.target.value)} className="min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white">
+                      <option value="sponsor-slot">Sponsor placement quote</option>
+                      <option value="gear-bundle">Sport-specific gear bundle quote</option>
+                      {activePlanId === 'league' && <option value="organizer-gear">Pro Club annual organizer gear pack</option>}
+                      {activePlanId === 'club' && <option value="league-starter-pack">Enterprise annual league starter pack</option>}
+                    </select>
+                    <button type="submit" disabled={busyAction === 'addon-quote'} className="min-h-10 rounded-lg border border-emerald-400/30 px-4 py-2 text-sm font-semibold text-emerald-200 disabled:opacity-50">
+                      {busyAction === 'addon-quote' ? 'Sending request…' : 'Request quote / fulfillment'}
+                    </button>
+                  </form>
                 </article>
 
                 <article className="rounded-2xl border border-white/10 bg-[#111821] p-5">

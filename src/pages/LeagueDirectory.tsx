@@ -49,6 +49,7 @@ interface LeagueDirectoryProps {
   onOpenAccount: () => void;
   onDatabaseUpdate: (db: LeagueDatabase) => void;
   onUnlockPrivateLeague: (code: string) => Promise<void>;
+  organizerSlug?: string;
 }
 
 export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
@@ -62,6 +63,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
   onOpenAccount,
   onDatabaseUpdate,
   onUnlockPrivateLeague,
+  organizerSlug,
 }) => {
   const [typeFilter, setTypeFilter] = useState<DirectoryType>(selectedLeagueType);
   const [registrationFilters, setRegistrationFilters] = useState<RegistrationFilter[]>([]);
@@ -129,6 +131,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
     const query = searchQuery.trim().toLocaleLowerCase();
     return db.leagues.filter((lg) => {
       if (lg.status === 'DRAFT') return false;
+      if (organizerSlug && lg.customSlug?.toLowerCase() !== organizerSlug) return false;
       if (
         query &&
         ![lg.name, lg.hostOrganizationName || '', lg.city || ''].some((value) =>
@@ -184,6 +187,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
     });
   }, [
     db.leagues,
+    organizerSlug,
     db.teams,
     typeFilter,
     sportFilter,
@@ -986,6 +990,31 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
                       )}
                     </div>
                   </div>
+
+                  {league.sponsorName && league.sponsorUrl && (
+                    <a
+                      href={league.sponsorUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center gap-3 rounded-xl border border-white/10 bg-[#090D12]/70 p-3 transition-colors hover:border-white/20"
+                    >
+                      {league.sponsorImageUrl ? (
+                        <img
+                          src={league.sponsorImageUrl}
+                          alt=""
+                          className="h-10 w-10 rounded-lg object-contain"
+                          referrerPolicy="no-referrer"
+                        />
+                      ) : (
+                        <Handshake className="h-5 w-5 shrink-0 text-emerald-300" />
+                      )}
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Event sponsor</span>
+                        <span className="block truncate text-sm font-semibold text-white">{league.sponsorName}</span>
+                      </span>
+                      <ExternalLink className="h-4 w-4 shrink-0 text-slate-400" />
+                    </a>
+                  )}
 
                   <div className="flex flex-wrap items-center gap-2 border-t border-white/10 pt-3">
                     <button
