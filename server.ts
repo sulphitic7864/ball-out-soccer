@@ -32,6 +32,7 @@ import type {
   PromoCode,
   RideRequest,
   StaffMember,
+  SupportTicket,
   SubRequest,
   Team,
   TeamAchievement,
@@ -50,6 +51,7 @@ import {
   isPickupTournamentFormat,
   MATCH_OF_NIGHT_HYPE_THRESHOLD,
 } from './src/utils/leagueHelpers.ts';
+import { DEFAULT_HOSTING_PLANS } from './src/utils/hostingPlanTiers.ts';
 
 dotenv.config({ path: '.env.local' });
 dotenv.config();
@@ -219,38 +221,7 @@ function getBoardObjective(rank: number): { title: string; description: string; 
 }
 
 function createDefaultHostingPlans(): HostingPlan[] {
-  return [
-    {
-      id: 'starter',
-      name: 'Starter',
-      description: 'A simple home for a new organizer.',
-      monthlyPriceCad: null,
-      perSeasonPriceCad: null,
-      perEventPriceCad: null,
-      features: ['Public or private listings', 'Registration and rosters', 'Schedule and standings'],
-      active: true,
-    },
-    {
-      id: 'league',
-      name: 'League',
-      description: 'Tools for organizers running full seasons.',
-      monthlyPriceCad: null,
-      perSeasonPriceCad: null,
-      perEventPriceCad: null,
-      features: ['Everything in Starter', 'Multi-season management', 'Player market and community'],
-      active: true,
-    },
-    {
-      id: 'club',
-      name: 'Club',
-      description: 'A multi-competition workspace for growing clubs.',
-      monthlyPriceCad: null,
-      perSeasonPriceCad: null,
-      perEventPriceCad: null,
-      features: ['Everything in League', 'Multiple leagues and events', 'Priority organizer support'],
-      active: true,
-    },
-  ];
+  return DEFAULT_HOSTING_PLANS.map((plan) => ({ ...plan, features: [...plan.features] }));
 }
 
 function createEmptyDatabase(): LeagueDatabase {
@@ -335,6 +306,7 @@ function createEmptyDatabase(): LeagueDatabase {
     rides,
     teamMessages,
     directMessages,
+    supportTickets: [],
     rsvps,
     polls,
     newsPosts,
@@ -388,15 +360,43 @@ function getMariaDbPool(): Pool {
 }
 
 function normalizeLeagueDatabase(state: LeagueDatabase): LeagueDatabase {
+  const savedPlans = Array.isArray(state.hostingPlans) ? state.hostingPlans : [];
+  const defaultPlans = createDefaultHostingPlans();
+  const defaultPlansById = new Map(defaultPlans.map((plan) => [plan.id, plan]));
+  const legacyPlanNames: Record<HostingPlan['id'], string> = {
+    starter: 'Starter',
+    league: 'League',
+    club: 'Club',
+  };
+  const hasLegacyUnpricedDefaults =
+    savedPlans.length === 3 &&
+    savedPlans.every(
+      (plan) =>
+        plan.name === legacyPlanNames[plan.id] &&
+        plan.monthlyPriceCad === null &&
+        plan.perSeasonPriceCad === null &&
+        plan.perEventPriceCad === null
+    );
   state.hostingPlans =
-    Array.isArray(state.hostingPlans) && state.hostingPlans.length > 0
-      ? state.hostingPlans
-      : createDefaultHostingPlans();
+    savedPlans.length === 0 || hasLegacyUnpricedDefaults
+      ? defaultPlans
+      : savedPlans.map((plan) => {
+          const defaults = defaultPlansById.get(plan.id);
+          if (!defaults) return plan;
+          return {
+            ...plan,
+            name: plan.name === legacyPlanNames[plan.id] ? defaults.name : plan.name,
+            monthlyPriceCad: plan.monthlyPriceCad ?? defaults.monthlyPriceCad,
+            perSeasonPriceCad: plan.perSeasonPriceCad ?? defaults.perSeasonPriceCad,
+            perEventPriceCad: plan.perEventPriceCad ?? defaults.perEventPriceCad,
+          };
+        });
   state.hostingSubscriptions = Array.isArray(state.hostingSubscriptions)
     ? state.hostingSubscriptions
     : [];
   state.hostProfiles = Array.isArray(state.hostProfiles) ? state.hostProfiles : [];
   state.hostPerks = Array.isArray(state.hostPerks) ? state.hostPerks : [];
+  state.supportTickets = Array.isArray(state.supportTickets) ? state.supportTickets : [];
   delete (state.brand as BrandConfig & { adminPin?: string }).adminPin;
   state.leagues = (state.leagues || []).map((league) => {
     const defaultMinimum =
@@ -819,7 +819,13 @@ function scopeLeagueDatabase(
     rides: source.rides.filter((entry) => visibleLeagueIds.has(entry.leagueId)),
     teamMessages: source.teamMessages.filter((entry) => teamIds.has(entry.teamId)),
     directMessages: source.directMessages.filter(
-      (entry) => playerIds.has(entry.fromPlayerId) && playerIds.has(entry.toPlayerId)
+      (entry) =>
+        playerIds.has(entry.fromPlayerId) &&
+        playerIds.has(entry.toPlayerId) &&
+        (identityPlayerIds.has(entry.fromPlayerId) || identityPlayerIds.has(entry.toPlayerId))
+    ),
+    supportTickets: (source.supportTickets || []).filter(
+      (ticket) => ownedLeagueIds.has(ticket.leagueId) || ticket.createdByUserId === identity?.userId
     ),
     rsvps: source.rsvps.filter(
       (entry) => teamIds.has(entry.teamId) && playerIds.has(entry.playerId) && matchIds.has(entry.matchId)
@@ -1070,6 +1076,24 @@ async function sendEmailVerification(
 
 export async function createApp() {
   const app = express();
+  const privateInviteAttempts = new Map<string, { count: number; resetAt: number }>();
+  const consumePrivateInviteAttempt = (req: express.Request): number => {
+    const now = Date.now();
+    const address = req.ip || req.socket.remoteAddress || 'unknown';
+    const window = privateInviteAttempts.get(address);
+    if (!window || window.resetAt <= now) {
+      privateInviteAttempts.set(address, { count: 1, resetAt: now + 60_000 });
+      return 0;
+    }
+    if (window.count >= 10) return Math.ceil((window.resetAt - now) / 1000);
+    window.count += 1;
+    if (privateInviteAttempts.size > 10_000) {
+      for (const [key, attemptWindow] of privateInviteAttempts) {
+        if (attemptWindow.resetAt <= now) privateInviteAttempts.delete(key);
+      }
+    }
+    return 0;
+  };
   if (!MARIADB_CONFIGURED) {
     throw new Error(
       'Configure DB_HOST, DB_NAME, and DB_USER for MariaDB. DB_PASSWORD is required except for passwordless localhost development.'
@@ -1245,7 +1269,7 @@ export async function createApp() {
     if (body && typeof body === 'object') {
       addLeagueId(body.leagueId);
       addLeagueId(body.targetLeagueId);
-      for (const key of ['teamId', 'playerId', 'matchId', 'openingId', 'inviteId']) {
+      for (const key of ['teamId', 'playerId', 'matchId', 'openingId', 'inviteId', 'ticketId']) {
         const value = body[key];
         if (typeof value !== 'string') continue;
         const league =
@@ -1255,7 +1279,8 @@ export async function createApp() {
           db.matches.find((entry) => entry.id === value) ||
           db.rosterOpenings?.find((entry) => entry.id === value) ||
           db.teamInvites.find((entry) => entry.id === value) ||
-          db.freeAgentInvites.find((entry) => entry.id === value);
+          db.freeAgentInvites.find((entry) => entry.id === value) ||
+          db.supportTickets?.find((entry) => entry.id === value);
         if (league && 'leagueId' in league) addLeagueId(league.leagueId);
         else if (league && 'id' in league) addLeagueId(league.id);
       }
@@ -1292,6 +1317,9 @@ export async function createApp() {
     }
     if (parts[1] === 'roster-openings' && parts[2]) {
       addLeagueId(db.rosterOpenings?.find((opening) => opening.id === parts[2])?.leagueId);
+    }
+    if (parts[1] === 'support' && parts[2] === 'tickets' && parts[3]) {
+      addLeagueId(db.supportTickets?.find((ticket) => ticket.id === parts[3])?.leagueId);
     }
     if (parts[1] === 'roster-applications' && parts[2]) {
       addLeagueId(db.teamInvites.find((invite) => invite.id === parts[2])?.leagueId);
@@ -5358,14 +5386,34 @@ export async function createApp() {
     let expiresAt: string | undefined;
     if (billingCycle !== 'monthly') {
       const endDate = req.body?.accessEndsAt;
+      const currentDate = new Date();
+      const targetMonth = new Date(Date.UTC(
+        currentDate.getUTCFullYear(),
+        currentDate.getUTCMonth() + 4,
+        1
+      ));
+      const lastDayOfTargetMonth = new Date(Date.UTC(
+        targetMonth.getUTCFullYear(),
+        targetMonth.getUTCMonth() + 1,
+        0
+      )).getUTCDate();
+      const maxAccessEnd = Date.UTC(
+        targetMonth.getUTCFullYear(),
+        targetMonth.getUTCMonth(),
+        Math.min(currentDate.getUTCDate(), lastDayOfTargetMonth),
+        23,
+        59,
+        59,
+        999
+      );
       if (
         typeof endDate !== 'string' ||
         !/^\d{4}-\d{2}-\d{2}$/.test(endDate) ||
         !Number.isFinite(Date.parse(`${endDate}T23:59:59Z`)) ||
         Date.parse(`${endDate}T23:59:59Z`) <= Date.now() ||
-        Date.parse(`${endDate}T23:59:59Z`) > Date.now() + 2 * 366 * 24 * 60 * 60 * 1000
+        Date.parse(`${endDate}T23:59:59Z`) > maxAccessEnd
       ) {
-        return res.status(400).json({ error: 'Choose an access end date within the next two years for season or event billing.' });
+        return res.status(400).json({ error: 'Choose an access end date within the next four months for season or event billing.' });
       }
       expiresAt = new Date(`${endDate}T23:59:59Z`).toISOString();
     }
@@ -5842,8 +5890,11 @@ export async function createApp() {
     if (identity.role !== 'admin' && league.ownerUserId !== identity.userId) {
       return res.status(403).json({ error: 'Only the platform owner or competition host can create an invite code.' });
     }
-    const code = randomBytes(5).toString('hex').toUpperCase();
-    if (code.length < 8) return res.status(500).json({ error: 'Could not generate an invite code.' });
+    const inviteAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const code = Array.from(
+      { length: 6 },
+      () => inviteAlphabet[randomInt(inviteAlphabet.length)]
+    ).join('');
     league.visibility = 'private';
     league.inviteCodeHash = hashAuthValue(code);
     saveDatabase(db);
@@ -5851,12 +5902,17 @@ export async function createApp() {
   });
 
   app.post('/api/leagues/:id/invite-access', async (req, res) => {
+    const retryAfter = consumePrivateInviteAttempt(req);
+    if (retryAfter > 0) {
+      res.setHeader('Retry-After', String(retryAfter));
+      return res.status(429).json({ error: 'Too many invite attempts. Try again shortly.' });
+    }
     const league = db.leagues.find((entry) => entry.id === req.params.id);
     if (!league || league.visibility !== 'private' || !league.inviteCodeHash) {
       return res.status(404).json({ error: 'Private competition not found or invite access is not configured.' });
     }
     const submittedCode = typeof req.body?.code === 'string' ? req.body.code.trim().toUpperCase() : '';
-    if (!/^[A-Z0-9]{8,20}$/.test(submittedCode)) {
+    if (!/^[A-Z0-9]{6}$/.test(submittedCode)) {
       return res.status(400).json({ error: 'Enter a valid invite code.' });
     }
     const expectedHash = Buffer.from(league.inviteCodeHash, 'hex');
@@ -5879,8 +5935,13 @@ export async function createApp() {
   });
 
   app.post('/api/private-leagues/invite-access', async (req, res) => {
+    const retryAfter = consumePrivateInviteAttempt(req);
+    if (retryAfter > 0) {
+      res.setHeader('Retry-After', String(retryAfter));
+      return res.status(429).json({ error: 'Too many invite attempts. Try again shortly.' });
+    }
     const submittedCode = typeof req.body?.code === 'string' ? req.body.code.trim().toUpperCase() : '';
-    if (!/^[A-Z0-9]{8,20}$/.test(submittedCode)) {
+    if (!/^[A-Z0-9]{6}$/.test(submittedCode)) {
       return res.status(400).json({ error: 'Enter a valid invite code.' });
     }
     const submittedHash = Buffer.from(hashAuthValue(submittedCode), 'hex');
@@ -5909,44 +5970,6 @@ export async function createApp() {
   app.get('/api/state', (_req, res) => {
     if (pruneExpiredCommunityPosts()) saveDatabase(db);
     res.json(db);
-  });
-
-  app.get('/api/directory/private-search', (req, res) => {
-    const query = typeof req.query.q === 'string' ? req.query.q.trim().toLocaleLowerCase() : '';
-    if (query.length < 3) return res.json({ results: [] });
-    if (query.length > 100) {
-      return res.status(400).json({ error: 'Search text must be 100 characters or fewer.' });
-    }
-    const results = db.leagues
-      .filter((league) => league.visibility === 'private' && league.status !== 'DRAFT')
-      .flatMap((league) => {
-        const ownerProfile = db.hostProfiles.find(
-          (profile) => profile.userId === league.ownerUserId
-        );
-        const organizationType = league.hostOrganizationType || ownerProfile?.organizationType;
-        const organizationName =
-          league.hostOrganizationName ||
-          (organizationType === 'school'
-            ? ownerProfile?.schoolName
-            : organizationType === 'business'
-              ? ownerProfile?.businessName
-              : ownerProfile?.organizerHandle);
-        const matchesName = league.name.toLocaleLowerCase().includes(query);
-        const matchesOrganization = Boolean(organizationName?.toLocaleLowerCase().includes(query));
-        if (!matchesName && !matchesOrganization) return [];
-        return [{
-          id: league.id,
-          name: league.name,
-          sport: league.sport || ownerProfile?.primarySport,
-          leagueType: league.leagueType,
-          eventFormat: league.tournamentEventFormat,
-          organizationType,
-          organizationName: organizationType === 'school' ? organizationName : undefined,
-          isPrivate: true,
-        }];
-      })
-      .slice(0, 12);
-    res.json({ results });
   });
 
   app.get('/api/open-roster-board', async (req, res) => {
@@ -11446,8 +11469,16 @@ export async function createApp() {
         entry.email.trim().toLowerCase() === identity.email
     );
     const recipient = db.players.find((entry) => entry.id === toPlayerId);
-    if (!sender || !recipient || sender.leagueId !== recipient.leagueId) {
-      return res.status(403).json({ error: 'Choose a player in your league and send as yourself.' });
+    const senderLeague = db.leagues.find((entry) => entry.id === sender?.leagueId);
+    const recipientLeague = db.leagues.find((entry) => entry.id === recipient?.leagueId);
+    const sameLeague = sender?.leagueId === recipient?.leagueId;
+    const crossLeaguePublic =
+      senderLeague?.visibility !== 'private' &&
+      recipientLeague?.visibility !== 'private' &&
+      senderLeague?.status !== 'DRAFT' &&
+      recipientLeague?.status !== 'DRAFT';
+    if (!sender || !recipient || !senderLeague || !recipientLeague || (!sameLeague && !crossLeaguePublic)) {
+      return res.status(403).json({ error: 'Choose a public-directory player and send as yourself.' });
     }
     if (!text?.trim()) return res.status(400).json({ error: 'Message required' });
     const repliedTo = replyToMessageId === undefined
@@ -11473,6 +11504,151 @@ export async function createApp() {
       timestamp: new Date().toISOString(),
       replyToMessageId: repliedTo?.id,
     });
+    saveDatabase(db);
+    res.json(db);
+  });
+
+  app.post('/api/support/tickets', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const leagueId = typeof req.body?.leagueId === 'string' ? req.body.leagueId.trim() : '';
+    const category = req.body?.category as SupportTicket['category'];
+    const subject = typeof req.body?.subject === 'string' ? req.body.subject.trim() : '';
+    const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    const validCategories: SupportTicket['category'][] = [
+      'schedules',
+      'scores',
+      'rosters',
+      'payments',
+      'conduct',
+      'other',
+    ];
+    if (!db.leagues.some((entry) => entry.id === leagueId)) {
+      return res.status(400).json({ error: 'Choose a valid league or event.' });
+    }
+    if (!validCategories.includes(category)) {
+      return res.status(400).json({ error: 'Choose a support category.' });
+    }
+    if (!subject || subject.length > 120 || !text || text.length > 2000) {
+      return res.status(400).json({ error: 'Enter a subject (1–120 characters) and message (1–2,000 characters).' });
+    }
+    const league = db.leagues.find((entry) => entry.id === leagueId)!;
+    const player = db.players.find(
+      (entry) =>
+        entry.leagueId === leagueId &&
+        entry.email.trim().toLowerCase() === identity.email.trim().toLowerCase() &&
+        !entry.registrationCancelledAt
+    );
+    const isHost = league.ownerUserId === identity.userId;
+    if (!player && !isHost && identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Join this competition before opening a support ticket.' });
+    }
+    const now = new Date().toISOString();
+    const profile = db.hostProfiles.find((entry) => entry.userId === identity.userId);
+    const authorName =
+      identity.role === 'admin'
+        ? 'Platform Support'
+        : player?.name || profile?.brandName || identity.email;
+    const authorRole: SupportTicket['messages'][number]['authorRole'] =
+      identity.role === 'admin' ? 'admin' : isHost ? 'host-admin' : 'player';
+    const ticket: SupportTicket = {
+      id: uid('support'),
+      leagueId,
+      createdByUserId: identity.userId,
+      createdByEmail: identity.email,
+      createdByName: authorName,
+      category,
+      subject,
+      status: 'open',
+      escalatedToPlatform: false,
+      createdAt: now,
+      updatedAt: now,
+      messages: [{
+        id: uid('support_message'),
+        authorUserId: identity.userId,
+        authorName,
+        authorRole,
+        text,
+        createdAt: now,
+      }],
+    };
+    db.supportTickets = db.supportTickets || [];
+    db.supportTickets.push(ticket);
+    saveDatabase(db);
+    res.json(db);
+  });
+
+  app.post('/api/support/tickets/:id/reply', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const ticket = db.supportTickets?.find((entry) => entry.id === req.params.id);
+    const league = db.leagues.find((entry) => entry.id === ticket?.leagueId);
+    if (!ticket || !league) return res.status(404).json({ error: 'Support ticket not found.' });
+    const isHost = league.ownerUserId === identity.userId;
+    const isRequester = ticket.createdByUserId === identity.userId;
+    if (identity.role !== 'admin' && !isHost && !isRequester) {
+      return res.status(403).json({ error: 'You do not have access to this support ticket.' });
+    }
+    const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    if (!text || text.length > 2000) {
+      return res.status(400).json({ error: 'Enter a reply of 1–2,000 characters.' });
+    }
+    const profile = db.hostProfiles.find((entry) => entry.userId === identity.userId);
+    const player = db.players.find(
+      (entry) =>
+        entry.leagueId === ticket.leagueId &&
+        entry.email.trim().toLowerCase() === identity.email.trim().toLowerCase() &&
+        !entry.registrationCancelledAt
+    );
+    const authorRole: SupportTicket['messages'][number]['authorRole'] =
+      identity.role === 'admin' ? 'admin' : isHost ? 'host-admin' : 'player';
+    ticket.messages.push({
+      id: uid('support_message'),
+      authorUserId: identity.userId,
+      authorName:
+        identity.role === 'admin'
+          ? 'Platform Support'
+          : player?.name || profile?.brandName || identity.email,
+      authorRole,
+      text,
+      createdAt: new Date().toISOString(),
+    });
+    if (isRequester && ticket.status === 'resolved') ticket.status = 'open';
+    ticket.updatedAt = new Date().toISOString();
+    saveDatabase(db);
+    res.json(db);
+  });
+
+  app.post('/api/support/tickets/:id/escalate', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const ticket = db.supportTickets?.find((entry) => entry.id === req.params.id);
+    const league = db.leagues.find((entry) => entry.id === ticket?.leagueId);
+    if (!ticket || !league) return res.status(404).json({ error: 'Support ticket not found.' });
+    if (identity.role !== 'admin' && league.ownerUserId !== identity.userId) {
+      return res.status(403).json({ error: 'Only this competition host can escalate the ticket.' });
+    }
+    ticket.escalatedToPlatform = true;
+    ticket.updatedAt = new Date().toISOString();
+    saveDatabase(db);
+    res.json(db);
+  });
+
+  app.post('/api/support/tickets/:id/resolve', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const ticket = db.supportTickets?.find((entry) => entry.id === req.params.id);
+    const league = db.leagues.find((entry) => entry.id === ticket?.leagueId);
+    if (!ticket || !league) return res.status(404).json({ error: 'Support ticket not found.' });
+    if (
+      identity.role !== 'admin' &&
+      league.ownerUserId !== identity.userId &&
+      ticket.createdByUserId !== identity.userId
+    ) {
+      return res.status(403).json({ error: 'You do not have access to this support ticket.' });
+    }
+    ticket.status = 'resolved';
+    ticket.updatedAt = new Date().toISOString();
     saveDatabase(db);
     res.json(db);
   });

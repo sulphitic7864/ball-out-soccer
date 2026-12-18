@@ -47,7 +47,7 @@ export const TopBar: React.FC<TopBarProps> = ({
     {
       label: 'What Are We',
       href: '/what-are-we',
-      isActive: activePath === '/what-are-we',
+      isActive: activePath === '/' || activePath === '/what-are-we',
       onClick: () => onNavigateToPage('/what-are-we'),
     },
     {
@@ -57,28 +57,34 @@ export const TopBar: React.FC<TopBarProps> = ({
       onClick: () => onNavigateToPage('/plans'),
     },
     {
-      label: 'Leagues & Events',
-      href: '/programs',
-      isActive: activeTab === 'leagues' && !['/what-are-we', '/plans', '/help', '/admin', '/player'].includes(activePath),
-      onClick: () => onSelectLeagueType('All'),
-    },
-    {
       label: 'Players',
-      href: '/player',
-      isActive: activeTab === 'account' || activePath === '/player',
-      onClick: () => onNavigateToPage('/player'),
+      href: '/players',
+      isActive: activeTab === 'leagues' && ['/players', '/programs', '/leagues', '/tournaments', '/events', '/pickup-runs', '/pickup-soccer'].includes(activePath),
+      onClick: () => onNavigateToPage('/players'),
     },
     {
-      label: 'Admin Hosting',
+      label: 'Admin',
       href: '/admin',
-      isActive: activePath === '/admin',
+      isActive: activePath === '/admin' || activePath.startsWith('/admin/'),
       onClick: () => onNavigateToPage('/admin'),
+    },
+    {
+      label: 'Community',
+      href: '/community',
+      isActive: activePath === '/community',
+      onClick: () => onNavigateToPage('/community'),
     },
     {
       label: 'Tips & Help',
       href: '/help',
       isActive: activePath === '/help',
       onClick: () => onNavigateToPage('/help'),
+    },
+    {
+      label: 'Features',
+      href: '/features',
+      isActive: activePath === '/features',
+      onClick: () => onNavigateToPage('/features'),
     },
   ];
 
@@ -116,10 +122,10 @@ export const TopBar: React.FC<TopBarProps> = ({
     <header className="sticky top-0 z-40 border-b border-white/10 bg-[#090D12]/95 backdrop-blur-md">
       <div className="mx-auto flex min-h-20 max-w-7xl items-center justify-between gap-5 px-4 sm:px-6">
         <a
-          href="/programs"
+          href="/"
           onClick={(event) => {
             event.preventDefault();
-            onSelectLeagueType('All');
+            onNavigateToPage('/');
           }}
           className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-white whitespace-nowrap shrink-0 cursor-pointer"
         >
@@ -277,7 +283,7 @@ export const MobileBottomBar: React.FC<{
   onSelectLeagueType: (type: 'All' | 'League' | 'Tournament' | 'Events' | 'Pickup Runs') => void;
 }> = ({ brand, activeTab, onSelectTab, onSelectLeagueType }) => {
   const items: { id: AppTab; label: string; icon: React.ReactNode; href: string }[] = [
-    { id: 'leagues', label: 'Leagues', icon: <Trophy className="h-5 w-5" />, href: '/programs' },
+    { id: 'leagues', label: 'Players', icon: <Trophy className="h-5 w-5" />, href: '/players' },
     { id: 'hub', label: 'Hub', icon: <Calendar className="h-5 w-5" />, href: '/schedule' },
     { id: 'market', label: 'Market', icon: <ArrowLeftRight className="h-5 w-5" />, href: '/market' },
     { id: 'clubhouse', label: 'Clubhouse', icon: <MessageSquare className="h-5 w-5" />, href: '/teams' },

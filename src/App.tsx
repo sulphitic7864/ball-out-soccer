@@ -13,6 +13,8 @@ import { LeagueManagerPortal } from './dashboard/LeagueManagerPortal.tsx';
 import { WhatAreWePage } from './pages/WhatAreWePage.tsx';
 import { PlansPage } from './pages/PlansPage.tsx';
 import { HelpPage } from './pages/HelpPage.tsx';
+import { FeaturesPage } from './pages/FeaturesPage.tsx';
+import { PublicSchedulesPage } from './pages/PublicSchedulesPage.tsx';
 import { HostAdminPortal } from './dashboard/HostAdminPortal.tsx';
 import { useAppAuth } from './auth/AuthProvider.tsx';
 import { getPrivateAccessHeaders, savePrivateAccessToken } from './utils/privateLeagueAccess.ts';
@@ -203,6 +205,12 @@ export default function App() {
       setActiveAdminSection(section && validSections.includes(section) ? section : 'leagues');
     } else if (path === '/player' || path === '/dashboard') {
       setActiveTab('account');
+    } else if (path === '/players') {
+      setActiveTab('leagues');
+      setSelectedLeagueType('All');
+    } else if (path === '/public-schedules') {
+      setActiveTab('leagues');
+      setSelectedLeagueType('All');
     } else if (['/schedule', '/teams', '/community', '/market'].includes(path)) {
       const route = getRouteState();
       setActiveTab(route.tab);
@@ -542,6 +550,12 @@ export default function App() {
             onHostSignUp={() => navigateToPage('/admin')}
           />
         )}
+        {currentPath === '/' && (
+          <WhatAreWePage
+            onBrowseLeagues={() => navigateToLeagueType('All')}
+            onHostSignUp={() => navigateToPage('/admin')}
+          />
+        )}
         {currentPath === '/plans' && (
           <PlansPage
             plans={db.hostingPlans}
@@ -549,7 +563,17 @@ export default function App() {
           />
         )}
         {currentPath === '/help' && (
-          <HelpPage />
+          <HelpPage db={db} onDatabaseUpdate={handleDatabaseUpdate} />
+        )}
+        {currentPath === '/features' && <FeaturesPage />}
+        {currentPath === '/public-schedules' && (
+          <PublicSchedulesPage
+            db={db}
+            onOpenLeague={(leagueId) => {
+              setSelectedLeagueId(leagueId);
+              navigateToTab('hub');
+            }}
+          />
         )}
         {activeTab === 'admin' && auth.isHostAdmin && (
           <HostAdminPortal
@@ -562,7 +586,7 @@ export default function App() {
             }}
           />
         )}
-        {!['/what-are-we', '/plans', '/help'].includes(currentPath) && activeTab === 'leagues' && (
+        {!['/', '/what-are-we', '/plans', '/help', '/features', '/public-schedules'].includes(currentPath) && activeTab === 'leagues' && (
           <LeagueDirectory
             db={db}
             selectedLeagueType={selectedLeagueType}
@@ -572,6 +596,7 @@ export default function App() {
               setSelectedLeagueId(leagueId);
               navigateToTab('hub');
             }}
+            onBrowseSchedule={() => navigateToPage('/public-schedules')}
             currentUserEmail={
               auth.isSignedIn && auth.emailVerified ? auth.email : undefined
             }

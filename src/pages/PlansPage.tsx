@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { Check } from 'lucide-react';
+import { Check, PackageCheck, Sparkles, Trophy } from 'lucide-react';
 import type { HostingPlan } from '../types.ts';
+import { DEFAULT_HOSTING_PLANS, HOSTING_PLAN_TIER_DETAILS } from '../utils/hostingPlanTiers.ts';
 
-type BillingCycle = 'monthly' | 'season' | 'event';
+type BillingCycle = 'monthly' | 'season';
 
 interface PlansPageProps {
   plans: HostingPlan[];
@@ -14,7 +15,6 @@ export const PlansPage: React.FC<PlansPageProps> = ({ plans, onHostSignUp }) => 
   const priceField = ({
     monthly: 'monthlyPriceCad',
     season: 'perSeasonPriceCad',
-    event: 'perEventPriceCad',
   } as const)[billingCycle];
   const activePlans = plans.filter((plan) => plan.active);
 
@@ -26,14 +26,13 @@ export const PlansPage: React.FC<PlansPageProps> = ({ plans, onHostSignUp }) => 
           Choose a plan that fits your season
         </h1>
         <p className="mt-4 text-slate-300">
-          Compare organizer tools across three tiers. Prices are shown in CAD and will appear once
-          configured by the platform owner.
+          Compare organizer tools across three tiers. All prices are in CAD; per-season or event access
+          covers up to four months.
         </p>
         <div className="mt-7 inline-flex rounded-xl border border-white/10 bg-[#111821] p-1">
           {([
             ['monthly', 'Monthly'],
-            ['season', 'Per Season'],
-            ['event', 'Per Event'],
+            ['season', 'Per-Season / Event (up to 4 months)'],
           ] as const).map(([cycle, label]) => (
             <button
               key={cycle}
@@ -51,19 +50,49 @@ export const PlansPage: React.FC<PlansPageProps> = ({ plans, onHostSignUp }) => 
       </header>
       <section className="mt-10 grid gap-5 lg:grid-cols-3">
         {activePlans.map((plan) => {
-          const price = plan[priceField];
+          const defaultPlan = DEFAULT_HOSTING_PLANS.find((entry) => entry.id === plan.id);
+          const price = plan[priceField] ?? defaultPlan?.[priceField] ?? null;
+          const displayName = HOSTING_PLAN_TIER_DETAILS[plan.id].displayName;
           return (
             <article key={plan.id} className="flex flex-col rounded-2xl border border-white/10 bg-[#111821] p-6">
-              <h2 className="font-display text-2xl font-bold text-white">{plan.name}</h2>
+              <h2 className="font-display text-2xl font-bold text-white">{displayName}</h2>
               <p className="mt-2 min-h-10 text-sm text-slate-400">{plan.description}</p>
               <p className="mt-5 text-3xl font-extrabold text-white">
                 {price === null ? 'Contact us' : `$${price.toFixed(2)}`}
                 {price !== null && (
                   <span className="ml-1 text-sm font-medium text-slate-400">
-                    CAD / {billingCycle === 'monthly' ? 'month' : billingCycle}
+                    CAD / {billingCycle === 'monthly' ? 'month' : 'season or event'}
                   </span>
                 )}
               </p>
+              <dl className="mt-5 space-y-2 border-t border-white/10 pt-4 text-xs">
+                <div className="flex justify-between gap-3 text-slate-300">
+                  <dt>Event capacity</dt>
+                  <dd className="text-right">
+                    {HOSTING_PLAN_TIER_DETAILS[plan.id].maxEvents ?? 'Unlimited'} events
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-3 text-slate-300">
+                  <dt>Teams / players</dt>
+                  <dd className="text-right">
+                    {HOSTING_PLAN_TIER_DETAILS[plan.id].maxTeams === null
+                      ? 'Unlimited'
+                      : `${HOSTING_PLAN_TIER_DETAILS[plan.id].maxTeams} teams / ${HOSTING_PLAN_TIER_DETAILS[plan.id].maxPlayers} players`}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-3 text-slate-300">
+                  <dt>Platform fee</dt>
+                  <dd>{HOSTING_PLAN_TIER_DETAILS[plan.id].platformFee}</dd>
+                </div>
+                <div className="flex justify-between gap-3 text-slate-300">
+                  <dt>UI layouts</dt>
+                  <dd>{HOSTING_PLAN_TIER_DETAILS[plan.id].uiLayouts}</dd>
+                </div>
+                <div className="flex justify-between gap-3 text-slate-300">
+                  <dt>Annual perk</dt>
+                  <dd className="text-right">{HOSTING_PLAN_TIER_DETAILS[plan.id].annualPerk}</dd>
+                </div>
+              </dl>
               <ul className="mt-6 flex-1 space-y-3 border-t border-white/10 pt-5">
                 {plan.features.map((feature) => (
                   <li key={feature} className="flex gap-2 text-sm text-slate-300">
@@ -83,13 +112,44 @@ export const PlansPage: React.FC<PlansPageProps> = ({ plans, onHostSignUp }) => 
           );
         })}
       </section>
+      <section className="mt-12 border-t border-white/10 pt-10">
+        <header className="mx-auto max-w-3xl text-center">
+          <p className="text-xs font-bold uppercase tracking-[0.2em] text-emerald-300">Optional add-ons</p>
+          <h2 className="mt-3 font-display text-3xl font-extrabold text-white">Extend your league experience</h2>
+          <p className="mt-3 text-sm text-slate-400">
+            Add-on availability and pricing depend on sport and event needs. Contact the platform team for a quote.
+          </p>
+        </header>
+        <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {[
+            { icon: PackageCheck, title: 'Sport-specific gear', detail: 'Physical gear bundles for hosts and teams.' },
+            { icon: Sparkles, title: 'Custom URL slug', detail: 'A branded event address on eligible plans.' },
+            { icon: Check, title: 'Sponsor slots', detail: 'Additional sponsor placements for host events.' },
+            { icon: Trophy, title: 'Player stat cards', detail: 'Shareable, FC-style player performance cards.' },
+          ].map(({ icon: Icon, title, detail }) => (
+            <article key={title} className="rounded-xl border border-white/10 bg-[#111821] p-4">
+              <Icon className="h-5 w-5 text-emerald-300" />
+              <h3 className="mt-3 font-display text-lg font-bold text-white">{title}</h3>
+              <p className="mt-1 text-sm text-slate-400">{detail}</p>
+            </article>
+          ))}
+        </div>
+        <div className="mt-5 text-center">
+          <a
+            href="mailto:lifeis2fresh@gmail.com?subject=Ball%20Out%20Soccer%20add-on%20pricing"
+            className="inline-flex min-h-10 items-center rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold text-white hover:bg-white/5"
+          >
+            Request add-on pricing
+          </a>
+        </div>
+      </section>
       <section className="mt-10 overflow-x-auto rounded-2xl border border-white/10">
         <table className="w-full min-w-[640px] text-left text-sm">
           <thead className="bg-[#111821] text-white">
             <tr>
               <th className="px-4 py-3">Feature</th>
               {activePlans.map((plan) => (
-                <th key={plan.id} className="px-4 py-3">{plan.name}</th>
+                <th key={plan.id} className="px-4 py-3">{HOSTING_PLAN_TIER_DETAILS[plan.id].displayName}</th>
               ))}
             </tr>
           </thead>

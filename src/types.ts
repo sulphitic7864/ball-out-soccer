@@ -580,6 +580,36 @@ export interface DirectMessage {
   replyToMessageId?: string;
 }
 
+export type SupportTicketCategory =
+  | 'schedules'
+  | 'scores'
+  | 'rosters'
+  | 'payments'
+  | 'conduct'
+  | 'other';
+
+export interface SupportTicket {
+  id: string;
+  leagueId: string;
+  createdByUserId: string;
+  createdByEmail: string;
+  createdByName: string;
+  category: SupportTicketCategory;
+  subject: string;
+  status: 'open' | 'resolved';
+  escalatedToPlatform: boolean;
+  createdAt: string;
+  updatedAt: string;
+  messages: {
+    id: string;
+    authorUserId: string;
+    authorName: string;
+    authorRole: 'player' | 'host-admin' | 'admin';
+    text: string;
+    createdAt: string;
+  }[];
+}
+
 export interface MatchRsvp {
   matchId: string;
   teamId: string;
@@ -803,6 +833,7 @@ export interface LeagueDatabase {
   rides: RideRequest[];
   teamMessages: TeamChatMessage[];
   directMessages: DirectMessage[];
+  supportTickets?: SupportTicket[];
   rsvps: MatchRsvp[];
   polls: TeamPoll[];
   newsPosts: LeagueNewsPost[];

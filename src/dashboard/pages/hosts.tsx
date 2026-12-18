@@ -19,8 +19,14 @@ import type {
 } from '../../types.ts';
 
 import type { AdminDashboardPageScope } from '../useAdminDashboardState.tsx';
+import { SupportDeskPanel } from '../../components/SupportDeskPanel.tsx';
 
 export function HostsPage({ scope }: { scope: AdminDashboardPageScope }) {
-  const { PlatformHostManagement } = scope;
-  return <PlatformHostManagement />;
+  const { PlatformHostManagement, db, onDatabaseUpdate } = scope;
+  return (
+    <div className="space-y-6">
+      <PlatformHostManagement />
+      <SupportDeskPanel mode="platform" db={db} onDatabaseUpdate={onDatabaseUpdate} />
+    </div>
+  );
 }

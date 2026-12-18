@@ -31,7 +31,7 @@ const sections: { id: CommunitySection; label: string; description: string }[] =
   { id: 'rosters', label: 'Open Roster Spots', description: 'Find available permanent roster spots and respond to team invitations.' },
   { id: 'subs', label: 'Sub Requests', description: 'Browse in-league and open-network matchday substitute requests.' },
   { id: 'chat', label: 'Community Chat & Polls', description: 'Post, vote, react, and reply without registering for a league.' },
-  { id: 'messages', label: '1-on-1 Messages', description: 'Send unlimited private messages and reply to any message in your selected league.' },
+  { id: 'messages', label: '1-on-1 Messages', description: 'Message registered players across the public directory.' },
   { id: 'rides', label: 'Ride Hub', description: 'Coordinate matchday rides and pickups.' },
   { id: 'ticker', label: 'Transfer Ticker', description: 'See completed transfers, loans, and substitute claims.' },
 ];
@@ -110,6 +110,17 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   const league = db.leagues.find((entry) => entry.id === leagueId);
   const hasLiveEvent = db.leagues.some((entry) => entry.status === 'LIVE');
   const sectionInfo = sections.find((entry) => entry.id === section);
+  const accountPlayers = db.players.filter(
+    (entry) =>
+      auth.email &&
+      entry.email.trim().toLowerCase() === auth.email.trim().toLowerCase() &&
+      !entry.registrationCancelledAt
+  );
+  const publicLeagueIds = new Set(
+    db.leagues
+      .filter((entry) => entry.status !== 'DRAFT' && entry.visibility !== 'private')
+      .map((entry) => entry.id)
+  );
   const leaguePlayers = useMemo(
     () => db.players.filter((player) => player.leagueId === league?.id),
     [db.players, league?.id]
@@ -119,17 +130,26 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     auth.isSignedIn && auth.emailVerified && accountEmail
       ? leaguePlayers.find((entry) => entry.email.trim().toLowerCase() === accountEmail)
       : undefined;
+  const messagePlayer =
+    auth.isSignedIn && auth.emailVerified
+      ? accountPlayers.find((entry) => publicLeagueIds.has(entry.leagueId))
+      : undefined;
   const team = db.teams.find((entry) => entry.id === player?.teamId);
-  const peerPlayers = leaguePlayers.filter((entry) => entry.id !== player?.id);
+  const peerPlayers = db.players.filter(
+    (entry) =>
+      publicLeagueIds.has(entry.leagueId) &&
+      entry.email.trim().toLowerCase() !== accountEmail &&
+      !entry.registrationCancelledAt
+  );
   const peer =
     peerPlayers.find((entry) => entry.id === peerId) || peerPlayers[0];
   const thread = db.directMessages
     .filter(
       (entry) =>
-        player &&
+        messagePlayer &&
         peer &&
-        ((entry.fromPlayerId === player.id && entry.toPlayerId === peer.id) ||
-          (entry.fromPlayerId === peer.id && entry.toPlayerId === player.id))
+        ((entry.fromPlayerId === messagePlayer.id && entry.toPlayerId === peer.id) ||
+          (entry.fromPlayerId === peer.id && entry.toPlayerId === messagePlayer.id))
     )
     .sort((a, b) => a.timestamp.localeCompare(b.timestamp));
   const replyToDirectMessage = thread.find((entry) => entry.id === replyToDirectMessageId);
@@ -145,18 +165,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     (match) => match.homeTeamId === team?.id || match.awayTeamId === team?.id
   );
   const rides = db.rides.filter((ride) => ride.leagueId === league?.id);
-  const accountOwnedPlayer = db.players.find(
-    (entry) =>
-      auth.email &&
-      entry.email.trim().toLowerCase() === auth.email.trim().toLowerCase() &&
-      !entry.registrationCancelledAt
-  );
-  const accountPlayers = db.players.filter(
-    (entry) =>
-      auth.email &&
-      entry.email.trim().toLowerCase() === auth.email.trim().toLowerCase() &&
-      !entry.registrationCancelledAt
-  );
+  const accountOwnedPlayer = accountPlayers[0];
   const myLeagueIds = new Set(accountPlayers.map((entry) => entry.leagueId));
   const myLeagues = db.leagues.filter((entry) => myLeagueIds.has(entry.id));
   const today = new Date();
@@ -230,7 +239,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   }, [peerPlayers, peerId, teamMatches, rideMatchId]);
 
   useEffect(() => {
-    if (db.leagues.some((entry) => entry.id === leagueId)) return;
+    if (!leagueId || db.leagues.some((entry) => entry.id === leagueId)) return;
     setLeagueId(db.leagues[0]?.id || '');
   }, [db.leagues, leagueId]);
 
@@ -331,10 +340,10 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
 
   const sendDirectMessage = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!player || !peer || !messageText.trim()) return;
+    if (!messagePlayer || !peer || !messageText.trim()) return;
     const sent = await request('/api/clubhouse/dm', {
-      fromPlayerId: player.id,
-      fromName: player.name,
+      fromPlayerId: messagePlayer.id,
+      fromName: messagePlayer.name,
       toPlayerId: peer.id,
       toName: peer.name,
       text: messageText,
@@ -496,6 +505,100 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     if (result) setFeedback(decision === 'accept' ? 'Team invitation accepted.' : 'Team invitation declined.');
   };
 
+  const directMessagesSection = (
+    <section className="rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
+      <div className="flex flex-col gap-3 border-b border-white/10 pb-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 className="font-display text-xl font-bold text-white">1-on-1 Messages</h2>
+          <p className="mt-1 text-xs text-slate-400">
+            Send a private message to any player listed in a public league or event.
+          </p>
+        </div>
+        {peerPlayers.length > 0 && (
+          <select
+            aria-label="Choose message recipient"
+            value={peer?.id || ''}
+            onChange={(event) => {
+              setPeerId(event.target.value);
+              setReplyToDirectMessageId('');
+            }}
+            className="min-h-10 rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white"
+          >
+            {peerPlayers.map((entry) => (
+              <option key={entry.id} value={entry.id}>
+                {entry.name} — {db.leagues.find((entryLeague) => entryLeague.id === entry.leagueId)?.name}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+      {messagePlayer && peer ? (
+        <>
+          <div className="my-4 max-h-96 min-h-40 space-y-2 overflow-y-auto">
+            {thread.length ? thread.map((entry) => (
+              <article key={entry.id} className="rounded-lg border border-white/5 bg-[#090D12] p-3">
+                <div className="flex justify-between gap-3 text-[11px] text-slate-400">
+                  <span className="font-semibold text-emerald-300">{entry.fromName}</span>
+                  <time>{new Date(entry.timestamp).toLocaleString()}</time>
+                </div>
+                {entry.replyToMessageId && (() => {
+                  const repliedTo = thread.find((message) => message.id === entry.replyToMessageId);
+                  return repliedTo ? (
+                    <div className="mt-2 border-l-2 border-emerald-400/40 pl-2 text-xs text-slate-400">
+                      <span className="font-semibold text-emerald-300">{repliedTo.fromName}: </span>
+                      {repliedTo.text.slice(0, 140)}
+                    </div>
+                  ) : null;
+                })()}
+                <p className="mt-1 whitespace-pre-wrap text-sm text-slate-200">{entry.text}</p>
+                <button
+                  type="button"
+                  onClick={() => setReplyToDirectMessageId(entry.id)}
+                  className="mt-2 inline-flex items-center gap-1 rounded-lg border border-white/10 px-2.5 py-1 text-[11px] font-semibold text-slate-300 hover:border-emerald-400/40 hover:text-white"
+                >
+                  <MessageCircle className="h-3 w-3" />
+                  Reply
+                </button>
+              </article>
+            )) : <p className="py-10 text-center text-sm text-slate-500">Start a conversation with {peer.name}.</p>}
+          </div>
+          {replyToDirectMessage && (
+            <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border-l-2 border-emerald-400/50 bg-[#090D12] px-3 py-2 text-xs text-slate-400">
+              <span>
+                Replying to <strong className="text-emerald-300">{replyToDirectMessage.fromName}</strong>:{' '}
+                {replyToDirectMessage.text.slice(0, 140)}
+              </span>
+              <button
+                type="button"
+                onClick={() => setReplyToDirectMessageId('')}
+                className="shrink-0 rounded px-2 py-1 text-slate-300 hover:text-white"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+          <form onSubmit={sendDirectMessage} className="flex gap-2 border-t border-white/10 pt-4">
+            <input
+              required
+              maxLength={1000}
+              value={messageText}
+              onChange={(event) => setMessageText(event.target.value)}
+              placeholder={replyToDirectMessage ? 'Write your reply…' : `Message ${peer.name}…`}
+              className="min-w-0 flex-1 rounded-lg border border-white/15 bg-[#090D12] px-3 py-2.5 text-sm text-white"
+            />
+            <button disabled={busy} className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50 cursor-pointer">
+              {replyToDirectMessage ? 'Reply' : 'Send'}
+            </button>
+          </form>
+        </>
+      ) : (
+        <p className="py-12 text-center text-sm text-slate-400">
+          Join a public league to message players across the public directory.
+        </p>
+      )}
+    </section>
+  );
+
   return (
     <div className="mx-auto max-w-7xl space-y-6 px-4 py-8 pb-24 sm:px-6">
       <header className="rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
@@ -503,7 +606,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-emerald-400">Community</p>
             <h1 className="mt-1 font-display text-3xl font-bold text-white">
-              {db.leagues.length ? 'Your league community' : 'Ball Out Soccer Community'}
+              {league ? 'Your league community' : 'Ball Out Soccer Community'}
             </h1>
             <p className="mt-2 max-w-2xl text-sm text-slate-400">
               League conversations, {hasLiveEvent ? 'custom polls,' : 'polls while events are live,'} private messages, rides, sub requests, and open roster spots live here.
@@ -518,6 +621,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                 onChange={(event) => setLeagueId(event.target.value)}
                 className="mt-1.5 block min-h-10 w-full min-w-56 rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-sm text-white"
               >
+                <option value="">All Community</option>
                 {db.leagues.map((entry) => (
                   <option key={entry.id} value={entry.id}>{entry.name}</option>
                 ))}
@@ -593,6 +697,8 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
           activePlayerId=""
           onDatabaseUpdate={onDatabaseUpdate}
         />
+      ) : !league && section === 'messages' ? (
+        directMessagesSection
       ) : !league ? (
         <section className="rounded-2xl border border-white/10 bg-[#111821] p-6 sm:p-8">
           <div className="mx-auto max-w-xl text-center">
@@ -674,93 +780,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
             </section>
           )}
 
-          {section === 'messages' && (
-            <section className="rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
-              <div className="flex flex-col gap-3 border-b border-white/10 pb-4 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <h2 className="font-display text-xl font-bold text-white">1-on-1 Messages</h2>
-                  <p className="mt-1 text-xs text-slate-400">
-                    Private messages are limited to players in {league.name}; there is no message or reply count limit.
-                  </p>
-                </div>
-                {peerPlayers.length > 0 && (
-                  <select
-                    aria-label="Choose message recipient"
-                    value={peer?.id || ''}
-                    onChange={(event) => {
-                      setPeerId(event.target.value);
-                      setReplyToDirectMessageId('');
-                    }}
-                    className="min-h-10 rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white"
-                  >
-                    {peerPlayers.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
-                  </select>
-                )}
-              </div>
-              {player && peer ? (
-                <>
-                  <div className="my-4 max-h-96 min-h-40 space-y-2 overflow-y-auto">
-                    {thread.length ? thread.map((entry) => (
-                      <article key={entry.id} className="rounded-lg border border-white/5 bg-[#090D12] p-3">
-                        <div className="flex justify-between gap-3 text-[11px] text-slate-400">
-                          <span className="font-semibold text-emerald-300">{entry.fromName}</span>
-                          <time>{new Date(entry.timestamp).toLocaleString()}</time>
-                        </div>
-                        {entry.replyToMessageId && (() => {
-                          const repliedTo = thread.find((message) => message.id === entry.replyToMessageId);
-                          return repliedTo ? (
-                            <div className="mt-2 border-l-2 border-emerald-400/40 pl-2 text-xs text-slate-400">
-                              <span className="font-semibold text-emerald-300">{repliedTo.fromName}: </span>
-                              {repliedTo.text.slice(0, 140)}
-                            </div>
-                          ) : null;
-                        })()}
-                        <p className="mt-1 whitespace-pre-wrap text-sm text-slate-200">{entry.text}</p>
-                        <button
-                          type="button"
-                          onClick={() => setReplyToDirectMessageId(entry.id)}
-                          className="mt-2 inline-flex items-center gap-1 rounded-lg border border-white/10 px-2.5 py-1 text-[11px] font-semibold text-slate-300 hover:border-emerald-400/40 hover:text-white"
-                        >
-                          <MessageCircle className="h-3 w-3" />
-                          Reply
-                        </button>
-                      </article>
-                    )) : <p className="py-10 text-center text-sm text-slate-500">Start a conversation with {peer.name}.</p>}
-                  </div>
-                  {replyToDirectMessage && (
-                    <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border-l-2 border-emerald-400/50 bg-[#090D12] px-3 py-2 text-xs text-slate-400">
-                      <span>
-                        Replying to <strong className="text-emerald-300">{replyToDirectMessage.fromName}</strong>:{' '}
-                        {replyToDirectMessage.text.slice(0, 140)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setReplyToDirectMessageId('')}
-                        className="shrink-0 rounded px-2 py-1 text-slate-300 hover:text-white"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  )}
-                  <form onSubmit={sendDirectMessage} className="flex gap-2 border-t border-white/10 pt-4">
-                    <input
-                      required
-                      maxLength={1000}
-                      value={messageText}
-                      onChange={(event) => setMessageText(event.target.value)}
-                      placeholder={replyToDirectMessage ? 'Write your reply…' : `Message ${peer.name}…`}
-                      className="min-w-0 flex-1 rounded-lg border border-white/15 bg-[#090D12] px-3 py-2.5 text-sm text-white"
-                    />
-                    <button disabled={busy} className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50 cursor-pointer">
-                      {replyToDirectMessage ? 'Reply' : 'Send'}
-                    </button>
-                  </form>
-                </>
-              ) : (
-                <p className="py-12 text-center text-sm text-slate-400">Join {league.name} to message its players.</p>
-              )}
-            </section>
-          )}
+          {section === 'messages' && directMessagesSection}
 
           {section === 'rides' && (
             <div className="grid gap-5 lg:grid-cols-2">

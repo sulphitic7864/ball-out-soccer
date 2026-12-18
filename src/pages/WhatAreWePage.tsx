@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowRight, ShieldCheck, Trophy } from 'lucide-react';
+import { ArrowRight, LockKeyhole, ShieldCheck, Trophy, Users } from 'lucide-react';
 
 interface WhatAreWePageProps {
   onBrowseLeagues: () => void;
@@ -18,9 +18,9 @@ export const WhatAreWePage: React.FC<WhatAreWePageProps> = ({
           Your league. Your home field. Your community.
         </h1>
         <p className="max-w-2xl text-lg leading-relaxed text-slate-300">
-          Ball Out Soccer gives organizers running leagues, weekend tournaments, and pickup games
-          an instant digital home for registrations, rosters, schedules, standings, and player
-          updates—without losing control of how their competition runs.
+          A two-sided sports platform for organizers and players. Host Soccer, Basketball, and
+          Volleyball leagues, tournaments, and pickup runs—open to everyone or protected by an
+          invite code—with registrations, rosters, schedules, standings, and community tools together.
         </p>
         <div className="flex flex-wrap gap-3">
           <button
@@ -67,6 +67,57 @@ export const WhatAreWePage: React.FC<WhatAreWePageProps> = ({
           <p className="mt-2 text-sm leading-relaxed text-slate-400">{body}</p>
         </article>
       ))}
+    </section>
+    <section className="mt-16 border-t border-white/10 pt-10">
+      <header className="mx-auto max-w-3xl text-center">
+        <p className="text-xs font-bold uppercase tracking-[0.2em] text-emerald-300">One platform, three roles</p>
+        <h2 className="mt-3 font-display text-3xl font-extrabold text-white sm:text-4xl">
+          Built around how sports communities work
+        </h2>
+      </header>
+      <div className="mt-8 grid gap-4 md:grid-cols-3">
+        {[
+          {
+            icon: ShieldCheck,
+            title: 'Super-Admin',
+            route: '/super-admin',
+            text: 'The platform owner manages site content, hosting plans, promotions, host profiles, and access passes.',
+          },
+          {
+            icon: Trophy,
+            title: 'League Host Admin',
+            route: '/admin',
+            text: 'Each organizer manages their own events, registrations, teams, schedules, payments, and invite access.',
+          },
+          {
+            icon: Users,
+            title: 'Player',
+            route: '/player',
+            text: 'Players browse public events, join private events with an invite, and manage their leagues and teams.',
+          },
+        ].map(({ icon: Icon, title, route, text }) => (
+          <article key={title} className="rounded-2xl border border-white/10 bg-[#111821] p-5">
+            <Icon className="h-6 w-6 text-emerald-300" />
+            <h3 className="mt-4 font-display text-xl font-bold text-white">{title}</h3>
+            <p className="mt-2 text-sm leading-relaxed text-slate-400">{text}</p>
+            <a href={route} className="mt-4 inline-block text-xs font-semibold text-emerald-300 hover:text-emerald-200">
+              {route}
+            </a>
+          </article>
+        ))}
+      </div>
+    </section>
+    <section className="mt-16 grid gap-5 border-t border-white/10 pt-10 md:grid-cols-[1fr_auto] md:items-center">
+      <div>
+        <p className="text-xs font-bold uppercase tracking-[0.2em] text-emerald-300">Private by design</p>
+        <h2 className="mt-2 font-display text-2xl font-bold text-white">Every competition has its own workspace</h2>
+        <p className="mt-2 max-w-3xl text-sm leading-relaxed text-slate-400">
+          League, tournament, and pickup-run records are scoped to their competition. Rosters,
+          standings, fixtures, market activity, clubhouse, and community stay with that event;
+          private competitions are withheld from public discovery until an invite is verified.
+        </p>
+      </div>
+      <LockKeyhole className="h-10 w-10 text-emerald-300" aria-hidden="true" />
     </section>
   </main>
 );

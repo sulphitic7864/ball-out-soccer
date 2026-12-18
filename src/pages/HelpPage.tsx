@@ -1,5 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { BookOpen, Search } from 'lucide-react';
+import type { LeagueDatabase } from '../types.ts';
+import { SupportDeskPanel } from '../components/SupportDeskPanel.tsx';
+
+interface HelpPageProps {
+  db: LeagueDatabase;
+  onDatabaseUpdate: (db: LeagueDatabase) => void;
+}
 
 const guides = [
   {
@@ -15,7 +22,32 @@ const guides = [
   {
     title: 'Connect Stripe for player payments',
     category: 'Payments',
-    body: 'Configure your Stripe account and payment settings before opening registrations. Use test mode first, verify checkout and webhook delivery, then switch to live mode.',
+    body: 'Configure your Stripe API and webhook settings on the server before opening registrations. Keep secret keys out of source control, test checkout and webhook delivery in test mode, then switch to live mode.',
+  },
+  {
+    title: 'Protect organizer and platform access',
+    category: 'Security',
+    body: 'Sign in with the account assigned to your role. Organizer access is limited to competitions you manage; platform-wide controls are reserved for the site owner. Never share passwords or verification codes.',
+  },
+  {
+    title: 'Use a private event invite code',
+    category: 'Invites',
+    body: 'Private competitions are not included in public discovery. Enter the six-character event invite code in Players to unlock that competition. Keep host setup codes separate from event invite codes.',
+  },
+  {
+    title: 'Choose rules for your sport',
+    category: 'Rules',
+    body: 'Hosts select the sport and competition format when creating an event. Review the event-specific rules before registering; soccer, basketball, and volleyball competitions can each have different roster and match requirements.',
+  },
+  {
+    title: 'Send a player support ticket',
+    category: 'Support',
+    body: 'Open Tips & Help while signed in, choose the league or event, select a category, and describe the issue. The ticket is delivered to that competition’s host inbox.',
+  },
+  {
+    title: 'Escalate a host support request',
+    category: 'Hosts',
+    body: 'Review player tickets in Admin Hosting. If an issue needs platform assistance, use Escalate to platform; the site owner can reply from the platform escalation inbox.',
   },
   {
     title: 'Register a team or player',
@@ -34,7 +66,7 @@ const guides = [
   },
 ];
 
-export const HelpPage: React.FC = () => {
+export const HelpPage: React.FC<HelpPageProps> = ({ db, onDatabaseUpdate }) => {
   const [query, setQuery] = useState('');
   const filteredGuides = useMemo(() => {
     const search = query.trim().toLowerCase();
@@ -79,6 +111,9 @@ export const HelpPage: React.FC = () => {
           </p>
         )}
       </section>
+      <div className="mt-10">
+        <SupportDeskPanel mode="player" db={db} onDatabaseUpdate={onDatabaseUpdate} />
+      </div>
     </main>
   );
 };

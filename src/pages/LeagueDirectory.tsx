@@ -11,7 +11,15 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import heroImage from '../assets/images/hero_floodlit_pitch_1795345163452.jpg';
-import type { League, LeagueDatabase, LeagueType, Partner } from '../types.ts';
+import type {
+  HostSport,
+  League,
+  LeagueDatabase,
+  LeagueDivision,
+  LeagueFormat,
+  LeagueType,
+  Partner,
+} from '../types.ts';
 import {
   checkCoEdTeamCompliance,
   computeChampionsCupSeeds,
@@ -22,18 +30,8 @@ import { TeamRegistrationInvites } from '../components/TeamRegistrationInvites.t
 import { notifyToastFromMessage } from '../utils/toastNotifications.ts';
 
 type RegistrationFilter = 'team' | 'freeAgent' | 'friends';
-type DirectoryType = LeagueType | 'Events' | 'Pickup Runs';
+type DirectoryType = 'All' | LeagueType | 'Events' | 'Pickup Runs';
 type DirectoryListingType = 'All' | DirectoryType;
-interface PrivateLeagueSearchResult {
-  id: string;
-  name: string;
-  sport?: string;
-  leagueType: LeagueType;
-  eventFormat?: League['tournamentEventFormat'];
-  organizationType?: string;
-  organizationName?: string;
-  isPrivate: true;
-}
 const registrationFilterOptions: { id: RegistrationFilter; label: string }[] = [
   { id: 'team', label: 'Full Team' },
   { id: 'freeAgent', label: 'Free Agents' },
@@ -46,6 +44,7 @@ interface LeagueDirectoryProps {
   onSelectLeagueType: (type: DirectoryListingType) => void;
   onRegisterLeague: (leagueId: string, mode?: 'team' | 'split' | 'solo' | 'waitlist') => void;
   onOpenHub: (leagueId: string) => void;
+  onBrowseSchedule: () => void;
   currentUserEmail?: string;
   onOpenAccount: () => void;
   onDatabaseUpdate: (db: LeagueDatabase) => void;
@@ -58,31 +57,21 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
   onSelectLeagueType,
   onRegisterLeague,
   onOpenHub,
+  onBrowseSchedule,
   currentUserEmail,
   onOpenAccount,
   onDatabaseUpdate,
   onUnlockPrivateLeague,
 }) => {
-  const [typeFilter, setTypeFilter] = useState<DirectoryType>(
-    selectedLeagueType === 'Pickup Runs'
-      ? 'Pickup Runs'
-      : selectedLeagueType === 'Events'
-        ? 'Events'
-      : selectedLeagueType === 'Tournament'
-        ? 'Tournament'
-        : 'League'
-  );
+  const [typeFilter, setTypeFilter] = useState<DirectoryType>(selectedLeagueType);
   const [registrationFilters, setRegistrationFilters] = useState<RegistrationFilter[]>([]);
   const [dayFilter, setDayFilter] = useState<string>('All');
   const [skillFilter, setSkillFilter] = useState<string>('All');
+  const [sportFilter, setSportFilter] = useState<'All Sports' | HostSport>('All Sports');
+  const [visibilityFilter, setVisibilityFilter] = useState<'All' | 'Public' | 'Private'>('All');
+  const [formatFilter, setFormatFilter] = useState<'All' | LeagueFormat>('All');
+  const [divisionFilter, setDivisionFilter] = useState<'All' | LeagueDivision>('All');
   const [searchQuery, setSearchQuery] = useState('');
-  const [privateSearchResults, setPrivateSearchResults] = useState<PrivateLeagueSearchResult[]>([]);
-  const [privateSearchLoading, setPrivateSearchLoading] = useState(false);
-  const [privateSearchError, setPrivateSearchErrorState] = useState('');
-  const setPrivateSearchError = (message: string) => {
-    setPrivateSearchErrorState(message);
-    if (message) notifyToastFromMessage(message);
-  };
   const [isFilterMenuOpen, setIsFilterMenuOpen] = useState(false);
   const filterMenuRef = useRef<HTMLDivElement>(null);
   const [imgErrors, setImgErrors] = useState<Record<string, boolean>>({});
@@ -115,15 +104,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
   const [partnerSubmitted, setPartnerSubmitted] = useState(false);
 
   useEffect(() => {
-    setTypeFilter(
-      selectedLeagueType === 'Pickup Runs'
-        ? 'Pickup Runs'
-        : selectedLeagueType === 'Events'
-          ? 'Events'
-        : selectedLeagueType === 'Tournament'
-          ? 'Tournament'
-          : 'League'
-    );
+    setTypeFilter(selectedLeagueType);
   }, [selectedLeagueType]);
 
   useEffect(() => {
@@ -144,60 +125,11 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
     };
   }, [isFilterMenuOpen]);
 
-  useEffect(() => {
-    const query = searchQuery.trim();
-    if (query.length < 3) {
-      setPrivateSearchResults([]);
-      setPrivateSearchError('');
-      setPrivateSearchLoading(false);
-      return;
-    }
-    const controller = new AbortController();
-    const timeout = window.setTimeout(() => {
-      setPrivateSearchLoading(true);
-      setPrivateSearchError('');
-      void fetch(`/api/directory/private-search?q=${encodeURIComponent(query)}`, {
-        signal: controller.signal,
-      })
-        .then(async (response) => {
-          const result = await response.json() as {
-            results?: PrivateLeagueSearchResult[];
-            error?: string;
-          };
-          if (!response.ok) throw new Error(result.error || 'Could not search private listings.');
-          setPrivateSearchResults(result.results || []);
-        })
-        .catch((error: unknown) => {
-          if (controller.signal.aborted) return;
-          setPrivateSearchError(
-            error instanceof Error ? error.message : 'Could not search private listings.'
-          );
-          setPrivateSearchResults([]);
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setPrivateSearchLoading(false);
-        });
-    }, 250);
-    return () => {
-      window.clearTimeout(timeout);
-      controller.abort();
-    };
-  }, [searchQuery]);
-
   const filteredLeagues = useMemo(() => {
     const query = searchQuery.trim().toLocaleLowerCase();
     return db.leagues.filter((lg) => {
       if (lg.status === 'DRAFT') return false;
-      if (lg.visibility === 'private') {
-        if (
-          !query ||
-          ![lg.name, lg.hostOrganizationName || ''].some((value) =>
-            value.toLocaleLowerCase().includes(query)
-          )
-        ) {
-          return false;
-        }
-      } else if (
+      if (
         query &&
         ![lg.name, lg.hostOrganizationName || '', lg.city || ''].some((value) =>
           value.toLocaleLowerCase().includes(query)
@@ -205,14 +137,23 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
       ) {
         return false;
       }
-      if (typeFilter === 'Pickup Runs') {
-        if (!isPickupTournamentFormat(lg.tournamentEventFormat)) return false;
-      } else if (typeFilter === 'Events') {
-        if (lg.tournamentEventFormat !== 'two-team-event') return false;
-      } else if (
-        lg.leagueType !== typeFilter ||
-        isPickupTournamentFormat(lg.tournamentEventFormat) ||
-        lg.tournamentEventFormat === 'two-team-event'
+      if (sportFilter !== 'All Sports' && (lg.sport || 'soccer') !== sportFilter) return false;
+      if (visibilityFilter !== 'All' && (lg.visibility || 'public') !== visibilityFilter.toLowerCase()) {
+        return false;
+      }
+      if (formatFilter !== 'All' && lg.format !== formatFilter) return false;
+      if (divisionFilter !== 'All' && lg.division !== divisionFilter) return false;
+      if (typeFilter === 'Pickup Runs' && !isPickupTournamentFormat(lg.tournamentEventFormat)) {
+        return false;
+      }
+      if (typeFilter === 'Events' && lg.tournamentEventFormat !== 'two-team-event') return false;
+      if (
+        typeFilter !== 'All' &&
+        typeFilter !== 'Pickup Runs' &&
+        typeFilter !== 'Events' &&
+        (lg.leagueType !== typeFilter ||
+          isPickupTournamentFormat(lg.tournamentEventFormat) ||
+          lg.tournamentEventFormat === 'two-team-event')
       ) {
         return false;
       }
@@ -245,19 +186,15 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
     db.leagues,
     db.teams,
     typeFilter,
+    sportFilter,
+    visibilityFilter,
+    formatFilter,
+    divisionFilter,
     registrationFilters,
     dayFilter,
     skillFilter,
     searchQuery,
   ]);
-
-  const visibleLeagueIds = useMemo(
-    () => new Set(db.leagues.map((league) => league.id)),
-    [db.leagues]
-  );
-  const searchedPrivateListings = privateSearchResults.filter(
-    (result) => !visibleLeagueIds.has(result.id)
-  );
 
   const approvedPartners = db.partners.filter((p) => p.status === 'Approved');
 
@@ -274,6 +211,10 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
     setRegistrationFilters([]);
     setDayFilter('All');
     setSkillFilter('All');
+    setSportFilter('All Sports');
+    setVisibilityFilter('All');
+    setFormatFilter('All');
+    setDivisionFilter('All');
     setSearchQuery('');
   };
 
@@ -281,6 +222,10 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
     Number(registrationFilters.length > 0) +
     Number(dayFilter !== 'All') +
     Number(skillFilter !== 'All') +
+    Number(sportFilter !== 'All Sports') +
+    Number(visibilityFilter !== 'All') +
+    Number(formatFilter !== 'All') +
+    Number(divisionFilter !== 'All') +
     Number(searchQuery.trim().length > 0);
   const hasActiveFilters = activeFilterCount > 0;
 
@@ -596,19 +541,59 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
               value={privateInviteCode}
               onChange={(event) => setPrivateInviteCode(event.target.value.toUpperCase())}
               autoComplete="off"
-              maxLength={20}
+              minLength={6}
+              maxLength={6}
+              pattern="[A-Za-z0-9]{6}"
+              placeholder="6-character invite code"
               required
               className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white"
             />
           </label>
           <button
             type="submit"
-            disabled={unlockingPrivateLeague || privateInviteCode.trim().length < 8}
+            disabled={unlockingPrivateLeague || privateInviteCode.trim().length !== 6}
             className="min-h-10 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50"
           >
             {unlockingPrivateLeague ? 'Checking…' : 'Unlock'}
           </button>
         </form>
+        <div className="flex flex-col gap-3 rounded-xl border border-white/10 bg-[#111821] p-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Sport filter">
+            {([
+              ['All Sports', 'All Sports'],
+              ['soccer', 'Soccer'],
+              ['basketball', 'Basketball'],
+              ['volleyball', 'Volleyball'],
+            ] as const).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={sportFilter === value}
+                onClick={() => setSportFilter(value)}
+                className={`min-h-9 rounded-lg px-3 text-xs font-semibold ${
+                  sportFilter === value ? 'bg-emerald-500 text-slate-950' : 'border border-white/10 text-slate-300 hover:bg-white/5'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Visibility filter">
+            {(['All', 'Public', 'Private'] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={visibilityFilter === value}
+                onClick={() => setVisibilityFilter(value)}
+                className={`min-h-9 rounded-lg px-3 text-xs font-semibold ${
+                  visibilityFilter === value ? 'bg-white/10 text-white' : 'border border-white/10 text-slate-400 hover:text-white'
+                }`}
+              >
+                {value}
+              </button>
+            ))}
+          </div>
+        </div>
         <div className="flex flex-col gap-4 border-b border-white/10 pb-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h2 className="font-display text-2xl font-bold leading-tight text-white tracking-tight sm:text-3xl">
@@ -625,6 +610,14 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
                 ).length}
               </span>
             </div>
+            <button
+              type="button"
+              onClick={onBrowseSchedule}
+              className="mt-3 inline-flex min-h-9 items-center gap-2 rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/5"
+            >
+              <Calendar className="h-4 w-4 text-emerald-300" />
+              Browse public schedules
+            </button>
           </div>
 
           <label className="block min-w-48 flex-1 text-xs font-medium text-slate-300">
@@ -645,7 +638,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
               role="group"
               aria-label="Listing type"
             >
-              {(['League', 'Tournament', 'Pickup Runs', 'Events'] as const).map((tp) => (
+              {(['All', 'League', 'Tournament', 'Pickup Runs', 'Events'] as const).map((tp) => (
                 <button
                   key={tp}
                   type="button"
@@ -662,6 +655,8 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
                 >
                   {tp === 'League'
                     ? 'Leagues'
+                    : tp === 'All'
+                      ? 'All'
                     : tp === 'Tournament'
                       ? 'Tournaments'
                       : tp === 'Events'
@@ -693,6 +688,38 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
                   className="absolute right-0 top-[calc(100%+0.5rem)] z-30 w-[min(21rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-white/15 bg-[#151B22] shadow-2xl"
                 >
                   <div className="space-y-4 p-4">
+                    <label className="block">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                        Format
+                      </span>
+                      <select
+                        value={formatFilter}
+                        onChange={(event) => setFormatFilter(event.target.value as typeof formatFilter)}
+                        className="mt-2 min-h-[40px] w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white"
+                      >
+                        {(['All', '5v5', '6v6', '7v7', '11v11'] as const).map((format) => (
+                          <option key={format} value={format}>
+                            {format === 'All' ? 'Any format' : format}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="block border-t border-white/10 pt-3">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                        Division
+                      </span>
+                      <select
+                        value={divisionFilter}
+                        onChange={(event) => setDivisionFilter(event.target.value as typeof divisionFilter)}
+                        className="mt-2 min-h-[40px] w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white"
+                      >
+                        {(['All', 'Male', 'Female', 'Co-Ed', 'Any'] as const).map((division) => (
+                          <option key={division} value={division}>
+                            {division === 'All' ? 'Any division' : division}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
                     <fieldset>
                       <legend className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                         Registration type
@@ -777,7 +804,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
         </div>
 
         {/* League & Tournament Cards */}
-        {db.leagues.length === 0 && searchedPrivateListings.length === 0 ? (
+        {db.leagues.length === 0 ? (
           <div className="rounded-2xl border border-white/10 bg-[#111821] p-8 sm:p-10 text-center space-y-4">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-amber-400/30 bg-amber-400/10 text-amber-300">
               <Trophy className="h-6 w-6" />
@@ -1010,45 +1037,6 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
             );
           })}
         </div>
-        )}
-        {searchQuery.trim().length >= 3 && (
-          <section aria-label="Private listing search results" className="space-y-3">
-            <div className="flex items-center justify-between gap-3">
-              <h3 className="font-display text-lg font-bold text-white">Private listing matches</h3>
-              {privateSearchLoading && <span className="text-xs text-slate-400">Searching…</span>}
-            </div>
-            {!privateSearchLoading && !privateSearchError && searchedPrivateListings.length === 0 && (
-              <p className="text-sm text-slate-400">No private listings matched “{searchQuery.trim()}”.</p>
-            )}
-            {searchedPrivateListings.length > 0 && (
-              <ul className="grid gap-3 md:grid-cols-2">
-                {searchedPrivateListings.map((result) => (
-                  <li key={result.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300/20 bg-[#111821] p-4">
-                    <div>
-                      <p className="font-semibold text-white">{result.name}</p>
-                      <div className="mt-1 flex flex-wrap gap-2 text-[11px] text-slate-300">
-                        <span className="rounded-full bg-amber-300/10 px-2 py-1 text-amber-100">Private · Invite required</span>
-                        {result.organizationType === 'school' && (
-                          <span className="rounded-full bg-sky-300/10 px-2 py-1 text-sky-100">
-                            School{result.organizationName ? ` · ${result.organizationName}` : ''}
-                          </span>
-                        )}
-                        {result.sport && <span className="rounded-full bg-white/5 px-2 py-1 capitalize">{result.sport}</span>}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={unlockingPrivateLeague || privateInviteCode.trim().length < 8}
-                      onClick={() => void unlockPrivateListing(result.name)}
-                      className="min-h-9 rounded-lg border border-white/15 px-3 text-xs font-semibold text-white hover:bg-white/5 disabled:opacity-50"
-                    >
-                      Enter code above to unlock
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
         )}
       </section>
 

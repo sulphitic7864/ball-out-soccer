@@ -14,6 +14,8 @@ import type {
 } from '../types.ts';
 import { computeStandings } from '../utils/leagueHelpers.ts';
 import { notifyToastFromMessage } from '../utils/toastNotifications.ts';
+import { DEFAULT_HOSTING_PLANS, HOSTING_PLAN_TIER_DETAILS } from '../utils/hostingPlanTiers.ts';
+import { SupportDeskPanel } from '../components/SupportDeskPanel.tsx';
 
 interface HostAdminPortalProps {
   db: LeagueDatabase;
@@ -59,9 +61,20 @@ function databaseFromResult(result: ApiResult): LeagueDatabase | undefined {
 }
 
 function planPrice(plan: HostingPlan, cycle: 'monthly' | 'season' | 'event'): number | null {
-  if (cycle === 'monthly') return plan.monthlyPriceCad;
-  if (cycle === 'season') return plan.perSeasonPriceCad;
-  return plan.perEventPriceCad;
+  const defaultPlan = DEFAULT_HOSTING_PLANS.find((entry) => entry.id === plan.id);
+  if (cycle === 'monthly') return plan.monthlyPriceCad ?? defaultPlan?.monthlyPriceCad ?? null;
+  if (cycle === 'season') return plan.perSeasonPriceCad ?? defaultPlan?.perSeasonPriceCad ?? null;
+  return plan.perEventPriceCad ?? defaultPlan?.perEventPriceCad ?? null;
+}
+
+function dateInputMonthsFromNow(months: number): string {
+  const date = new Date();
+  const day = date.getDate();
+  date.setDate(1);
+  date.setMonth(date.getMonth() + months);
+  const lastDay = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+  date.setDate(Math.min(day, lastDay));
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
 interface FirstEventDraft {
@@ -100,6 +113,7 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
   const hostingPlansRef = React.useRef<HTMLElement>(null);
   const hostProfile = db.hostProfiles.find((profile) => profile.userId === auth.userId);
   const setupComplete = Boolean(hostProfile?.setupCompletedAt);
+  const maxAccessEndsAt = dateInputMonthsFromNow(4);
   const hostedLeagues = db.leagues.filter((league) => league.ownerUserId === auth.userId);
   const [selectedLeagueId, setSelectedLeagueId] = useState(hostedLeagues[0]?.id || '');
   const [selectedPlanId, setSelectedPlanId] = useState<HostingPlan['id']>(
@@ -894,7 +908,9 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                 className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white"
               >
                 {db.hostingPlans.filter((plan) => plan.active).map((plan) => (
-                  <option key={plan.id} value={plan.id}>{plan.name}</option>
+                  <option key={plan.id} value={plan.id}>
+                    {HOSTING_PLAN_TIER_DETAILS[plan.id].displayName}
+                  </option>
                 ))}
               </select>
             </label>
@@ -906,8 +922,8 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                 className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white"
               >
                 <option value="monthly">Monthly</option>
-                <option value="season">Per season</option>
-                <option value="event">Per event</option>
+                <option value="season">Per season (up to 4 months)</option>
+                <option value="event">Per event (up to 4 months)</option>
               </select>
             </label>
             {billingCycle !== 'monthly' && (
@@ -916,6 +932,8 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                 <input
                   type="date"
                   value={accessEndsAt}
+                  min={new Date().toISOString().slice(0, 10)}
+                  max={maxAccessEndsAt}
                   onChange={(event) => setAccessEndsAt(event.target.value)}
                   className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white"
                 />
@@ -1220,6 +1238,10 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
             </>
           )}
         </>
+      )}
+
+      {setupComplete && (
+        <SupportDeskPanel mode="host" db={db} onDatabaseUpdate={onDatabaseUpdate} />
       )}
 
       <button type="button" onClick={onBrowseLeagues} className="inline-flex min-h-10 items-center gap-2 text-sm font-semibold text-emerald-300 hover:text-emerald-200">
