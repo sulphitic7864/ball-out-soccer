@@ -21,7 +21,33 @@ import type {
 import type { AdminDashboardPageScope } from '../useAdminDashboardState.tsx';
 
 export function LeaguesPage({ scope }: { scope: AdminDashboardPageScope }) {
-  const { Calculator, Calendar, Copy, Edit3, GitBranch, Lock, Plus, Save, Search, SignInButton, StandardModal, Trash2, account, authRole, busy, calcHoursPerWeek, calcPlannedPrize, calcRefPerGame, calcTurfHourly, calculateSeasonDurationLabel, chargingLeagueId, computeDynamicPrizeDisplay, db, events, expandedEditLeagueId, handlePatchLeague, handlePatchMatch, handleProgramImageUpload, handleScheduleAlert, imageUploading, leagueDrafts, leagueSearch, matchAlertDrafts, matchDrafts, newCompetitionStructure, newKnockoutTeamCount, newLeagueCity, newLeagueCountry, newLeagueDay, newLeagueDescription, newLeagueDivision, newLeagueFeeSolo, newLeagueFeeTeam, newLeagueFormat, newLeagueGameWeeks, newLeagueGamesPerWeek, newLeagueHostEmail, newLeagueHostSocialUrl, newLeagueImageUrl, newLeagueIndoorOutdoor, newLeagueManagedByBallOut, newLeagueMaxPlayers, newLeagueMaxTeams, newLeagueMinPlayers, newLeagueName, newLeaguePickupGoalkeeperCap, newLeaguePickupOutfieldCap, newLeaguePrizeText, newLeagueRegion, newLeagueRegistrationAudience, newLeagueRosterCap, newLeagueRules, newLeagueSkill, newLeagueStartDate, newLeagueTimeWindow, newLeagueType, newLeagueVenueAddress, newLeagueVenueFields, newLeagueVenueName, newTournamentEventDatesText, newTournamentEventFormat, onDatabaseUpdate, openEditEverything, profitEst, section, setBusy, setCalcHoursPerWeek, setCalcPlannedPrize, setCalcRefPerGame, setCalcTurfHourly, setChargingLeagueId, setExpandedEditLeagueId, setLeagueSearch, setMatchAlertDrafts, setMatchDrafts, setNewCompetitionStructure, setNewKnockoutTeamCount, setNewLeagueCity, setNewLeagueCountry, setNewLeagueDay, setNewLeagueDescription, setNewLeagueDivision, setNewLeagueFeeSolo, setNewLeagueFeeTeam, setNewLeagueFormat, setNewLeagueGameWeeks, setNewLeagueGamesPerWeek, setNewLeagueHostEmail, setNewLeagueHostSocialUrl, setNewLeagueImageUrl, setNewLeagueIndoorOutdoor, setNewLeagueManagedByBallOut, setNewLeagueMaxPlayers, setNewLeagueMaxTeams, setNewLeagueMinPlayers, setNewLeagueName, setNewLeaguePickupGoalkeeperCap, setNewLeaguePickupOutfieldCap, setNewLeaguePrizeText, setNewLeagueRegion, setNewLeagueRegistrationAudience, setNewLeagueRosterCap, setNewLeagueSkill, setNewLeagueStartDate, setNewLeagueTimeWindow, setNewLeagueType, setNewLeagueVenueAddress, setNewLeagueVenueFields, setNewLeagueVenueName, setNewTournamentEventDatesText, setNewTournamentEventFormat, setShowNewLeagueForm, setStatusMsg, showNewLeagueForm, updateLeagueDraftField, venueAddress, venueName, visibleLeagues, waitlistNotificationMessage } = scope;
+  const { Calculator, Calendar, Copy, Edit3, GitBranch, Lock, Plus, Save, Search, SignInButton, StandardModal, Trash2, account, authRole, busy, calcHoursPerWeek, calcPlannedPrize, calcRefPerGame, calcTurfHourly, calculateSeasonDurationLabel, chargingLeagueId, computeDynamicPrizeDisplay, db, events, expandedEditLeagueId, handlePatchLeague, handlePatchMatch, handleProgramImageUpload, handleScheduleAlert, imageUploading, leagueDrafts, leagueSearch, matchAlertDrafts, matchDrafts, newCompetitionStructure, newKnockoutTeamCount, newLeagueCity, newLeagueCountry, newLeagueDay, newLeagueDescription, newLeagueDivision, newLeagueFeeSolo, newLeagueFeeTeam, newLeagueFormat, newLeagueGameWeeks, newLeagueGamesPerWeek, newLeagueHostEmail, newLeagueHostSocialUrl, newLeagueImageUrl, newLeagueIndoorOutdoor, newLeagueManagedByBallOut, newLeagueMaxPlayers, newLeagueMaxTeams, newLeagueMinPlayers, newLeagueName, newLeaguePickupGoalkeeperCap, newLeaguePickupOutfieldCap, newLeaguePrizeText, newLeagueRegion, newLeagueRegistrationAudience, newLeagueRosterCap, newLeagueRules, newLeagueSkill, newLeagueStartDate, newLeagueTimeWindow, newLeagueType, newLeagueVenueAddress, newLeagueVenueFields, newLeagueVenueName, newTournamentEventDatesText, newTournamentEventFormat, onDatabaseUpdate, openEditEverything, profitEst, section, setBusy, setCalcHoursPerWeek, setCalcPlannedPrize, setCalcRefPerGame, setCalcTurfHourly, setChargingLeagueId, setExpandedEditLeagueId, setLeagueSearch, setMatchAlertDrafts, setMatchDrafts, setNewCompetitionStructure, setNewKnockoutTeamCount, setNewLeagueCity, setNewLeagueCountry, setNewLeagueDay, setNewLeagueDescription, setNewLeagueDivision, setNewLeagueFeeSolo, setNewLeagueFeeTeam, setNewLeagueFormat, setNewLeagueGameWeeks, setNewLeagueGamesPerWeek, setNewLeagueHostEmail, setNewLeagueHostSocialUrl, setNewLeagueImageUrl, setNewLeagueIndoorOutdoor, setNewLeagueManagedByBallOut, setNewLeagueMaxPlayers, setNewLeagueMaxTeams, setNewLeagueMinPlayers, setNewLeagueName, setNewLeaguePickupGoalkeeperCap, setNewLeaguePickupOutfieldCap, setNewLeaguePrizeText, setNewLeagueRegion, setNewLeagueRegistrationAudience, setNewLeagueRosterCap, setNewLeagueSkill, setNewLeagueStartDate, setNewLeagueTimeWindow, setNewLeagueType, setNewLeagueVenueAddress, setNewLeagueVenueFields, setNewLeagueVenueName, setNewTournamentEventDatesText, setNewTournamentEventFormat, setShowNewLeagueForm, setStatusMsg, showNewLeagueForm, updateLeagueDraftField, useState, venueAddress, venueName, visibleLeagues, waitlistNotificationMessage } = scope;
+  const [inviteCode, setInviteCode] = useState('');
+  const [inviteCodeLeagueId, setInviteCodeLeagueId] = useState('');
+  const [inviteCodeBusy, setInviteCodeBusy] = useState('');
+
+  const handleGenerateInviteCode = async (leagueId: string) => {
+    setInviteCodeBusy(leagueId);
+    setInviteCode('');
+    try {
+      const token = await account.getToken();
+      if (!token) throw new Error('Sign in with the platform-owner account to create an invite code.');
+      const response = await fetch(`/api/leagues/${leagueId}/invite-code`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Could not create an invite code.');
+      setInviteCodeLeagueId(leagueId);
+      setInviteCode(result.code);
+      await handlePatchLeague(leagueId, { visibility: 'private' });
+      setStatusMsg('Private invite code created. Copy it now; it cannot be retrieved later.');
+    } catch (error) {
+      setStatusMsg(error instanceof Error ? error.message : 'Could not create an invite code.');
+    } finally {
+      setInviteCodeBusy('');
+    }
+  };
   return (
         <div className="space-y-6">
           <div className="flex flex-col items-stretch gap-3">
@@ -1001,6 +1027,22 @@ h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300
                           <Copy className="h-3.5 w-3.5" />
                           <span>Duplicate</span>
                         </button>
+
+                        <button
+                          type="button"
+                          disabled={inviteCodeBusy === lg.id}
+                          onClick={() => void handleGenerateInviteCode(lg.id)}
+                          className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-400/10 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-400/20 disabled:cursor-wait disabled:opacity-50"
+                        >
+                          <Lock className="h-3.5 w-3.5" />
+                          <span>{inviteCodeBusy === lg.id ? 'Creating…' : 'Create Invite Access'}</span>
+                        </button>
+
+                        {inviteCodeLeagueId === lg.id && inviteCode && (
+                          <span className="rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-1.5 text-xs text-amber-100">
+                            Invite code: <strong className="font-mono tracking-widest">{inviteCode}</strong>
+                          </span>
+                        )}
 
                         {competitionStructure !== 'knockout-only' && (
                           <button

@@ -89,8 +89,6 @@ interface FirstEventDraft {
   venueName?: string;
   sport?: HostSport;
   competitionKind?: HostDefaultMode;
-  privateCompetition?: boolean;
-  publicApplicationsWhenPrivate?: boolean;
 }
 
 function readFirstEventDraft(userId?: string): FirstEventDraft {
@@ -150,12 +148,6 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
   const [competitionSport, setCompetitionSport] = useState<HostSport>(
     savedFirstEventDraft.sport || hostProfile?.primarySport || 'soccer'
   );
-  const [privateCompetition, setPrivateCompetition] = useState(
-    Boolean(savedFirstEventDraft.privateCompetition)
-  );
-  const [publicApplicationsWhenPrivate, setPublicApplicationsWhenPrivate] = useState(
-    Boolean(savedFirstEventDraft.publicApplicationsWhenPrivate)
-  );
   const [teamName, setTeamName] = useState('');
   const [captainName, setCaptainName] = useState('');
   const [captainEmail, setCaptainEmail] = useState('');
@@ -170,7 +162,6 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
   const [replacementFeeHandling, setReplacementFeeHandling] =
     useState<'remaining-balance' | 'free'>('free');
   const [replacementFee, setReplacementFee] = useState('');
-  const [inviteCode, setInviteCode] = useState('');
   const setFeedback = (message: string) => notifyToastFromMessage(message);
   const [busyAction, setBusyAction] = useState('');
   const [visibilityDraft, setVisibilityDraft] = useState<'public' | 'private'>('public');
@@ -326,8 +317,6 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
           venueName,
           sport: competitionSport,
           competitionKind,
-          privateCompetition,
-          publicApplicationsWhenPrivate,
         } satisfies FirstEventDraft)
       );
     } catch (error) {
@@ -341,8 +330,6 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
     venueName,
     competitionSport,
     competitionKind,
-    privateCompetition,
-    publicApplicationsWhenPrivate,
   ]);
 
   useEffect(() => {
@@ -539,9 +526,7 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
         logoUrl: hostProfile?.logoUrl,
         hostEmail: auth.email,
         managedByBallOut: false,
-        visibility: privateCompetition ? 'private' : 'public',
-        allowPublicFreeAgentApplications:
-          privateCompetition && publicApplicationsWhenPrivate,
+        visibility: 'public',
         leagueType: tournament ? 'Tournament' : 'League',
         sport: competitionSport,
         tournamentEventFormat:
@@ -562,10 +547,6 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
       setSelectedLeagueId(createdLeague.id);
       setCompetitionName('');
       window.sessionStorage.removeItem(`ball-out-first-event:${auth.userId}`);
-      if (privateCompetition) {
-        const codeResult = await makeRequest(`/api/leagues/${createdLeague.id}/invite-code`, {});
-        setInviteCode(codeResult.code || '');
-      }
       setFeedback('Competition created in your organizer workspace.');
     } catch (error) {
       setFeedback(error instanceof Error ? error.message : 'Could not create this competition.');
@@ -624,22 +605,6 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
       setFeedback('Request sent to platform support. You can follow its status in your host support inbox.');
     } catch (error) {
       setFeedback(error instanceof Error ? error.message : 'Could not send this request.');
-    } finally {
-      setBusyAction('');
-    }
-  };
-
-  const handleGenerateInviteCode = async () => {
-    if (!activeLeague) return;
-    setBusyAction('invite-code');
-    setFeedback('');
-    try {
-      const result = await makeRequest(`/api/leagues/${activeLeague.id}/invite-code`, {});
-      setInviteCode(result.code || '');
-      setVisibilityDraft('private');
-      setFeedback('A new invite code was created. Copy it now; only its hash is stored.');
-    } catch (error) {
-      setFeedback(error instanceof Error ? error.message : 'Could not generate an invite code.');
     } finally {
       setBusyAction('');
     }
@@ -1106,21 +1071,6 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
               {' · '}School listings show your school name; this host code is separate from private event invite codes.
             </p>
           </div>
-          <label className="inline-flex items-center gap-2 text-sm text-slate-300">
-            <input type="checkbox" checked={privateCompetition} onChange={(event) => setPrivateCompetition(event.target.checked)} />
-            Keep this competition private and create an invite code
-          </label>
-          {privateCompetition && (
-            <label className="flex items-start gap-2 text-sm text-slate-300">
-              <input
-                type="checkbox"
-                checked={publicApplicationsWhenPrivate}
-                onChange={(event) => setPublicApplicationsWhenPrivate(event.target.checked)}
-                className="mt-1"
-              />
-              <span>Allow public free-agent applications to open roster replacement spots</span>
-            </label>
-          )}
           <button type="submit" disabled={busyAction === 'create-league' || hostProfile?.status === 'paused'} className="block min-h-10 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50">
             {busyAction === 'create-league'
               ? 'Creating…'
@@ -1130,11 +1080,6 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                 ? hostedLeagues.length === 0 ? 'Create first event' : 'Create competition'
                 : 'Continue to hosting plan'}
           </button>
-          {inviteCode && (
-            <p className="rounded-lg border border-amber-400/30 bg-amber-400/10 p-3 text-sm text-amber-100">
-              Private invite code: <strong className="font-mono tracking-widest">{inviteCode}</strong> — copy it now; a hash is stored and it cannot be retrieved later.
-            </p>
-          )}
         </form>
       )}
 
@@ -1177,7 +1122,6 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                     <label className="text-xs text-slate-400">Visibility
                       <select value={visibilityDraft} onChange={(event) => setVisibilityDraft(event.target.value as typeof visibilityDraft)} className="mt-1 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 py-2 text-sm text-white">
                         <option value="public">Public discovery</option>
-                        <option value="private">Private / invite required</option>
                       </select>
                     </label>
                   </div>
@@ -1262,9 +1206,7 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <button type="button" disabled={busyAction === 'save-settings'} onClick={() => void handleSaveLeagueSettings()} className="min-h-10 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50">Save settings</button>
-                    <button type="button" disabled={busyAction === 'invite-code'} onClick={() => void handleGenerateInviteCode()} className="min-h-10 rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Generate invite code</button>
                   </div>
-                  {inviteCode && <p className="text-sm text-amber-200">Invite code: <strong className="font-mono tracking-widest">{inviteCode}</strong></p>}
                   <form onSubmit={(event) => void handleRequestAddonQuote(event)} className="space-y-3 rounded-xl border border-emerald-400/20 bg-emerald-500/5 p-3">
                     <div>
                       <h4 className="text-sm font-semibold text-white">Add-ons &amp; included gear</h4>

@@ -80,7 +80,7 @@ export const WhatAreWePage: React.FC<WhatAreWePageProps> = ({
           {
             icon: ShieldCheck,
             title: 'Super-Admin',
-            route: '/super-admin',
+            route: '/admin',
             text: 'The platform owner manages site content, hosting plans, promotions, host profiles, and access passes.',
           },
           {

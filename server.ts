@@ -6114,8 +6114,8 @@ export async function createApp() {
     if (!identity) return;
     const league = db.leagues.find((entry) => entry.id === req.params.id);
     if (!league) return res.status(404).json({ error: 'Competition not found.' });
-    if (identity.role !== 'admin' && league.ownerUserId !== identity.userId) {
-      return res.status(403).json({ error: 'Only the platform owner or competition host can create an invite code.' });
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Only the platform owner can create an invite code.' });
     }
     const inviteAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     const code = Array.from(
@@ -6604,6 +6604,9 @@ export async function createApp() {
     if (body.visibility !== undefined && body.visibility !== 'public' && body.visibility !== 'private') {
       return res.status(400).json({ error: 'Choose public or private visibility for this competition.' });
     }
+    if (body.visibility === 'private' && identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Only the platform owner can invite access to a private competition.' });
+    }
     if (
       body.allowPublicFreeAgentApplications !== undefined &&
       typeof body.allowPublicFreeAgentApplications !== 'boolean'
@@ -7000,6 +7003,9 @@ export async function createApp() {
     };
     if (body.visibility !== undefined && body.visibility !== 'public' && body.visibility !== 'private') {
       return res.status(400).json({ error: 'Choose public or private visibility for this competition.' });
+    }
+    if (body.visibility === 'private' && identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Only the platform owner can invite access to a private competition.' });
     }
     if (
       body.allowPublicFreeAgentApplications !== undefined &&

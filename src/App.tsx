@@ -42,7 +42,7 @@ function getRouteState(): {
     'plans',
   ];
 
-  if (pathname === '/admin' || pathname.startsWith('/admin/') || pathname === '/super-admin') {
+  if (pathname === '/admin' || pathname.startsWith('/admin/')) {
     return {
       tab: 'admin',
       leagueType: 'All',
@@ -196,7 +196,7 @@ export default function App() {
   const navigateToPage = (path: string) => {
     if (window.location.pathname !== path) window.history.pushState({}, '', path);
     setCurrentPath(path);
-    if (path === '/admin' || path.startsWith('/admin/') || path === '/super-admin') {
+    if (path === '/admin' || path.startsWith('/admin/')) {
       const section = path.split('/')[2] as AdminSection | undefined;
       const validSections: AdminSection[] = [
         'referee', 'leagues', 'supercup', 'customizer', 'staff', 'ops', 'community',
