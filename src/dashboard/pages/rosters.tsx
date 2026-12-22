@@ -21,7 +21,7 @@ import type {
 import type { AdminDashboardPageScope } from '../useAdminDashboardState.tsx';
 
 export function RostersPage({ scope }: { scope: AdminDashboardPageScope }) {
-  const { Plus, UserPlus, account, adminTeamCaptainEmail, adminTeamCaptainGender, adminTeamCaptainName, adminTeamCaptainPosition, adminTeamGenderOptions, adminTeamLeague, adminTeamLeagueId, adminTeamName, busy, db, handleAdminAddRosterPlayer, handleAdminCreateTeam, isPickupTournamentFormat, removingParticipantId, rosterGenderOptions, rosterLeagueId, rosterLeagueParticipants, rosterManagerLeague, rosterManagerPlayers, rosterManagerTeam, rosterManagerTeams, rosterNotice, rosterPlayerEmail, rosterPlayerGender, rosterPlayerName, rosterPlayerPosition, rosterTeamId, setAdminTeamCaptainEmail, setAdminTeamCaptainGender, setAdminTeamCaptainName, setAdminTeamCaptainPosition, setAdminTeamLeagueId, setAdminTeamName, setParticipantPendingRemoval, setRosterLeagueId, setRosterNotice, setRosterPlayerEmail, setRosterPlayerGender, setRosterPlayerName, setRosterPlayerPosition, setRosterTeamId } = scope;
+  const { Plus, StandardModal, Trash2, UserPlus, account, adminTeamCaptainEmail, adminTeamCaptainGender, adminTeamCaptainName, adminTeamCaptainPosition, adminTeamGenderOptions, adminTeamLeague, adminTeamLeagueId, adminTeamName, busy, db, deletingTeamId, handleAdminAddRosterPlayer, handleAdminCreateTeam, handleAdminDeleteTeam, isPickupTournamentFormat, removingParticipantId, rosterGenderOptions, rosterLeagueId, rosterLeagueParticipants, rosterManagerLeague, rosterManagerPlayers, rosterManagerTeam, rosterManagerTeams, rosterNotice, rosterPlayerEmail, rosterPlayerGender, rosterPlayerName, rosterPlayerPosition, rosterTeamId, setAdminTeamCaptainEmail, setAdminTeamCaptainGender, setAdminTeamCaptainName, setAdminTeamCaptainPosition, setAdminTeamLeagueId, setAdminTeamName, setParticipantPendingRemoval, setRosterLeagueId, setRosterNotice, setRosterPlayerEmail, setRosterPlayerGender, setRosterPlayerName, setRosterPlayerPosition, setRosterTeamId, setTeamPendingRemoval, teamPendingRemoval } = scope;
   return (
         <div className="space-y-5">
           {rosterNotice && (
@@ -369,11 +369,25 @@ export function RostersPage({ scope }: { scope: AdminDashboardPageScope }) {
 
           {rosterManagerTeam && (
             <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#111821]">
-              <div className="border-b border-white/10 px-5 py-4">
-                <h3 className="font-display text-lg font-bold text-white">{rosterManagerTeam.name} Roster</h3>
-                <p className="mt-1 text-xs text-slate-400">
-                  {rosterManagerLeague?.name} · {rosterManagerPlayers.length} player{rosterManagerPlayers.length === 1 ? '' : 's'}
-                </p>
+              <div className="flex flex-col gap-3 border-b border-white/10 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h3 className="font-display text-lg font-bold text-white">{rosterManagerTeam.name} Roster</h3>
+                  <p className="mt-1 text-xs text-slate-400">
+                    {rosterManagerLeague?.name} · {rosterManagerPlayers.length} player{rosterManagerPlayers.length === 1 ? '' : 's'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRosterNotice(null);
+                    setTeamPendingRemoval(rosterManagerTeam);
+                  }}
+                  disabled={deletingTeamId !== ''}
+                  className="inline-flex min-h-9 shrink-0 items-center justify-center gap-2 rounded-lg border border-rose-400/25 px-3 py-2 text-xs font-semibold text-rose-200 hover:bg-rose-500/10 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Delete team
+                </button>
               </div>
               {rosterManagerPlayers.length === 0 ? (
                 <p className="p-5 text-xs text-slate-400">No players are currently assigned to this team.</p>
@@ -403,6 +417,55 @@ export function RostersPage({ scope }: { scope: AdminDashboardPageScope }) {
               )}
             </div>
           )}
+
+          <StandardModal
+            open={Boolean(teamPendingRemoval)}
+            title="Delete team?"
+            description="This permanently removes the selected team and its roster."
+            size="standard"
+            onClose={() => {
+              if (deletingTeamId === '') setTeamPendingRemoval(null);
+            }}
+            footer={
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={deletingTeamId !== ''}
+                  onClick={() => setTeamPendingRemoval(null)}
+                  className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-200 hover:bg-white/5 disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingTeamId !== ''}
+                  onClick={() => {
+                    if (teamPendingRemoval) void handleAdminDeleteTeam(teamPendingRemoval);
+                  }}
+                  className="min-h-10 rounded-lg bg-rose-500 px-4 text-xs font-bold text-white hover:bg-rose-400 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {deletingTeamId === teamPendingRemoval?.id ? 'Deleting…' : 'Delete team'}
+                </button>
+              </div>
+            }
+          >
+            {teamPendingRemoval && (
+              <div className="space-y-3 text-sm text-slate-300">
+                <p>
+                  Delete <strong className="text-white">{teamPendingRemoval.name}</strong> from{' '}
+                  <strong className="text-white">{rosterManagerLeague?.name || 'this competition'}</strong>?
+                </p>
+                <p className="text-xs leading-relaxed text-slate-400">
+                  Its players, team invites, roster openings, and team-specific records will be removed. Matches involving this team will also be removed. Payments are not automatically refunded.
+                </p>
+                {rosterNotice?.type === 'error' && (
+                  <p role="alert" className="rounded-lg border border-rose-400/20 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                    {rosterNotice.message}
+                  </p>
+                )}
+              </div>
+            )}
+          </StandardModal>
         </div>
   );
 }

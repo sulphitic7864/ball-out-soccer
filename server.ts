@@ -7790,6 +7790,103 @@ export async function createApp() {
     res.json(db);
   });
 
+  app.delete('/api/admin/teams/:id', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Only an administrator can delete a team.' });
+    }
+
+    const team = db.teams.find((entry) => entry.id === req.params.id);
+    if (!team) return res.status(404).json({ error: 'Team not found.' });
+
+    const teamId = team.id;
+    const playerIds = new Set(
+      db.players.filter((player) => player.teamId === teamId).map((player) => player.id)
+    );
+    const matchIds = new Set(
+      db.matches
+        .filter((match) => match.homeTeamId === teamId || match.awayTeamId === teamId)
+        .map((match) => match.id)
+    );
+    const openingIds = new Set(
+      (db.rosterOpenings || [])
+        .filter((opening) => opening.teamId === teamId)
+        .map((opening) => opening.id)
+    );
+
+    db.teams = db.teams.filter((entry) => entry.id !== teamId);
+    db.players = db.players.filter((entry) => entry.teamId !== teamId);
+    db.matches = db.matches.filter((entry) => !matchIds.has(entry.id));
+    db.transfers = db.transfers.filter(
+      (entry) =>
+        entry.fromTeamId !== teamId &&
+        entry.toTeamId !== teamId &&
+        entry.borrowingTeamId !== teamId &&
+        entry.lendingTeamId !== teamId
+    );
+    db.teamMessages = db.teamMessages.filter((entry) => entry.teamId !== teamId);
+    db.directMessages = db.directMessages.filter(
+      (entry) => !playerIds.has(entry.fromPlayerId) && !playerIds.has(entry.toPlayerId)
+    );
+    db.rides = db.rides.filter(
+      (entry) => !playerIds.has(entry.riderPlayerId) && !playerIds.has(entry.driverPlayerId || '')
+    );
+    db.rsvps = db.rsvps.filter(
+      (entry) =>
+        entry.teamId !== teamId &&
+        !matchIds.has(entry.matchId) &&
+        !playerIds.has(entry.playerId)
+    );
+    db.polls = db.polls.filter((entry) => entry.teamId !== teamId);
+    db.opponentMessages = db.opponentMessages.filter((entry) => !matchIds.has(entry.matchId));
+    db.subRequests = db.subRequests.filter(
+      (entry) => entry.teamId !== teamId && !matchIds.has(entry.matchId)
+    );
+    db.motmVotes = db.motmVotes.filter(
+      (entry) =>
+        entry.teamId !== teamId &&
+        !matchIds.has(entry.matchId) &&
+        !playerIds.has(entry.voterPlayerId) &&
+        !playerIds.has(entry.nomineePlayerId)
+    );
+    db.teamInvites = db.teamInvites.filter(
+      (entry) =>
+        entry.teamId !== teamId &&
+        !openingIds.has(entry.rosterOpeningId || '') &&
+        !playerIds.has(entry.invitedPlayerId || '') &&
+        !playerIds.has(entry.invitedByPlayerId || '') &&
+        !playerIds.has(entry.applicantPlayerId || '')
+    );
+    db.freeAgentInvites = db.freeAgentInvites.filter(
+      (entry) => entry.inviterTeamId !== teamId && !playerIds.has(entry.inviterPlayerId)
+    );
+    db.rosterOpenings = (db.rosterOpenings || []).filter(
+      (entry) => entry.teamId !== teamId
+    );
+    db.pressConferences = (db.pressConferences || []).filter(
+      (entry) => entry.teamId !== teamId && !matchIds.has(entry.matchId)
+    );
+    db.matchReactions = (db.matchReactions || []).filter(
+      (entry) => !matchIds.has(entry.matchId) && !playerIds.has(entry.playerId)
+    );
+    db.teamAchievements = (db.teamAchievements || []).filter(
+      (entry) => entry.teamId !== teamId && !matchIds.has(entry.matchId || '')
+    );
+    db.newsPosts = (db.newsPosts || []).map((entry) =>
+      entry.teamId === teamId
+        ? { ...entry, isGlobal: true, teamId: '', teamName: 'Community' }
+        : entry
+    );
+    db.mutedPlayerIds = db.mutedPlayerIds.filter((id) => !playerIds.has(id));
+    db.championsCup.matches = db.championsCup.matches.filter(
+      (entry) => entry.homeTeamId !== teamId && entry.awayTeamId !== teamId
+    );
+
+    saveDatabase(db);
+    res.json({ db, deletedTeam: team });
+  });
+
   // 1-Click Duplicate League
   app.post('/api/leagues/:id/duplicate', (req, res) => {
     const src = db.leagues.find((l) => l.id === req.params.id);
