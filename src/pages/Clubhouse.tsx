@@ -146,6 +146,13 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
   const actingPlayer = roster.find(
     (player) => player.email.trim().toLowerCase() === accountEmail
   );
+  const accountRoleLabel = auth.isHostAdmin
+    ? actingPlayer
+      ? 'Ball Out Soccer (Host & Player)'
+      : 'Ball Out Soccer (Host)'
+    : actingPlayer
+      ? 'Ball Out Soccer (Player)'
+      : '';
   const isActingRosterCaptain = Boolean(
     team &&
       actingPlayer?.teamId === team.id &&
@@ -833,6 +840,11 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
           </div>
 
           <div className="flex flex-wrap gap-2.5">
+            {accountRoleLabel && (
+              <span className="inline-flex min-h-[42px] items-center rounded-lg border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-200">
+                {accountRoleLabel}
+              </span>
+            )}
             {userTeams.length > 1 && (
               <select
                 aria-label="Select your team"
