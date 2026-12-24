@@ -9487,6 +9487,8 @@ export async function createApp() {
             primaryUnavailableMatchIds: [],
             partnerUnavailableMatchIds: [],
             makeupMatchIds: [],
+            primaryMakeupMatchIds: [],
+            partnerMakeupMatchIds: [],
             handoffs: [],
           }
         : undefined,
@@ -9808,7 +9810,10 @@ export async function createApp() {
           handoff.coveringRole === coveringRole
       ).length;
       const targetMakeupCount = Math.floor(missedCount / 2) * 2;
-      const makeupMatchIds = onCall.makeupMatchIds || [];
+      const makeupMatchIds =
+        unavailableRole === 'primary'
+          ? onCall.primaryMakeupMatchIds || []
+          : onCall.partnerMakeupMatchIds || [];
       const needed = Math.max(0, targetMakeupCount - makeupMatchIds.length);
       if (needed === 0) return [];
       const futureMatches = db.matches
@@ -9828,7 +9833,14 @@ export async function createApp() {
       granted.forEach((matchId) => {
         assignments[matchId] = unavailableRole;
       });
-      onCall.makeupMatchIds = [...makeupMatchIds, ...granted];
+      if (unavailableRole === 'primary') {
+        onCall.primaryMakeupMatchIds = [...makeupMatchIds, ...granted];
+      } else {
+        onCall.partnerMakeupMatchIds = [...makeupMatchIds, ...granted];
+      }
+      onCall.makeupMatchIds = [
+        ...new Set([...(onCall.makeupMatchIds || []), ...granted]),
+      ];
       onCall.matchAssignments = assignments;
       return granted;
     };
@@ -10161,29 +10173,37 @@ export async function createApp() {
     const paymentClient = requireStripe(res);
     if (!paymentClient) return;
     try {
-      const checkoutUrl = await createFreeAgentCheckout(
-        paymentClient,
-        player,
-        team,
-        league,
-        identity.userId,
-        player.onCallPartner ? league.entryFeeSolo / 2 : undefined
-      );
+      const primarySharePaid =
+        player.onCallPartner?.primaryPaymentStatus === 'Paid';
+      const checkoutUrl = primarySharePaid
+        ? undefined
+        : await createFreeAgentCheckout(
+            paymentClient,
+            player,
+            team,
+            league,
+            identity.userId,
+            player.onCallPartner ? league.entryFeeSolo / 2 : undefined
+          );
       let partnerCheckoutUrl: string | undefined;
       let partnerInviteDeliveryError: string | undefined;
       if (player.onCallPartner) {
-        partnerCheckoutUrl = await createOnCallPartnerCheckout(
-          paymentClient,
-          player,
-          team,
-          league
-        );
+        if (player.onCallPartner.partnerPaymentStatus !== 'Paid') {
+          partnerCheckoutUrl = await createOnCallPartnerCheckout(
+            paymentClient,
+            player,
+            team,
+            league
+          );
+        }
         try {
-          await sendAppEmail({
-            to: player.onCallPartner.partnerEmail,
-            subject: 'Your Ball Out Soccer on-call partner payment link',
-            html: `<p>Hi ${escapeHtml(player.onCallPartner.partnerName)},</p><p>${escapeHtml(player.name)} added you as their on-call partner for <strong>${escapeHtml(league.name)}</strong>.</p><p><a href="${partnerCheckoutUrl}">Pay your on-call partner share</a></p>`,
-          });
+          if (partnerCheckoutUrl) {
+            await sendAppEmail({
+              to: player.onCallPartner.partnerEmail,
+              subject: 'Your Ball Out Soccer on-call partner payment link',
+              html: `<p>Hi ${escapeHtml(player.onCallPartner.partnerName)},</p><p>${escapeHtml(player.name)} added you as their on-call partner for <strong>${escapeHtml(league.name)}</strong>.</p><p><a href="${partnerCheckoutUrl}">Pay your on-call partner share</a></p>`,
+            });
+          }
         } catch (emailError) {
           partnerInviteDeliveryError =
             emailError instanceof Error

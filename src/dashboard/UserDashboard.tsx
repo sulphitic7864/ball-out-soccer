@@ -72,6 +72,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   };
   const [savingPlayerId, setSavingPlayerId] = useState('');
   const [payingPlayerId, setPayingPlayerId] = useState('');
+  const [partnerPaymentLinks, setPartnerPaymentLinks] = useState<Record<string, string>>({});
   const setPaymentFeedback = (feedback: { playerId: string; message: string } | null) => {
     if (feedback) notifyToast(feedback.message, feedback.message.includes('already complete') ? 'info' : 'error');
   };
@@ -192,6 +193,17 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       if (!response.ok) throw new Error(data.error || 'Could not start secure registration payment.');
       if (typeof data.checkoutUrl === 'string') {
         window.location.assign(data.checkoutUrl);
+        return;
+      }
+      if (typeof data.partnerCheckoutUrl === 'string') {
+        setPartnerPaymentLinks((current) => ({
+          ...current,
+          [player.id]: data.partnerCheckoutUrl,
+        }));
+        notifyToast(
+          'Your partner’s secure payment link is ready. Copy it from your registration card.',
+          'success'
+        );
         return;
       }
       if (data.complete) {
@@ -633,6 +645,17 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                         </button>
                       </div>
                     )}
+                  {partnerPaymentLinks[player.id] && (
+                    <div className="mt-4 rounded-lg border border-emerald-400/25 bg-emerald-500/5 p-3">
+                      <p className="text-xs font-semibold text-white">Partner payment link</p>
+                      <input
+                        readOnly
+                        value={partnerPaymentLinks[player.id]}
+                        aria-label="On-call partner Stripe payment link"
+                        className="mt-2 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 py-2 text-xs font-mono text-slate-200"
+                      />
+                    </div>
+                  )}
                   {team && (
                     <button
                       type="button"

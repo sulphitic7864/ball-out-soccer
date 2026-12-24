@@ -718,7 +718,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
           teamId: data.team.id,
           playerId: data.player.id,
           registrationStatus: pStatus,
-          pendingAmount: soloFee,
+          pendingAmount: mode === 'on-call' ? soloFee / 2 : soloFee,
           friendInvite: data.friendInvite,
           partnerCheckoutUrl: data.partnerCheckoutUrl,
           partnerInviteDeliveryError: data.partnerInviteDeliveryError,

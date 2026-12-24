@@ -372,6 +372,8 @@ export interface OnCallPartnerProfile {
   primaryUnavailableMatchIds?: string[];
   partnerUnavailableMatchIds?: string[];
   makeupMatchIds?: string[];
+  primaryMakeupMatchIds?: string[];
+  partnerMakeupMatchIds?: string[];
   handoffs?: OnCallHandoff[];
 }
 
