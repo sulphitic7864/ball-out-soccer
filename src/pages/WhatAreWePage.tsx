@@ -12,6 +12,7 @@ import {
   MessageCircle,
   MessageSquare,
   Newspaper,
+  Search,
   ShieldCheck,
   Trophy,
   Users,
@@ -139,6 +140,73 @@ export const WhatAreWePage: React.FC<WhatAreWePageProps> = ({
           className="inline-flex min-h-10 items-center justify-center gap-2 self-start rounded-lg bg-emerald-400 px-4 py-2 text-sm font-bold text-slate-950 hover:bg-emerald-300 sm:self-auto"
         >
           Start hosting <ArrowRight className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>
+    </section>
+    <section
+      className="mt-10 rounded-2xl border border-amber-300/20 bg-gradient-to-br from-amber-300/5 via-[#111821] to-[#111821] p-6 sm:p-8"
+      aria-labelledby="joining-steps-title"
+    >
+      <header className="mx-auto max-w-3xl text-center">
+        <p className="text-xs font-bold uppercase tracking-[0.2em] text-amber-200">
+          For players
+        </p>
+        <h2 id="joining-steps-title" className="mt-3 font-display text-2xl font-extrabold text-white sm:text-3xl">
+          How Joining Works in 3 Steps
+        </h2>
+        <p className="mt-2 text-sm leading-relaxed text-slate-400">
+          Find the right game, confirm you understand the safety notice, then complete registration.
+        </p>
+      </header>
+      <ol className="mt-6 grid gap-3 md:grid-cols-3">
+        <li className="rounded-xl border border-white/10 bg-[#090D12]/70 p-5">
+          <div className="flex items-center justify-between">
+            <span className="rounded-full bg-amber-300/10 px-2.5 py-1 text-xs font-bold text-amber-100">
+              Step 1
+            </span>
+            <Search className="h-5 w-5 text-amber-200" aria-hidden="true" />
+          </div>
+          <h3 className="mt-4 text-base font-bold text-white">Filter by sport and format</h3>
+          <p className="mt-2 text-sm leading-relaxed text-slate-400">
+            Narrow listings by sport and competition format to find a league, tournament, or pickup run.
+            Use a private event’s six-character invite code in the directory to reveal its listing.
+          </p>
+        </li>
+        <li className="rounded-xl border border-white/10 bg-[#090D12]/70 p-5">
+          <div className="flex items-center justify-between">
+            <span className="rounded-full bg-sky-300/10 px-2.5 py-1 text-xs font-bold text-sky-100">
+              Step 2
+            </span>
+            <ShieldCheck className="h-5 w-5 text-sky-200" aria-hidden="true" />
+          </div>
+          <h3 className="mt-4 text-base font-bold text-white">Acknowledge the safety notice</h3>
+          <p className="mt-2 text-sm leading-relaxed text-slate-400">
+            Select <strong className="text-white">Yes, I understand</strong> to continue, then complete
+            the required waiver. Choose <strong className="text-white">No, exit registration</strong> to leave.
+          </p>
+        </li>
+        <li className="rounded-xl border border-white/10 bg-[#090D12]/70 p-5">
+          <div className="flex items-center justify-between">
+            <span className="rounded-full bg-emerald-400/10 px-2.5 py-1 text-xs font-bold text-emerald-200">
+              Step 3
+            </span>
+            <CreditCard className="h-5 w-5 text-emerald-200" aria-hidden="true" />
+          </div>
+          <h3 className="mt-4 text-base font-bold text-white">Pay any fee due and join</h3>
+          <p className="mt-2 text-sm leading-relaxed text-slate-400">
+            Complete secure checkout when a registration fee is due. An invite code unlocks a private
+            listing; it does not waive any fee shown during registration.
+          </p>
+        </li>
+      </ol>
+      <div className="mt-5 flex flex-col gap-3 rounded-xl border border-amber-300/20 bg-amber-300/5 p-4 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-sm text-slate-300">Ready to find your next game?</p>
+        <button
+          type="button"
+          onClick={onBrowseLeagues}
+          className="inline-flex min-h-10 items-center justify-center gap-2 self-start rounded-lg bg-amber-300 px-4 py-2 text-sm font-bold text-slate-950 hover:bg-amber-200 sm:self-auto"
+        >
+          Browse leagues & events <ArrowRight className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
     </section>
