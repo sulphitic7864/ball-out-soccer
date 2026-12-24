@@ -2,11 +2,15 @@ import React from 'react';
 import {
   ArrowLeftRight,
   ArrowRight,
+  Car,
   Clock3,
   Eye,
   EyeOff,
+  Globe,
   LockKeyhole,
+  MessageCircle,
   MessageSquare,
+  Newspaper,
   ShieldCheck,
   Trophy,
   Users,
@@ -228,6 +232,74 @@ export const WhatAreWePage: React.FC<WhatAreWePageProps> = ({
         <ArrowLeftRight className="h-4 w-4 text-violet-200" aria-hidden="true" />
         <span className="text-slate-300">Switch once; the league context follows across player spaces.</span>
       </div>
+    </section>
+    <section
+      className="mt-10 rounded-2xl border border-sky-300/20 bg-gradient-to-br from-sky-400/5 via-[#111821] to-[#111821] p-6 sm:p-8"
+      aria-labelledby="community-spaces-title"
+    >
+      <header className="max-w-3xl">
+        <p className="text-xs font-bold uppercase tracking-[0.2em] text-sky-300">
+          Find your people
+        </p>
+        <h2 id="community-spaces-title" className="mt-3 font-display text-2xl font-extrabold text-white sm:text-3xl">
+          Two Community spaces, with different reach
+        </h2>
+        <p className="mt-2 text-sm leading-relaxed text-slate-300">
+          Keep league conversations focused on one competition, or connect with players across Ball Out.
+        </p>
+      </header>
+      <div className="mt-6 grid gap-4 lg:grid-cols-2">
+        <article className="rounded-xl border border-violet-300/20 bg-[#090D12]/70 p-5">
+          <div className="flex items-center gap-3">
+            <Newspaper className="h-5 w-5 shrink-0 text-violet-200" aria-hidden="true" />
+            <span className="rounded-full border border-violet-300/20 bg-violet-300/10 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-violet-100">
+              League-scoped
+            </span>
+          </div>
+          <h3 className="mt-4 font-display text-xl font-bold text-white">In-League Community</h3>
+          <p className="mt-2 text-sm leading-relaxed text-slate-300">
+            A dedicated space for one league’s updates, division discussions, and event polls.
+            Private-league content stays protected behind authorized membership or verified invite access.
+          </p>
+          <p className="mt-3 text-xs leading-relaxed text-slate-400">
+            Choose a league to keep its news and conversations in that league’s context.
+          </p>
+        </article>
+        <article className="rounded-xl border border-sky-300/20 bg-[#090D12]/70 p-5">
+          <div className="flex items-center gap-3">
+            <Globe className="h-5 w-5 shrink-0 text-sky-200" aria-hidden="true" />
+            <span className="rounded-full border border-sky-300/20 bg-sky-300/10 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-sky-100">
+              Site-wide
+            </span>
+          </div>
+          <h3 className="mt-4 font-display text-xl font-bold text-white">Players Community</h3>
+          <p className="mt-2 text-sm leading-relaxed text-slate-300">
+            Meet and message players across public leagues and events, beyond a single league.
+          </p>
+          <ul className="mt-4 space-y-3 text-sm text-slate-300">
+            <li className="flex items-start gap-2">
+              <MessageCircle className="mt-0.5 h-4 w-4 shrink-0 text-sky-200" aria-hidden="true" />
+              <span><strong className="text-white">Global chat:</strong> share posts and join polls while an event is live.</span>
+            </li>
+            <li className="flex items-start gap-2">
+              <Users className="mt-0.5 h-4 w-4 shrink-0 text-sky-200" aria-hidden="true" />
+              <span><strong className="text-white">Player DMs:</strong> message people listed in public leagues and events.</span>
+            </li>
+            <li className="flex items-start gap-2">
+              <Car className="mt-0.5 h-4 w-4 shrink-0 text-sky-200" aria-hidden="true" />
+              <span><strong className="text-white">Ride Hub:</strong> coordinate matchday rides in the selected league.</span>
+            </li>
+            <li className="flex items-start gap-2">
+              <ArrowLeftRight className="mt-0.5 h-4 w-4 shrink-0 text-sky-200" aria-hidden="true" />
+              <span><strong className="text-white">Sub requests:</strong> find league openings or browse the Open Network board.</span>
+            </li>
+          </ul>
+        </article>
+      </div>
+      <p className="mt-4 rounded-lg border border-white/10 bg-[#090D12]/70 p-3 text-xs leading-relaxed text-slate-300">
+        In Community, choose <strong className="text-white">All Community</strong> for the global board,
+        or select a league to focus on its news and matchday tools.
+      </p>
     </section>
     <section className="mt-16 border-t border-white/10 pt-10">
       <header className="mx-auto max-w-3xl text-center">
