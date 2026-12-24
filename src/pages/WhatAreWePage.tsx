@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ArrowLeftRight,
   ArrowRight,
@@ -18,11 +18,139 @@ import {
   Users,
 } from 'lucide-react';
 
+const audienceProfiles = {
+  'league-organizers': {
+    label: 'League Organizers',
+    description:
+      'Run a season from one workspace: manage team and player registrations, schedules, standings, and league operations.',
+    features: ['Team registrations', 'Schedules & standings', 'League operations'],
+    action: 'host',
+    actionLabel: 'Start hosting',
+  },
+  'tournament-directors': {
+    label: 'Tournament Directors',
+    description:
+      'Set up a tournament, organize brackets and match schedules, manage registrations, and follow results.',
+    features: ['Tournament setup', 'Brackets & fixtures', 'Registration tracking'],
+    action: 'host',
+    actionLabel: 'Set up a tournament',
+  },
+  'pickup-hosts': {
+    label: 'Pickup Hosts',
+    description:
+      'Create casual runs with player sign-ups and participation caps, without needing a full-season league.',
+    features: ['Quick event setup', 'Player sign-ups', 'Participation caps'],
+    action: 'host',
+    actionLabel: 'Host a pickup run',
+  },
+  'schools-facilities': {
+    label: 'Schools / Facilities',
+    description:
+      'Set up your school, district, business, or facility profile once, then host leagues, tournaments, or pickup events.',
+    features: ['Organization profile', 'Unique host code', 'Multiple event formats'],
+    action: 'host',
+    actionLabel: 'Set up your organization',
+  },
+  players: {
+    label: 'Players',
+    description:
+      'Find games by sport and format, join public events or access private listings with an invite, and stay connected with your teams.',
+    features: ['Sport & format filters', 'Public & private listings', 'League communities'],
+    action: 'browse',
+    actionLabel: 'Browse leagues & events',
+  },
+} as const;
+
+type AudienceId = keyof typeof audienceProfiles;
+
+const audienceOptions: { id: AudienceId; label: string }[] = [
+  { id: 'league-organizers', label: 'League Organizers' },
+  { id: 'tournament-directors', label: 'Tournament Directors' },
+  { id: 'pickup-hosts', label: 'Pickup Hosts' },
+  { id: 'schools-facilities', label: 'Schools / Facilities' },
+  { id: 'players', label: 'Players' },
+];
+
 interface WhatAreWePageProps {
   onBrowseLeagues: () => void;
   onHostSignUp: () => void;
   onStartOnCall: () => void;
 }
+
+const WhoIsThisFor: React.FC<Pick<WhatAreWePageProps, 'onBrowseLeagues' | 'onHostSignUp'>> = ({
+  onBrowseLeagues,
+  onHostSignUp,
+}) => {
+  const [selectedAudience, setSelectedAudience] = useState<AudienceId>('league-organizers');
+  const activeAudience = audienceProfiles[selectedAudience];
+
+  return (
+    <section
+      className="mt-16 rounded-2xl border border-white/10 bg-[#111821] p-6 sm:p-8"
+      aria-labelledby="audience-selector-title"
+    >
+      <header className="mx-auto max-w-3xl text-center">
+        <p className="text-xs font-bold uppercase tracking-[0.2em] text-emerald-300">
+          Find your fit
+        </p>
+        <h2 id="audience-selector-title" className="mt-3 font-display text-2xl font-extrabold text-white sm:text-3xl">
+          Who Is This For?
+        </h2>
+        <p className="mt-2 text-sm leading-relaxed text-slate-400">
+          Choose your role to see how Ball Out supports your next season or game.
+        </p>
+      </header>
+      <div className="mt-6 flex flex-wrap justify-center gap-2" role="group" aria-label="Select your role">
+        {audienceOptions.map((option) => (
+          <button
+            key={option.id}
+            type="button"
+            aria-pressed={selectedAudience === option.id}
+            onClick={() => setSelectedAudience(option.id)}
+            className={`min-h-10 rounded-full border px-4 py-2 text-sm font-semibold transition-colors ${
+              selectedAudience === option.id
+                ? 'border-emerald-300 bg-emerald-300 text-slate-950'
+                : 'border-white/15 bg-[#090D12] text-slate-300 hover:border-white/30 hover:text-white'
+            }`}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+      <article className="mx-auto mt-5 max-w-4xl rounded-xl border border-emerald-300/20 bg-[#090D12]/70 p-5 sm:p-6">
+        <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wide text-emerald-300">
+              Made for
+            </p>
+            <h3 className="mt-1 font-display text-xl font-bold text-white">{activeAudience.label}</h3>
+            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-300">
+              {activeAudience.description}
+            </p>
+            <ul className="mt-3 flex flex-wrap gap-2">
+              {activeAudience.features.map((feature) => (
+                <li
+                  key={feature}
+                  className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-slate-300"
+                >
+                  {feature}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <button
+            type="button"
+            onClick={activeAudience.action === 'browse' ? onBrowseLeagues : onHostSignUp}
+            className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 self-start rounded-lg bg-emerald-400 px-4 py-2.5 text-sm font-bold text-slate-950 hover:bg-emerald-300 sm:self-auto"
+          >
+            {activeAudience.actionLabel}
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      </article>
+    </section>
+  );
+};
 
 export const WhatAreWePage: React.FC<WhatAreWePageProps> = ({
   onBrowseLeagues,
@@ -75,6 +203,7 @@ export const WhatAreWePage: React.FC<WhatAreWePageProps> = ({
         </article>
       </div>
     </section>
+    <WhoIsThisFor onBrowseLeagues={onBrowseLeagues} onHostSignUp={onHostSignUp} />
     <section
       className="mt-16 border-t border-white/10 pt-10"
       aria-labelledby="hosting-steps-title"
@@ -534,6 +663,6 @@ export const WhatAreWePage: React.FC<WhatAreWePageProps> = ({
           Have a private invite? Verify its code in the directory to reveal the listing.
         </p>
       </div>
-    </section>
-  </main>
+      </section>
+    </main>
 );
