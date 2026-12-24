@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Car,
   Clock3,
+  CreditCard,
   Eye,
   EyeOff,
   Globe,
@@ -71,6 +72,74 @@ export const WhatAreWePage: React.FC<WhatAreWePageProps> = ({
             List publicly for open discovery, or keep a closed group private behind an invite code.
           </p>
         </article>
+      </div>
+    </section>
+    <section
+      className="mt-16 border-t border-white/10 pt-10"
+      aria-labelledby="hosting-steps-title"
+    >
+      <header className="mx-auto max-w-3xl text-center">
+        <p className="text-xs font-bold uppercase tracking-[0.2em] text-emerald-300">
+          For organizers
+        </p>
+        <h2 id="hosting-steps-title" className="mt-3 font-display text-2xl font-extrabold text-white sm:text-3xl">
+          How Hosting Works in 3 Steps
+        </h2>
+        <p className="mt-2 text-sm leading-relaxed text-slate-400">
+          Set up your host profile once, activate a plan, then create your first event.
+        </p>
+      </header>
+      <ol className="mt-6 grid gap-3 md:grid-cols-3">
+        <li className="rounded-xl border border-white/10 bg-[#111821] p-5">
+          <div className="flex items-center justify-between">
+            <span className="rounded-full bg-emerald-400/10 px-2.5 py-1 text-xs font-bold text-emerald-200">
+              Step 1
+            </span>
+            <Users className="h-5 w-5 text-emerald-300" aria-hidden="true" />
+          </div>
+          <h3 className="mt-4 text-base font-bold text-white">Set up your host profile once</h3>
+          <p className="mt-2 text-sm leading-relaxed text-slate-400">
+            Add your organizer details and claim a unique six-digit host code, separate from event invite codes.
+            Your profile setup is one-time.
+          </p>
+        </li>
+        <li className="rounded-xl border border-white/10 bg-[#111821] p-5">
+          <div className="flex items-center justify-between">
+            <span className="rounded-full bg-sky-300/10 px-2.5 py-1 text-xs font-bold text-sky-100">
+              Step 2
+            </span>
+            <CreditCard className="h-5 w-5 text-sky-200" aria-hidden="true" />
+          </div>
+          <h3 className="mt-4 text-base font-bold text-white">Choose and pay for a hosting plan</h3>
+          <p className="mt-2 text-sm leading-relaxed text-slate-400">
+            Complete secure checkout in CAD. Hosting access turns on after your payment is confirmed.
+          </p>
+        </li>
+        <li className="rounded-xl border border-white/10 bg-[#111821] p-5">
+          <div className="flex items-center justify-between">
+            <span className="rounded-full bg-amber-300/10 px-2.5 py-1 text-xs font-bold text-amber-100">
+              Step 3
+            </span>
+            <Trophy className="h-5 w-5 text-amber-200" aria-hidden="true" />
+          </div>
+          <h3 className="mt-4 text-base font-bold text-white">Create your first event right away</h3>
+          <p className="mt-2 text-sm leading-relaxed text-slate-400">
+            Once payment is confirmed, your event builder is ready with your setup defaults—create a league,
+            tournament, or pickup run.
+          </p>
+        </li>
+      </ol>
+      <div className="mt-5 flex flex-col gap-3 rounded-xl border border-emerald-400/20 bg-emerald-400/5 p-4 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-sm text-slate-300">
+          Ready to host your first competition?
+        </p>
+        <button
+          type="button"
+          onClick={onHostSignUp}
+          className="inline-flex min-h-10 items-center justify-center gap-2 self-start rounded-lg bg-emerald-400 px-4 py-2 text-sm font-bold text-slate-950 hover:bg-emerald-300 sm:self-auto"
+        >
+          Start hosting <ArrowRight className="h-4 w-4" aria-hidden="true" />
+        </button>
       </div>
     </section>
     <section className="mt-16 border-t border-white/10 pt-10" aria-labelledby="competition-modes-title">
