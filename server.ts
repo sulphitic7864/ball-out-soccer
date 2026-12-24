@@ -29,6 +29,7 @@ import type {
   MatchEvent,
   MatchScoreProposal,
   OnCallHandoff,
+  OnCallRotationHistoryEntry,
   OnCallSwapRequest,
   MatchPressConference,
   MatchReaction,
@@ -508,6 +509,10 @@ async function ensureMariaDbSchema(pool: Pool): Promise<void> {
       role VARCHAR(16) NOT NULL DEFAULT 'user',
       created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
+  );
+  await pool.query(
+    `ALTER TABLE ball_out_users
+     ADD COLUMN IF NOT EXISTS admin_password_hash VARCHAR(255) NULL`
   );
   await pool.query(
     `CREATE TABLE IF NOT EXISTS ball_out_auth_sessions (
@@ -3095,10 +3100,48 @@ export async function createApp() {
     return res.json({ ok: true });
   });
 
+  app.get('/api/admin/account/password-status', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin' && identity.role !== 'host-admin') {
+      return res.status(403).json({ error: 'Administrator access is required.' });
+    }
+    const [rows] = await getMariaDbPool().execute<RowDataPacket[]>(
+      'SELECT admin_password_hash FROM ball_out_users WHERE id = ? LIMIT 1',
+      [identity.userId]
+    );
+    const account = rows[0] as (RowDataPacket & { admin_password_hash: string | null }) | undefined;
+    res.json({ hasDedicatedPassword: Boolean(account?.admin_password_hash) });
+  });
+
+  app.post('/api/admin/account/verify-password', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin' && identity.role !== 'host-admin') {
+      return res.status(403).json({ error: 'Administrator access is required.' });
+    }
+    const adminPassword = String(req.body?.adminPassword || '');
+    if (!adminPassword || adminPassword.length > 128) {
+      return res.status(400).json({ error: 'Enter your dedicated admin password.' });
+    }
+    const [rows] = await getMariaDbPool().execute<RowDataPacket[]>(
+      'SELECT admin_password_hash FROM ball_out_users WHERE id = ? LIMIT 1',
+      [identity.userId]
+    );
+    const account = rows[0] as (RowDataPacket & { admin_password_hash: string | null }) | undefined;
+    if (!account?.admin_password_hash) {
+      return res.status(409).json({ error: 'A dedicated admin password is not configured yet.' });
+    }
+    if (!(await verifyPassword(adminPassword, account.admin_password_hash))) {
+      return res.status(401).json({ error: 'Dedicated admin password is incorrect.' });
+    }
+    res.json({ ok: true, verified: true });
+  });
+
   app.post('/api/admin/account/change-password', async (req, res) => {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
-    if (identity.role !== 'admin') {
+    if (identity.role !== 'admin' && identity.role !== 'host-admin') {
       return res.status(403).json({ error: 'Administrator access is required to change this password.' });
     }
 
@@ -3123,8 +3166,8 @@ export async function createApp() {
       connection = await getMariaDbPool().getConnection();
       await connection.beginTransaction();
       const [rows] = await connection.execute<RowDataPacket[]>(
-        'SELECT password_hash FROM ball_out_users WHERE id = ? AND role = ? LIMIT 1',
-        [identity.userId, 'admin']
+        'SELECT password_hash FROM ball_out_users WHERE id = ? LIMIT 1',
+        [identity.userId]
       );
       const account = rows[0] as (RowDataPacket & { password_hash: string }) | undefined;
       if (!account || !(await verifyPassword(currentPassword, account.password_hash))) {
@@ -3132,24 +3175,15 @@ export async function createApp() {
         return res.status(400).json({ error: 'Your current password is incorrect.' });
       }
 
-      const token = getSessionTokenFromRequest(req);
-      if (!token) {
-        await connection.rollback();
-        return res.status(401).json({ error: 'Sign in again before changing your password.' });
-      }
       const passwordHash = await hashPassword(newPassword);
       await connection.execute(
         `UPDATE ball_out_users
-         SET password_hash = ?, login_failed_attempts = 0, login_locked_until = NULL
+         SET admin_password_hash = ?
          WHERE id = ?`,
         [passwordHash, identity.userId]
       );
-      await connection.execute(
-        'DELETE FROM ball_out_auth_sessions WHERE user_id = ? AND token_hash <> ?',
-        [identity.userId, hashAuthValue(token)]
-      );
       await connection.commit();
-      return res.json({ ok: true, message: 'Your admin password has been updated. Other active sessions were signed out.' });
+      return res.json({ ok: true, message: 'Your dedicated admin password has been updated.' });
     } catch (error) {
       if (connection) {
         await connection.rollback().catch((rollbackError: unknown) =>
@@ -3202,7 +3236,7 @@ export async function createApp() {
         userId = existingUser.id;
         await connection.execute(
           `UPDATE ball_out_users
-           SET password_hash = ?, email_verified_at = COALESCE(email_verified_at, UTC_TIMESTAMP()),
+           SET admin_password_hash = ?, email_verified_at = COALESCE(email_verified_at, UTC_TIMESTAMP()),
                role = 'admin', login_failed_attempts = 0, login_locked_until = NULL
            WHERE id = ?`,
           [passwordHash, userId]
@@ -3211,9 +3245,9 @@ export async function createApp() {
         userId = randomBytes(16).toString('hex');
         await connection.execute(
           `INSERT INTO ball_out_users
-            (id, email, password_hash, email_verified_at, role)
-           VALUES (?, ?, ?, UTC_TIMESTAMP(), 'admin')`,
-          [userId, email, passwordHash]
+            (id, email, password_hash, admin_password_hash, email_verified_at, role)
+           VALUES (?, ?, ?, ?, UTC_TIMESTAMP(), 'admin')`,
+          [userId, email, passwordHash, passwordHash]
         );
       }
       await connection.execute('DELETE FROM ball_out_auth_sessions WHERE user_id = ?', [userId]);
@@ -7181,6 +7215,9 @@ export async function createApp() {
   app.post('/api/leagues', async (req, res) => {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
+    if (identity.role === 'host-admin' && !hasActiveHostingEntitlement(identity.userId)) {
+      return res.status(402).json({ error: 'Active hosting subscription or Super-Admin pass required to run live events.' });
+    }
     const body = req.body as Partial<League> & {
       venueName?: string;
       venueAddress?: string;
@@ -10219,6 +10256,20 @@ export async function createApp() {
       }
       request.status = action === 'accept' ? 'Accepted' : 'Rejected';
       request.respondedAt = new Date().toISOString();
+      onCall.rotationHistory = [
+        ...(onCall.rotationHistory || []),
+        {
+          id: uid('orh'),
+          type: action === 'accept' ? 'Swap Approved' : 'Swap Declined',
+          message: action === 'accept'
+            ? 'The rotation game swap was approved.'
+            : 'The rotation game swap was declined.',
+          actorRole: role,
+          affectedRole: request.requestedBy,
+          matchId: request.requestedMatchId,
+          createdAt: request.respondedAt,
+        },
+      ];
       onCall.swapRequests = swapRequests;
       saveDatabase(db);
       return res.json({ db, request });
@@ -10269,6 +10320,18 @@ export async function createApp() {
     };
     swapRequests.push(request);
     onCall.swapRequests = swapRequests;
+    onCall.rotationHistory = [
+      ...(onCall.rotationHistory || []),
+      {
+        id: uid('orh'),
+        type: 'Swap Requested',
+        message: 'A game-slot swap was requested from the partner.',
+        actorRole: role,
+        affectedRole: otherRole,
+        matchId: requestedMatchId,
+        createdAt: request.createdAt,
+      },
+    ];
     saveDatabase(db);
     let notificationDeliveryError: string | undefined;
     const recipientEmail =
@@ -10402,6 +10465,17 @@ export async function createApp() {
       granted.forEach((matchId) => {
         assignments[matchId] = unavailableRole;
       });
+      onCall.rotationHistory = [
+        ...(onCall.rotationHistory || []),
+        ...granted.map((matchId): OnCallRotationHistoryEntry => ({
+          id: uid('orh'),
+          type: 'Makeup Earned',
+          message: 'A two-week balance adjustment earned a makeup game slot.',
+          affectedRole: unavailableRole,
+          matchId,
+          createdAt: new Date().toISOString(),
+        })),
+      ];
       if (unavailableRole === 'primary') {
         onCall.primaryMakeupMatchIds = [...makeupMatchIds, ...granted];
       } else {
@@ -10459,6 +10533,18 @@ export async function createApp() {
               coveringRole: role,
               missedMatchId: missedMatch.id,
               nextAssignedMatchId: nextAssignedMatch?.id,
+              createdAt: new Date().toISOString(),
+            },
+          ];
+          onCall.rotationHistory = [
+            ...(onCall.rotationHistory || []),
+            {
+              id: uid('orh'),
+              type: 'Handoff',
+              message: 'Automatic coverage handoff was completed.',
+              actorRole: role,
+              affectedRole: unavailableRole,
+              matchId: missedMatch.id,
               createdAt: new Date().toISOString(),
             },
           ];
@@ -10574,6 +10660,18 @@ export async function createApp() {
           createdAt: new Date().toISOString(),
         },
       ];
+      onCall.rotationHistory = [
+        ...(onCall.rotationHistory || []),
+        {
+          id: uid('orh'),
+          type: 'Handoff',
+          message: 'Automatic coverage handoff was completed.',
+          actorRole: otherRole,
+          affectedRole: role,
+          matchId,
+          createdAt: new Date().toISOString(),
+        },
+      ];
       grantMakeupWeeks(role, otherRole);
       saveDatabase(db);
       return res.json({
@@ -10594,6 +10692,73 @@ export async function createApp() {
     }
     saveDatabase(db);
     return res.json({ db, handoff: false, message: 'Availability updated.' });
+  });
+
+  app.post('/api/on-call/deactivate', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const playerId = String(req.body?.playerId || '');
+    const reason = String(req.body?.reason || '').trim().slice(0, 500);
+    const player = db.players.find((entry) => entry.id === playerId);
+    if (!player?.onCallPartner) return res.status(404).json({ error: 'On-call partnership not found.' });
+    const onCall = player.onCallPartner;
+    const accountEmail = identity.email.trim().toLowerCase();
+    const role =
+      player.email.trim().toLowerCase() === accountEmail
+        ? 'primary'
+        : onCall.partnerEmail.trim().toLowerCase() === accountEmail
+          ? 'partner'
+          : undefined;
+    const team = db.teams.find((entry) => entry.id === player.teamId);
+    const league = db.leagues.find((entry) => entry.id === player.leagueId);
+    const isCaptainOrHost =
+      team?.captainAccountId === identity.userId ||
+      league?.ownerUserId === identity.userId ||
+      identity.role === 'admin';
+    if (!role && !isCaptainOrHost) {
+      return res.status(403).json({ error: 'Only the partner, team captain, or host can deactivate this rotation.' });
+    }
+    const inactiveRole = role || (String(req.body?.inactiveRole || '') === 'partner' ? 'partner' : 'primary');
+    const inactiveAt = new Date().toISOString();
+    onCall.status = 'Inactive';
+    onCall.inactiveRole = inactiveRole;
+    onCall.inactiveAt = inactiveAt;
+    onCall.inactiveReason = reason || 'Partner became inactive.';
+    onCall.remainingPartnerAlertedAt = inactiveAt;
+    onCall.hostAlertedAt = inactiveAt;
+    onCall.rotationHistory = [
+      ...(onCall.rotationHistory || []),
+      {
+        id: uid('orh'),
+        type: 'Partner Inactive',
+        message: `The ${inactiveRole === 'primary' ? 'primary partner' : 'on-call partner'} dropped out or became inactive. The remaining partner and host have been alerted.`,
+        actorRole: isCaptainOrHost ? 'host' : inactiveRole,
+        affectedRole: inactiveRole === 'primary' ? 'partner' : 'primary',
+        createdAt: inactiveAt,
+      },
+    ];
+
+    const remainingEmail =
+      inactiveRole === 'primary' ? onCall.partnerEmail : player.email;
+    const remainingName =
+      inactiveRole === 'primary' ? onCall.partnerName : player.name;
+    const hostEmail = league?.hostEmail;
+    for (const recipient of [
+      { email: remainingEmail, name: remainingName, subject: 'Your on-call rotation partner is inactive' },
+      ...(hostEmail ? [{ email: hostEmail, name: 'League Host', subject: 'On-call rotation partner inactive alert' }] : []),
+    ]) {
+      try {
+        await sendAppEmail({
+          to: recipient.email,
+          subject: recipient.subject,
+          html: `<p>Hi ${escapeHtml(recipient.name)},</p><p>An on-call rotation in <strong>${escapeHtml(league?.name || 'the league')}</strong> changed status to inactive.</p><p>${escapeHtml(onCall.inactiveReason)}</p><p>Please review coverage and team roster status in the league.</p>`,
+        });
+      } catch (error) {
+        console.error(`Unable to send inactive on-call alert to ${recipient.email}.`, error);
+      }
+    }
+    saveDatabase(db);
+    return res.json({ db, onCallPartner: onCall });
   });
 
   // Free Agent Friend Invites (Pay for Both: $250 self + $250 friend = $500 total when friend accepts)

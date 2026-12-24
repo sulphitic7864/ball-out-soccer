@@ -390,6 +390,13 @@ export interface OnCallPartnerProfile {
   partnerPhone?: string;
   rotationMode: 'alternate-games' | 'alternate-weeks' | 'flexible';
   scheduleNotes?: string;
+  status?: 'Active' | 'Inactive';
+  inactiveRole?: 'primary' | 'partner';
+  inactiveAt?: string;
+  inactiveReason?: string;
+  hostAlertedAt?: string;
+  remainingPartnerAlertedAt?: string;
+  rotationHistory?: OnCallRotationHistoryEntry[];
   primarySharePaid?: number;
   partnerSharePaid?: number;
   primaryPaymentStatus?: 'Pending' | 'Paid';
@@ -418,6 +425,16 @@ export interface OnCallSwapRequest {
   status: 'Pending' | 'Accepted' | 'Rejected';
   createdAt: string;
   respondedAt?: string;
+}
+
+export interface OnCallRotationHistoryEntry {
+  id: string;
+  type: 'Swap Requested' | 'Swap Approved' | 'Swap Declined' | 'Makeup Earned' | 'Makeup Used' | 'Handoff' | 'Partner Inactive';
+  message: string;
+  actorRole?: 'primary' | 'partner' | 'host';
+  affectedRole?: 'primary' | 'partner';
+  matchId?: string;
+  createdAt: string;
 }
 
 export interface OnCallHandoff {

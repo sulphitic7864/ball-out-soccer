@@ -134,6 +134,13 @@ export default function App() {
   const [db, setDb] = useState<LeagueDatabase | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [adminPasswordGateUnlocked, setAdminPasswordGateUnlocked] = useState(false);
+  const [adminPasswordGateInput, setAdminPasswordGateInput] = useState('');
+  const [adminCurrentPasswordGateInput, setAdminCurrentPasswordGateInput] = useState('');
+  const [adminConfirmPasswordGateInput, setAdminConfirmPasswordGateInput] = useState('');
+  const [adminPasswordGateConfigured, setAdminPasswordGateConfigured] = useState<boolean | null>(null);
+  const [adminPasswordGateMessage, setAdminPasswordGateMessage] = useState('');
+  const [adminPasswordGateBusy, setAdminPasswordGateBusy] = useState(false);
 
   const [activeTab, setActiveTab] = useState<AppTab>(initialRoute.tab);
   const [selectedLeagueType, setSelectedLeagueType] = useState(initialRoute.leagueType);
@@ -188,6 +195,7 @@ export default function App() {
   };
 
   const navigateToTab = (tab: AppTab) => {
+    if (tab !== 'admin') setAdminPasswordGateUnlocked(false);
     const routes: Record<AppTab, string> = {
       leagues:
         selectedLeagueType === 'Pickup Runs'
@@ -713,6 +721,48 @@ export default function App() {
     auth.isSignedIn &&
     playerLeagues.length > 0 &&
     ['/schedule', '/market', '/teams', '/community', '/dashboard', '/player'].includes(currentPath);
+  const hostProfile = db?.hostProfiles.find((profile) => profile.userId === auth.userId);
+  const nowMs = Date.now();
+  const hostHasActiveSubscription = Boolean(db?.hostingSubscriptions.some((subscription) =>
+    subscription.userId === auth.userId &&
+    subscription.status === 'active' &&
+    (!subscription.expiresAt && !subscription.currentPeriodEnd ||
+      Date.parse(subscription.expiresAt || subscription.currentPeriodEnd || '') > nowMs)
+  ));
+  const hostHasActivePass = Boolean(db?.hostPerks.some((perk) =>
+    perk.userId === auth.userId &&
+    perk.type === 'tier-pass' &&
+    !perk.revokedAt &&
+    (!perk.startsAt || Date.parse(perk.startsAt) <= nowMs) &&
+    Boolean(perk.expiresAt && Date.parse(perk.expiresAt) > nowMs)
+  ));
+  const hostHasGraceAccess = Boolean(
+    hostProfile?.gracePeriodEndsAt && Date.parse(hostProfile.gracePeriodEndsAt) > nowMs
+  );
+  const hostAdminAccessActive =
+    hostProfile?.status !== 'paused' &&
+    (hostHasActiveSubscription || hostHasActivePass || hostHasGraceAccess);
+
+  useEffect(() => {
+    if (activeTab !== 'admin' || !auth.isSignedIn) return;
+    let active = true;
+    void (async () => {
+      try {
+        const token = await auth.getToken();
+        if (!token) return;
+        const response = await fetch('/api/admin/account/password-status', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const result = await response.json();
+        if (active && response.ok) {
+          setAdminPasswordGateConfigured(Boolean(result.hasDedicatedPassword));
+        }
+      } catch {
+        if (active) setAdminPasswordGateConfigured(null);
+      }
+    })();
+    return () => { active = false; };
+  }, [activeTab, auth.isSignedIn, auth.getToken]);
 
   return (
     <div className="min-h-screen bg-[#090D12] text-slate-100 flex flex-col">
@@ -792,6 +842,102 @@ export default function App() {
               </button>
             )}
         </section>
+      )}
+
+      {activeTab === 'admin' && auth.isSignedIn && (
+        auth.isHostAdmin && !hostAdminAccessActive ? (
+          <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#090D12]/95 p-4">
+            <div className="w-full max-w-md rounded-2xl border border-amber-400/30 bg-[#111821] p-6 text-center">
+              <h1 className="font-display text-xl font-bold text-white">Active hosting access required</h1>
+              <p className="mt-2 text-sm text-slate-300">
+                An active subscription or Super-Admin pass/promo is required before organizer live-event tools can run.
+              </p>
+              <button type="button" onClick={() => navigateToPage('/plans')} className="mt-5 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950">
+                View hosting plans
+              </button>
+            </div>
+          </div>
+        ) : !adminPasswordGateUnlocked ? (
+          <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#090D12]/95 p-4">
+            <form
+              className="w-full max-w-md rounded-2xl border border-emerald-400/20 bg-[#111821] p-6"
+              onSubmit={async (event) => {
+                event.preventDefault();
+                setAdminPasswordGateBusy(true);
+                setAdminPasswordGateMessage('');
+                try {
+                  const token = await auth.getToken();
+                  if (!token) throw new Error('Sign in again before opening Admin.');
+                  if (adminPasswordGateConfigured) {
+                    const response = await fetch('/api/admin/account/verify-password', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                      body: JSON.stringify({ adminPassword: adminPasswordGateInput }),
+                    });
+                    const result = await response.json();
+                    if (!response.ok) throw new Error(result.error || 'Admin password was rejected.');
+                    setAdminPasswordGateUnlocked(true);
+                    setAdminPasswordGateInput('');
+                  } else {
+                    if (adminPasswordGateInput.length < 12 || adminPasswordGateInput !== adminConfirmPasswordGateInput) {
+                      throw new Error('Use 12+ characters and confirm the dedicated admin password.');
+                    }
+                    if (!adminCurrentPasswordGateInput) throw new Error('Enter your standard account password to set the dedicated admin password.');
+                    const response = await fetch('/api/admin/account/change-password', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                      body: JSON.stringify({
+                        currentPassword: adminCurrentPasswordGateInput,
+                        newPassword: adminPasswordGateInput,
+                        confirmPassword: adminConfirmPasswordGateInput,
+                      }),
+                    });
+                    const result = await response.json();
+                    if (!response.ok) throw new Error(result.error || 'Could not set the dedicated admin password.');
+                    setAdminPasswordGateConfigured(true);
+                    setAdminPasswordGateUnlocked(true);
+                    setAdminPasswordGateInput('');
+                    setAdminCurrentPasswordGateInput('');
+                    setAdminConfirmPasswordGateInput('');
+                  }
+                } catch (error) {
+                  setAdminPasswordGateMessage(error instanceof Error ? error.message : 'Could not verify Admin access.');
+                } finally {
+                  setAdminPasswordGateBusy(false);
+                }
+              }}
+            >
+              <h1 className="font-display text-xl font-bold text-white">
+                {adminPasswordGateConfigured ? 'Dedicated Admin Password' : 'Set Dedicated Admin Password'}
+              </h1>
+              <p className="mt-2 text-sm text-slate-400">
+                {adminPasswordGateConfigured
+                  ? 'Enter the separate password required to open Admin tools.'
+                  : 'Create a separate password from your standard player or host login.'}
+              </p>
+              {!adminPasswordGateConfigured && (
+                <label className="mt-4 block text-xs text-slate-300">
+                  Standard account password
+                  <input type="password" value={adminCurrentPasswordGateInput} onChange={(event) => setAdminCurrentPasswordGateInput(event.target.value)} className="mt-1.5 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2.5 text-sm text-white" />
+                </label>
+              )}
+              <label className="mt-4 block text-xs text-slate-300">
+                {adminPasswordGateConfigured ? 'Dedicated admin password' : 'New dedicated admin password'}
+                <input type="password" value={adminPasswordGateInput} onChange={(event) => setAdminPasswordGateInput(event.target.value)} className="mt-1.5 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2.5 text-sm text-white" />
+              </label>
+              {!adminPasswordGateConfigured && (
+                <label className="mt-4 block text-xs text-slate-300">
+                  Confirm dedicated admin password
+                  <input type="password" value={adminConfirmPasswordGateInput} onChange={(event) => setAdminConfirmPasswordGateInput(event.target.value)} className="mt-1.5 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2.5 text-sm text-white" />
+                </label>
+              )}
+              {adminPasswordGateMessage && <p className="mt-3 rounded-lg border border-rose-400/25 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">{adminPasswordGateMessage}</p>}
+              <button type="submit" disabled={adminPasswordGateBusy} className="mt-5 w-full rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 disabled:opacity-50">
+                {adminPasswordGateBusy ? 'Checking…' : adminPasswordGateConfigured ? 'Open Admin' : 'Set Password & Open Admin'}
+              </button>
+            </form>
+          </div>
+        ) : null
       )}
 
       <main

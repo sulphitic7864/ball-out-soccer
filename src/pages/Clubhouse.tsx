@@ -2549,6 +2549,17 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                           >
                             Reg: {p.registrationStatus === 'Complete' ? 'Complete' : 'Pending Payment'}
                           </span>
+                          {p.onCallPartner && (
+                            <>
+                              <span>·</span>
+                              <span className={p.onCallPartner.status === 'Inactive' ? 'text-rose-300 font-semibold' : 'text-cyan-300 font-semibold'}>
+                                On-Call: {p.onCallPartner.status === 'Inactive'
+                                  ? `Inactive (${p.onCallPartner.inactiveRole === 'primary' ? p.name : p.onCallPartner.partnerName})`
+                                  : `${p.onCallPartner.primaryAvailableForHandoff ? 'Primary Available' : 'Primary Availability Off'} · ${p.onCallPartner.partnerAvailableForHandoff ? 'Partner Available' : 'Partner Availability Off'}`
+                                }
+                              </span>
+                            </>
+                          )}
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
@@ -2572,6 +2583,33 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                             className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
                           >
                             Pay &amp; Complete
+                          </button>
+                        )}
+                        {p.onCallPartner && p.onCallPartner.status !== 'Inactive' && (isActingRosterCaptain || auth.isHostAdmin) && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const reason = window.prompt('Why is this on-call partner becoming inactive?', 'Partner dropped out or became inactive mid-season');
+                              if (reason === null) return;
+                              try {
+                                const token = await auth.getToken();
+                                if (!token) throw new Error('Sign in again before updating on-call status.');
+                                const response = await fetch('/api/on-call/deactivate', {
+                                  method: 'POST',
+                                  headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                                  body: JSON.stringify({ playerId: p.id, reason }),
+                                });
+                                const data = await response.json();
+                                if (!response.ok) throw new Error(data.error || 'Could not deactivate the rotation partner.');
+                                onDatabaseUpdate(data.db);
+                                setStatusFeedback('Partner inactivity recorded. The remaining partner and host were alerted.');
+                              } catch (error) {
+                                setStatusFeedback(error instanceof Error ? error.message : 'Could not update on-call status.');
+                              }
+                            }}
+                            className="rounded-lg border border-rose-400/30 bg-rose-500/10 px-2.5 py-1.5 text-xs font-semibold text-rose-200"
+                          >
+                            Mark Partner Inactive
                           </button>
                         )}
                         <button
