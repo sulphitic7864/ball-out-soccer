@@ -37,6 +37,7 @@ type ClubhouseTab = 'locker' | 'press' | 'honors' | 'opponent' | 'rides' | 'rost
 
 interface ClubhouseProps {
   db: LeagueDatabase;
+  selectedLeagueId: string;
   selectedTeamId: string;
   onSelectTeam: (id: string) => void;
   initialSubTab?: 'locker' | 'press' | 'honors' | 'opponent' | 'rides' | 'roster' | 'studio';
@@ -54,6 +55,7 @@ interface ClubhouseProps {
 
 export const Clubhouse: React.FC<ClubhouseProps> = ({
   db,
+  selectedLeagueId,
   selectedTeamId,
   onSelectTeam,
   initialSubTab = 'locker',
@@ -134,7 +136,12 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
   const userTeams = db.teams.filter(
     (entry) => userTeamIds.has(entry.id) && !entry.registrationUnavailable
   );
-  const team = userTeams.find((entry) => entry.id === selectedTeamId) || userTeams[0];
+  const activeLeagueTeams = selectedLeagueId
+    ? userTeams.filter((entry) => entry.leagueId === selectedLeagueId)
+    : userTeams;
+  const team =
+    activeLeagueTeams.find((entry) => entry.id === selectedTeamId) ||
+    activeLeagueTeams[0];
   const league = team ? db.leagues.find((entry) => entry.id === team.leagueId) : undefined;
   const venue = db.venues.find((v) => v.id === league?.venueId);
 

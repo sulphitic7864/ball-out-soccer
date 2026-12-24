@@ -6,6 +6,7 @@ import {
   Eye,
   EyeOff,
   LockKeyhole,
+  MessageSquare,
   ShieldCheck,
   Trophy,
   Users,
@@ -180,6 +181,52 @@ export const WhatAreWePage: React.FC<WhatAreWePageProps> = ({
           Start an On-Call Split
           <ArrowLeftRight className="h-4 w-4" aria-hidden="true" />
         </button>
+      </div>
+    </section>
+    <section className="mt-10 rounded-2xl border border-violet-300/20 bg-gradient-to-br from-violet-400/5 via-[#111821] to-[#111821] p-6 sm:p-8">
+      <header className="max-w-3xl">
+        <p className="text-xs font-bold uppercase tracking-[0.2em] text-violet-200">
+          For multi-league players
+        </p>
+        <h2 className="mt-3 font-display text-2xl font-extrabold text-white sm:text-3xl">
+          Switch leagues without mixing team data
+        </h2>
+        <p className="mt-2 text-sm leading-relaxed text-slate-300">
+          Choose a league with the <span className="font-semibold text-white">Active League</span>{' '}
+          switcher in the top bar. Your Hub standings follow that league, the Clubhouse opens your
+          team there, and league conversations stay with their league or team.
+        </p>
+      </header>
+      <div className="mt-6 grid gap-3 md:grid-cols-3">
+        <article className="rounded-xl border border-white/10 bg-[#090D12]/70 p-4">
+          <Trophy className="h-5 w-5 text-amber-300" aria-hidden="true" />
+          <h3 className="mt-3 text-sm font-bold text-white">Standings stay in scope</h3>
+          <p className="mt-1 text-xs leading-relaxed text-slate-400">
+            The Hub shows schedules, results, and standings for the selected league.
+          </p>
+        </article>
+        <article className="rounded-xl border border-white/10 bg-[#090D12]/70 p-4">
+          <Users className="h-5 w-5 text-sky-300" aria-hidden="true" />
+          <h3 className="mt-3 text-sm font-bold text-white">Stats follow your team</h3>
+          <p className="mt-1 text-xs leading-relaxed text-slate-400">
+            The Clubhouse switches to your roster in that league, keeping team stats with the right team.
+          </p>
+        </article>
+        <article className="rounded-xl border border-white/10 bg-[#090D12]/70 p-4">
+          <MessageSquare className="h-5 w-5 text-violet-200" aria-hidden="true" />
+          <h3 className="mt-3 text-sm font-bold text-white">Chats stay separate</h3>
+          <p className="mt-1 text-xs leading-relaxed text-slate-400">
+            Team-room messages follow the selected team; community chat follows the selected league.
+          </p>
+        </article>
+      </div>
+      <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-white/10 bg-[#090D12]/70 p-3 text-xs">
+        <span className="font-semibold uppercase tracking-wide text-slate-400">Top bar</span>
+        <span className="rounded-lg border border-white/15 bg-[#111821] px-3 py-2 font-semibold text-white">
+          Active League · Northside Soccer
+        </span>
+        <ArrowLeftRight className="h-4 w-4 text-violet-200" aria-hidden="true" />
+        <span className="text-slate-300">Switch once; the league context follows across player spaces.</span>
       </div>
     </section>
     <section className="mt-16 border-t border-white/10 pt-10">

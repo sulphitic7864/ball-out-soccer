@@ -19,6 +19,8 @@ export type CommunitySection = 'my-leagues' | 'rosters' | 'subs' | 'chat' | 'mes
 
 interface CommunityHubProps {
   db: LeagueDatabase;
+  selectedLeagueId: string;
+  onSelectLeague: (leagueId: string) => void;
   onDatabaseUpdate: (db: LeagueDatabase) => void;
   onBrowseLeagues: () => void;
   onOpenLeague: (leagueId: string) => void;
@@ -66,6 +68,8 @@ function parseMatchTime(value: string): number | undefined {
 
 export const CommunityHub: React.FC<CommunityHubProps> = ({
   db,
+  selectedLeagueId,
+  onSelectLeague,
   onDatabaseUpdate,
   onBrowseLeagues,
   onOpenLeague,
@@ -74,7 +78,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
 }) => {
   const auth = useAppAuth();
   const [section, setSection] = useState<CommunitySection>(initialSection);
-  const [leagueId, setLeagueId] = useState(db.leagues[0]?.id || '');
+  const [leagueId, setLeagueId] = useState(selectedLeagueId || db.leagues[0]?.id || '');
   const [peerId, setPeerId] = useState('');
   const [messageText, setMessageText] = useState('');
   const [replyToDirectMessageId, setReplyToDirectMessageId] = useState('');
@@ -239,9 +243,15 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   }, [peerPlayers, peerId, teamMatches, rideMatchId]);
 
   useEffect(() => {
+    if (selectedLeagueId && db.leagues.some((entry) => entry.id === selectedLeagueId)) {
+      setLeagueId(selectedLeagueId);
+    }
+  }, [db.leagues, selectedLeagueId]);
+
+  useEffect(() => {
     if (!leagueId || db.leagues.some((entry) => entry.id === leagueId)) return;
-    setLeagueId(db.leagues[0]?.id || '');
-  }, [db.leagues, leagueId]);
+    setLeagueId(selectedLeagueId || db.leagues[0]?.id || '');
+  }, [db.leagues, leagueId, selectedLeagueId]);
 
   useEffect(() => {
     let active = true;
@@ -618,7 +628,11 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
               <select
                 aria-label="Select community league"
                 value={league?.id || ''}
-                onChange={(event) => setLeagueId(event.target.value)}
+                onChange={(event) => {
+                  const nextLeagueId = event.target.value;
+                  setLeagueId(nextLeagueId);
+                  if (nextLeagueId) onSelectLeague(nextLeagueId);
+                }}
                 className="mt-1.5 block min-h-10 w-full min-w-56 rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-sm text-white"
               >
                 <option value="">All Community</option>

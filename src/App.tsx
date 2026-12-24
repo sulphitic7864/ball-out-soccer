@@ -133,6 +133,26 @@ export default function App() {
     window.scrollTo({ top: 0 });
   };
 
+  const selectActiveLeague = (leagueId: string) => {
+    setSelectedLeagueId(leagueId);
+    const accountEmail = auth.email?.trim().toLowerCase();
+    if (!accountEmail || !db) return;
+    const player = db.players.find(
+      (entry) =>
+        entry.leagueId === leagueId &&
+        entry.email.trim().toLowerCase() === accountEmail &&
+        !entry.registrationCancelledAt &&
+        !db.teams.find((team) => team.id === entry.teamId)?.registrationUnavailable
+    );
+    setSelectedTeamId(player?.teamId || '');
+  };
+
+  const selectActiveTeam = (teamId: string) => {
+    setSelectedTeamId(teamId);
+    const team = db?.teams.find((entry) => entry.id === teamId);
+    if (team) setSelectedLeagueId(team.leagueId);
+  };
+
   const unlockPrivateLeague = async (code: string) => {
     const response = await fetch('/api/private-leagues/invite-access', {
       method: 'POST',
@@ -478,7 +498,8 @@ export default function App() {
                     .filter(
                       (player) =>
                         player.email.trim().toLowerCase() === auth.email?.trim().toLowerCase() &&
-                        !player.registrationCancelledAt
+                        !player.registrationCancelledAt &&
+                        !db.teams.find((team) => team.id === player.teamId)?.registrationUnavailable
                     )
                     .map((player) => player.leagueId)
                 ))
@@ -488,7 +509,7 @@ export default function App() {
               : []
           }
           selectedLeagueId={selectedLeagueId}
-          onSelectLeague={setSelectedLeagueId}
+          onSelectLeague={selectActiveLeague}
         />
       )}
 
@@ -633,14 +654,14 @@ export default function App() {
           <LiveLeagueHub
             db={db}
             selectedLeagueId={selectedLeagueId}
-            onSelectLeague={setSelectedLeagueId}
+            onSelectLeague={selectActiveLeague}
             onOpenMarket={(tab = 'board', leagueId) => {
-              if (leagueId) setSelectedLeagueId(leagueId);
+              if (leagueId) selectActiveLeague(leagueId);
               setMarketSubTab(tab);
               navigateToTab('market');
             }}
             onOpenClubhouse={(teamId) => {
-              setSelectedTeamId(teamId);
+              selectActiveTeam(teamId);
               navigateToTab('clubhouse');
             }}
             onOpenRegister={openRegistration}
@@ -652,7 +673,7 @@ export default function App() {
           <TransferMarket
             db={db}
             selectedLeagueId={selectedLeagueId}
-            onSelectLeague={setSelectedLeagueId}
+            onSelectLeague={selectActiveLeague}
             initialSubTab={marketSubTab}
             onDatabaseUpdate={handleDatabaseUpdate}
             onRegisterForLeague={(leagueId) => openRegistration(leagueId)}
@@ -663,8 +684,9 @@ export default function App() {
         {activeTab === 'clubhouse' && (
           <Clubhouse
             db={db}
+            selectedLeagueId={selectedLeagueId}
             selectedTeamId={selectedTeamId}
-            onSelectTeam={setSelectedTeamId}
+            onSelectTeam={selectActiveTeam}
             initialSubTab={selectedClubhouseTab}
             onBrowseLeagues={() => navigateToLeagueType('All')}
             onOpenSplitJoin={(code) => {
@@ -675,7 +697,7 @@ export default function App() {
             }}
             onOpenRegister={openRegistration}
             onGoToMarket={(tab = 'board', leagueId) => {
-              if (leagueId) setSelectedLeagueId(leagueId);
+              if (leagueId) selectActiveLeague(leagueId);
               setMarketSubTab(tab);
               navigateToTab('market');
             }}
@@ -687,14 +709,16 @@ export default function App() {
         {activeTab === 'community' && (
           <CommunityHub
             db={db}
+            selectedLeagueId={selectedLeagueId}
+            onSelectLeague={selectActiveLeague}
             onDatabaseUpdate={handleDatabaseUpdate}
             onBrowseLeagues={() => navigateToLeagueType('All')}
             onOpenLeague={(leagueId) => {
-              setSelectedLeagueId(leagueId);
+              selectActiveLeague(leagueId);
               navigateToTab('hub');
             }}
             onOpenMarket={(tab, leagueId) => {
-              setSelectedLeagueId(leagueId);
+              selectActiveLeague(leagueId);
               setMarketSubTab(tab);
               navigateToTab('market');
             }}
@@ -787,11 +811,11 @@ export default function App() {
         initialSplitCode={regSplitCode}
         onDatabaseUpdate={handleDatabaseUpdate}
         onGoToClubhouse={(teamId) => {
-          setSelectedTeamId(teamId);
+          selectActiveTeam(teamId);
           navigateToTab('clubhouse');
         }}
         onGoToHub={(leagueId) => {
-          setSelectedLeagueId(leagueId);
+          selectActiveLeague(leagueId);
           navigateToTab('hub');
         }}
       />
