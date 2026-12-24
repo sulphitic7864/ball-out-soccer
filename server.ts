@@ -25,6 +25,8 @@ import type {
   Match,
   MatchEvent,
   MatchScoreProposal,
+  OnCallHandoff,
+  OnCallSwapRequest,
   MatchPressConference,
   MatchReaction,
   Partner,
@@ -1615,7 +1617,8 @@ export async function createApp() {
     player: Player,
     team: Team,
     league: League,
-    accountId: string
+    accountId: string,
+    feeOverride?: number
   ): Promise<string> => {
     if (player.registrationCheckoutSessionId) {
       const previousSession = await paymentClient.checkout.sessions.retrieve(
@@ -1629,7 +1632,10 @@ export async function createApp() {
       }
     }
 
-    const feeDue = Math.max(0, league.entryFeeSolo - (player.registrationPaidAmount || 0));
+    const feeDue = Math.max(
+      0,
+      (feeOverride ?? league.entryFeeSolo) - (player.registrationPaidAmount || 0)
+    );
     if (feeDue <= 0) throw new Error('There is no unpaid registration balance.');
     const session = await paymentClient.checkout.sessions.create({
       mode: 'payment',
@@ -1659,6 +1665,55 @@ export async function createApp() {
     });
     if (!session.url) throw new Error('Stripe did not return a registration payment URL.');
     player.registrationCheckoutSessionId = session.id;
+    return session.url;
+  };
+  const createOnCallPartnerCheckout = async (
+    paymentClient: Stripe,
+    player: Player,
+    team: Team,
+    league: League
+  ): Promise<string> => {
+    const partner = player.onCallPartner;
+    if (!partner) throw new Error('On-call partner details are missing.');
+    const feeDue = Math.max(0, league.entryFeeSolo / 2 - (partner.partnerSharePaid || 0));
+    if (feeDue <= 0) throw new Error('The partner share is already paid.');
+    if (partner.partnerCheckoutSessionId) {
+      const previousSession = await paymentClient.checkout.sessions.retrieve(
+        partner.partnerCheckoutSessionId
+      );
+      if (previousSession.status === 'open' && previousSession.url) return previousSession.url;
+      if (previousSession.status === 'complete') {
+        throw new Error('Partner payment is processing. Refresh the registration shortly.');
+      }
+    }
+    const session = await paymentClient.checkout.sessions.create({
+      mode: 'payment',
+      payment_intent_data: { capture_method: 'automatic' },
+      customer_email: partner.partnerEmail,
+      allowed_payment_method_types: ['card'],
+      line_items: [
+        {
+          quantity: 1,
+          price_data: {
+            currency: (process.env.STRIPE_CURRENCY || 'cad').toLowerCase(),
+            unit_amount: Math.round(feeDue * 100),
+            product_data: { name: `${league.name} on-call partner registration` },
+          },
+        },
+      ],
+      metadata: {
+        purpose: 'on_call_partner_payment',
+        playerId: player.id,
+        teamId: team.id,
+        leagueId: league.id,
+        partnerEmail: partner.partnerEmail.trim().toLowerCase(),
+        partnerInviteToken: partner.partnerInviteToken || '',
+      },
+      success_url: `${appBaseUrl()}/programs?onCallPayment=success&registrationPlayerId=${encodeURIComponent(player.id)}`,
+      cancel_url: `${appBaseUrl()}/programs?onCallPayment=cancelled`,
+    });
+    if (!session.url) throw new Error('Stripe did not return an on-call partner payment URL.');
+    partner.partnerCheckoutSessionId = session.id;
     return session.url;
   };
   const teamMeetsMinimumRoster = (team: Team, league: League) => {
@@ -3235,6 +3290,7 @@ export async function createApp() {
           }
         }
 
+
         if (
           identity?.role !== 'admin' &&
           !isPrivateAccessRequest(req) &&
@@ -4010,7 +4066,13 @@ export async function createApp() {
             player.email.trim().toLowerCase() === paidEmail &&
             player.email.trim().toLowerCase() === metadata.accountEmail?.trim().toLowerCase() &&
             player.registrationStatus !== 'Complete' &&
-            Math.round(paidAmount * 100) === Math.round(Math.max(0, league.entryFeeSolo) * 100);
+            Math.round(paidAmount * 100) ===
+              Math.round(
+                Math.max(
+                  0,
+                  player.onCallPartner ? league.entryFeeSolo / 2 : league.entryFeeSolo
+                ) * 100
+              );
           if (!validPayment) {
             await stripe.refunds.create(
               { payment_intent: paymentIntentId },
@@ -4019,8 +4081,17 @@ export async function createApp() {
           } else {
             const nowIso = new Date().toISOString();
             player.registrationPaidAmount = paidAmount;
-            player.registrationStatus = 'Complete';
-            player.registrationCompletedAt = nowIso;
+            if (player.onCallPartner) {
+              player.onCallPartner.primarySharePaid = paidAmount;
+              player.onCallPartner.primaryPaymentStatus = 'Paid';
+              if (player.onCallPartner.partnerSharePaid && player.onCallPartner.partnerSharePaid > 0) {
+                player.registrationStatus = 'Complete';
+                player.registrationCompletedAt = nowIso;
+              }
+            } else {
+              player.registrationStatus = 'Complete';
+              player.registrationCompletedAt = nowIso;
+            }
             player.registrationPaymentIntentId = paymentIntentId;
             team.amountPaid = Math.min(team.totalFee, team.amountPaid + paidAmount);
             if (team.amountPaid >= team.totalFee) {
@@ -4035,8 +4106,71 @@ export async function createApp() {
                 entry.summary === `${player.name} placed onto ${team.name}`
             );
             if (deal) {
-              deal.details = `Free Agent (${player.position} · ${player.gender || 'Male'}) · $${paidAmount} paid — Complete`;
+              deal.details = player.onCallPartner
+                ? `On-Call Partner (${player.position} · ${player.gender || 'Male'}) · Primary $${paidAmount} paid — partner share pending`
+                : `Free Agent (${player.position} · ${player.gender || 'Male'}) · $${paidAmount} paid — Complete`;
             }
+          }
+        }
+
+        if (
+          metadata.purpose === 'on_call_partner_payment' &&
+          session.mode === 'payment' &&
+          session.payment_status === 'paid'
+        ) {
+          const player = db.players.find((entry) => entry.id === metadata.playerId);
+          const team = db.teams.find((entry) => entry.id === metadata.teamId);
+          const league = db.leagues.find((entry) => entry.id === metadata.leagueId);
+          const paymentIntentId =
+            typeof session.payment_intent === 'string'
+              ? session.payment_intent
+              : session.payment_intent?.id;
+          const paidAmount = (session.amount_total || 0) / 100;
+          const partner = player?.onCallPartner;
+          const paidEmail = session.customer_details?.email?.trim().toLowerCase();
+          if (
+            !player ||
+            !team ||
+            !league ||
+            !partner ||
+            player.teamId !== team.id ||
+            !paymentIntentId ||
+            paidAmount <= 0
+          ) {
+            throw new Error('On-call partner payment is missing its player, team, league, or payment details.');
+          }
+          const validPayment =
+            partner.partnerCheckoutSessionId === session.id &&
+            partner.partnerEmail.trim().toLowerCase() === paidEmail &&
+            partner.partnerEmail.trim().toLowerCase() === metadata.partnerEmail?.trim().toLowerCase() &&
+            partner.partnerPaymentStatus !== 'Paid' &&
+            Math.round(paidAmount * 100) ===
+              Math.round(Math.max(0, league.entryFeeSolo / 2) * 100);
+          if (!validPayment) {
+            await stripe.refunds.create(
+              { payment_intent: paymentIntentId },
+              { idempotencyKey: `refund-invalid-on-call-partner-${session.id}` }
+            );
+          } else {
+            const nowIso = new Date().toISOString();
+            partner.partnerSharePaid = paidAmount;
+            partner.partnerPaymentStatus = 'Paid';
+            partner.partnerPaymentIntentId = paymentIntentId;
+            player.registrationPaidAmount =
+              (partner.primarySharePaid || 0) + paidAmount;
+            if (
+              partner.primaryPaymentStatus === 'Paid' &&
+              partner.partnerPaymentStatus === 'Paid'
+            ) {
+              player.registrationStatus = 'Complete';
+              player.registrationCompletedAt = nowIso;
+            }
+            team.amountPaid = Math.min(team.totalFee, team.amountPaid + paidAmount);
+            if (team.amountPaid >= team.totalFee) {
+              team.registrationStatus = 'Complete';
+              team.registrationCompletedAt = team.registrationCompletedAt || nowIso;
+            }
+            setTeamConfirmation(team, league);
           }
         }
 
@@ -9082,6 +9216,7 @@ export async function createApp() {
       friendEmail,
       friendGender,
       friendPosition,
+      onCallPartner,
     } = req.body as {
       leagueId: string;
       playerName: string;
@@ -9098,6 +9233,13 @@ export async function createApp() {
       friendEmail?: string;
       friendGender?: 'Male' | 'Female';
       friendPosition?: Player['position'];
+      onCallPartner?: {
+        partnerName: string;
+        partnerEmail: string;
+        partnerPhone?: string;
+        rotationMode: 'alternate-games' | 'alternate-weeks' | 'flexible';
+        scheduleNotes?: string;
+      };
     };
 
     const league = db.leagues.find((l) => l.id === leagueId);
@@ -9125,8 +9267,21 @@ export async function createApp() {
     if (inviteFriend && !friendName?.trim()) {
       return res.status(400).json({ error: 'Friend full name is required when inviting a friend.' });
     }
+    if (
+      onCallPartner &&
+      (
+        !onCallPartner.partnerName?.trim() ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(onCallPartner.partnerEmail || '') ||
+        onCallPartner.partnerEmail.trim().toLowerCase() === playerEmail.trim().toLowerCase()
+      )
+    ) {
+      return res.status(400).json({
+        error: 'Enter a valid on-call partner name and a different partner email address.',
+      });
+    }
 
-    const fee = Math.max(0, league.entryFeeSolo);
+    const fullFee = Math.max(0, league.entryFeeSolo);
+    const fee = onCallPartner ? fullFee / 2 : fullFee;
     const isPaymentDone = fee === 0;
     const existingPlayer = db.players.find(
       (entry) =>
@@ -9152,7 +9307,8 @@ export async function createApp() {
           existingPlayer,
           existingTeam,
           league,
-          identity.userId
+          identity.userId,
+          existingPlayer.onCallPartner ? fullFee / 2 : undefined
         );
         saveDatabase(db);
         return res.json({
@@ -9168,6 +9324,25 @@ export async function createApp() {
       }
     }
 
+    const rosterLimit = Math.max(1, Math.floor(Number(league.rosterMaxCap) || 11));
+    const physicalFreeAgentCount = db.players
+      .filter(
+        (entry) =>
+          entry.leagueId === league.id &&
+          entry.isFreeAgent === true &&
+          !entry.registrationCancelledAt &&
+          !db.teams.find((team) => team.id === entry.teamId)?.registrationUnavailable
+      )
+      .reduce((count, entry) => count + (entry.onCallPartner ? 2 : 1), 0);
+    const requestedPhysicalCount = onCallPartner ? 2 : 1;
+    if (physicalFreeAgentCount + requestedPhysicalCount > rosterLimit) {
+      return res.status(409).json({
+        error: onCallPartner
+          ? `This league’s ${rosterLimit}-player free-agent limit is full. An on-call pair requires 2 spots.`
+          : 'This league’s free-agent roster limit is full.',
+      });
+    }
+
     if (
       isPickupTournamentFormat(league.tournamentEventFormat) &&
       pickupCapacityReached(league, position || 'MID')
@@ -9181,13 +9356,22 @@ export async function createApp() {
     let houseTeam = db.teams.find((t) => {
       if (t.leagueId !== leagueId || t.stripeCustomerId || t.registrationUnavailable) return false;
       const squad = db.players.filter((p) => p.teamId === t.id);
+      const physicalSquadSize = squad.reduce(
+        (count, entry) => count + (entry.onCallPartner ? 2 : 1),
+        0
+      );
+      const requestedPhysicalSize = onCallPartner ? 2 : 1;
       const ev = evaluateTeamRosterAddition(
         t,
         league,
         teamRosterWithReservations(t.id),
         incomingGender
       );
-      return ev.allowed && (t.name.toLowerCase().includes('house') || squad.length < (league.rosterMaxCap || 11));
+      return (
+        ev.allowed &&
+        physicalSquadSize + requestedPhysicalSize <= (league.rosterMaxCap || 11) &&
+        (t.name.toLowerCase().includes('house') || physicalSquadSize < (league.rosterMaxCap || 11))
+      );
     });
 
     const isNewHouseTeam = !houseTeam;
@@ -9286,8 +9470,30 @@ export async function createApp() {
       registrationPaidAmount: 0,
       registrationStatus: isPaymentDone ? 'Complete' : 'Pending Payment',
       registrationCompletedAt: isPaymentDone ? nowIso : undefined,
+      onCallPartner: onCallPartner
+        ? {
+            partnerName: onCallPartner.partnerName.trim(),
+            partnerEmail: onCallPartner.partnerEmail.trim().toLowerCase(),
+            partnerPhone: onCallPartner.partnerPhone?.trim() || undefined,
+            rotationMode: onCallPartner.rotationMode,
+            scheduleNotes: onCallPartner.scheduleNotes?.trim() || undefined,
+            primarySharePaid: 0,
+            partnerSharePaid: 0,
+            primaryPaymentStatus: 'Pending',
+            partnerPaymentStatus: 'Pending',
+            partnerInviteToken: randomBytes(24).toString('hex'),
+            primaryAvailableForHandoff: true,
+            partnerAvailableForHandoff: false,
+            primaryUnavailableMatchIds: [],
+            partnerUnavailableMatchIds: [],
+            makeupMatchIds: [],
+            handoffs: [],
+          }
+        : undefined,
     };
     let checkoutUrl: string | undefined;
+    let partnerCheckoutUrl: string | undefined;
+    let partnerInviteDeliveryError: string | undefined;
     if (paymentProcessed && fee > 0) {
       const paymentClient = requireStripe(res);
       if (!paymentClient) return;
@@ -9297,11 +9503,42 @@ export async function createApp() {
           newPlayer,
           houseTeam,
           league,
-          identity.userId
+          identity.userId,
+          onCallPartner ? fullFee / 2 : undefined
         );
       } catch (error) {
         console.error(`Unable to create free-agent checkout for player ${newPlayer.id}.`, error);
         return res.status(502).json({ error: 'Could not start secure registration payment. Please try again.' });
+      }
+    }
+    if (paymentProcessed && onCallPartner && fullFee > 0) {
+      const paymentClient = requireStripe(res);
+      if (!paymentClient) return;
+      try {
+        partnerCheckoutUrl = await createOnCallPartnerCheckout(
+          paymentClient,
+          newPlayer,
+          houseTeam,
+          league
+        );
+        try {
+          await sendAppEmail({
+            to: onCallPartner.partnerEmail.trim().toLowerCase(),
+            subject: 'Your Ball Out Soccer on-call partner payment link',
+            html: `<p>Hi ${escapeHtml(onCallPartner.partnerName.trim())},</p><p>${escapeHtml(playerName.trim())} added you as their on-call partner for <strong>${escapeHtml(league.name)}</strong>.</p><p><a href="${partnerCheckoutUrl}">Pay your on-call partner share</a></p><p>The shared schedule rotation is ${escapeHtml(onCallPartner.rotationMode.replace('-', ' '))}.</p>`,
+          });
+        } catch (emailError) {
+          partnerInviteDeliveryError =
+            emailError instanceof Error
+              ? emailError.message
+              : 'The partner payment email could not be delivered.';
+          console.error('Unable to email on-call partner payment link.', emailError);
+        }
+      } catch (error) {
+        console.error('Unable to create on-call partner checkout.', error);
+        return res.status(502).json({
+          error: 'Could not create the partner’s secure payment link. Please try again.',
+        });
       }
     }
     houseTeam.registrationPaymentsRequireStripe =
@@ -9310,6 +9547,29 @@ export async function createApp() {
       fee > 0;
     if (isNewHouseTeam) db.teams.push(houseTeam);
     db.players.push(newPlayer);
+    if (newPlayer.onCallPartner) {
+      const rotationMatches = db.matches
+        .filter(
+          (match) =>
+            match.leagueId === league.id &&
+            (match.homeTeamId === houseTeam!.id || match.awayTeamId === houseTeam!.id)
+        )
+        .sort((a, b) =>
+          `${a.scheduledDate}${a.scheduledTime}`.localeCompare(
+            `${b.scheduledDate}${b.scheduledTime}`
+          )
+        );
+      const assignments: Record<string, 'primary' | 'partner' | 'both'> = {};
+      rotationMatches.forEach((match, index) => {
+        if (newPlayer.onCallPartner!.rotationMode === 'flexible') return;
+        const rotationIndex =
+          newPlayer.onCallPartner!.rotationMode === 'alternate-weeks'
+            ? match.week
+            : index + 1;
+        assignments[match.id] = rotationIndex % 2 === 1 ? 'primary' : 'partner';
+      });
+      newPlayer.onCallPartner.matchAssignments = assignments;
+    }
     setTeamConfirmation(houseTeam, league);
     if (!isNewHouseTeam) markTeamRosterChanged(houseTeam, nowIso);
     db.doneDeals.unshift({
@@ -9346,7 +9606,413 @@ export async function createApp() {
     }
 
     saveDatabase(db);
-    res.json({ db, team: houseTeam, player: newPlayer, friendInvite: createdFriendInvite, checkoutUrl, amountDue: fee });
+    res.json({
+      db,
+      team: houseTeam,
+      player: newPlayer,
+      friendInvite: createdFriendInvite,
+      checkoutUrl,
+      partnerCheckoutUrl,
+      partnerInviteDeliveryError,
+      amountDue: fee,
+    });
+  });
+
+  app.post('/api/on-call/swap-request', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const { playerId, requestedMatchId, offeredMatchId, requestId, action } = req.body as {
+      playerId?: string;
+      requestedMatchId?: string;
+      offeredMatchId?: string;
+      requestId?: string;
+      action?: 'accept' | 'reject';
+    };
+    const player = db.players.find((entry) => entry.id === playerId);
+    if (!player?.onCallPartner) {
+      return res.status(404).json({ error: 'On-call partnership not found.' });
+    }
+    const onCall = player.onCallPartner;
+    const accountEmail = identity.email.trim().toLowerCase();
+    const role =
+      player.email.trim().toLowerCase() === accountEmail
+        ? 'primary'
+        : onCall.partnerEmail.trim().toLowerCase() === accountEmail
+          ? 'partner'
+          : undefined;
+    if (!role) {
+      return res.status(403).json({ error: 'Only this on-call partnership can manage schedule swaps.' });
+    }
+
+    const swapRequests = onCall.swapRequests || [];
+    if (requestId) {
+      const request = swapRequests.find((entry) => entry.id === requestId);
+      if (!request || request.status !== 'Pending') {
+        return res.status(404).json({ error: 'Pending swap request not found.' });
+      }
+      if (request.requestedBy === role) {
+        return res.status(403).json({ error: 'The partner who received this request must respond.' });
+      }
+      if (action !== 'accept' && action !== 'reject') {
+        return res.status(400).json({ error: 'Choose whether to accept or decline the swap.' });
+      }
+      if (action === 'accept') {
+        const assignments = onCall.matchAssignments || {};
+        const requestedAssignment = assignments[request.requestedMatchId];
+        const offeredAssignment = assignments[request.offeredMatchId];
+        if (
+          requestedAssignment !== request.requestedBy ||
+          offeredAssignment !== (request.requestedBy === 'primary' ? 'partner' : 'primary')
+        ) {
+          return res.status(409).json({ error: 'The schedule changed. Refresh and request a new swap.' });
+        }
+        assignments[request.requestedMatchId] = offeredAssignment;
+        assignments[request.offeredMatchId] = requestedAssignment;
+        onCall.matchAssignments = assignments;
+      }
+      request.status = action === 'accept' ? 'Accepted' : 'Rejected';
+      request.respondedAt = new Date().toISOString();
+      onCall.swapRequests = swapRequests;
+      saveDatabase(db);
+      return res.json({ db, request });
+    }
+
+    if (!requestedMatchId || !offeredMatchId) {
+      return res.status(400).json({ error: 'Choose both games to trade.' });
+    }
+    const requestedMatch = db.matches.find((entry) => entry.id === requestedMatchId);
+    const offeredMatch = db.matches.find((entry) => entry.id === offeredMatchId);
+    if (
+      !requestedMatch ||
+      !offeredMatch ||
+      requestedMatch.leagueId !== player.leagueId ||
+      offeredMatch.leagueId !== player.leagueId ||
+      requestedMatch.status !== 'Scheduled' ||
+      offeredMatch.status !== 'Scheduled'
+    ) {
+      return res.status(400).json({ error: 'Both games must be scheduled in this league.' });
+    }
+    const assignments = onCall.matchAssignments || {};
+    const otherRole = role === 'primary' ? 'partner' : 'primary';
+    if (
+      assignments[requestedMatchId] !== role ||
+      assignments[offeredMatchId] !== otherRole
+    ) {
+      return res.status(400).json({
+        error: 'You can only trade one of your games for one of your partner’s games.',
+      });
+    }
+    if (
+      swapRequests.some(
+        (entry) =>
+          entry.status === 'Pending' &&
+          entry.requestedMatchId === requestedMatchId &&
+          entry.offeredMatchId === offeredMatchId
+      )
+    ) {
+      return res.status(409).json({ error: 'A pending swap request already exists for these games.' });
+    }
+    const request: OnCallSwapRequest = {
+      id: uid('osw'),
+      requestedBy: role,
+      requestedMatchId,
+      offeredMatchId,
+      status: 'Pending',
+      createdAt: new Date().toISOString(),
+    };
+    swapRequests.push(request);
+    onCall.swapRequests = swapRequests;
+    saveDatabase(db);
+    return res.status(201).json({ db, request });
+  });
+
+  app.post('/api/on-call/handoff', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const { playerId, matchId, unavailable, availableForHandoff } = req.body as {
+      playerId?: string;
+      matchId?: string;
+      unavailable?: boolean;
+      availableForHandoff?: boolean;
+    };
+    const player = db.players.find((entry) => entry.id === playerId);
+    if (!player?.onCallPartner) {
+      return res.status(404).json({ error: 'On-call partnership not found.' });
+    }
+    const onCall = player.onCallPartner;
+    const accountEmail = identity.email.trim().toLowerCase();
+    const role =
+      player.email.trim().toLowerCase() === accountEmail
+        ? 'primary'
+        : onCall.partnerEmail.trim().toLowerCase() === accountEmail
+          ? 'partner'
+          : undefined;
+    if (!role) {
+      return res.status(403).json({ error: 'Only this on-call partnership can update availability.' });
+    }
+
+    const assignments = onCall.matchAssignments || {};
+    const originalAssignments = onCall.bothCoverageOriginalAssignments || {};
+    const teammateOutOfMatch = (match: Match): boolean =>
+      db.rsvps.some(
+        (rsvp) =>
+          rsvp.matchId === match.id &&
+          rsvp.teamId === player.teamId &&
+          rsvp.playerId !== player.id &&
+          rsvp.status === 'OUT'
+      );
+    const applyBothCoverage = (
+      match: Match
+    ): 'bothAvailable' | 'neitherAvailable' | null => {
+      const currentAssignment = assignments[match.id];
+      if (
+        currentAssignment !== 'primary' &&
+        currentAssignment !== 'partner' &&
+        currentAssignment !== 'both'
+      ) {
+        return null;
+      }
+      const bothAvailable =
+        onCall.primaryAvailableForHandoff === true &&
+        onCall.partnerAvailableForHandoff === true;
+      const neitherAvailable =
+        onCall.primaryAvailableForHandoff !== true &&
+        onCall.partnerAvailableForHandoff !== true;
+      const shouldBothPlay =
+        neitherAvailable || (bothAvailable && teammateOutOfMatch(match));
+      if (shouldBothPlay && currentAssignment !== 'both') {
+        originalAssignments[match.id] = currentAssignment;
+        assignments[match.id] = 'both';
+        onCall.bothCoverageOriginalAssignments = originalAssignments;
+        onCall.matchAssignments = assignments;
+        return bothAvailable ? 'bothAvailable' : 'neitherAvailable';
+      }
+      if (!shouldBothPlay && currentAssignment === 'both') {
+        const originalAssignment = originalAssignments[match.id];
+        if (originalAssignment) {
+          assignments[match.id] = originalAssignment;
+          delete originalAssignments[match.id];
+          onCall.bothCoverageOriginalAssignments = originalAssignments;
+          onCall.matchAssignments = assignments;
+        }
+      }
+      return null;
+    };
+    const grantMakeupWeeks = (
+      unavailableRole: 'primary' | 'partner',
+      coveringRole: 'primary' | 'partner'
+    ): string[] => {
+      const missedCount = (onCall.handoffs || []).filter(
+        (handoff) =>
+          handoff.unavailableRole === unavailableRole &&
+          handoff.coveringRole === coveringRole
+      ).length;
+      const targetMakeupCount = Math.floor(missedCount / 2) * 2;
+      const makeupMatchIds = onCall.makeupMatchIds || [];
+      const needed = Math.max(0, targetMakeupCount - makeupMatchIds.length);
+      if (needed === 0) return [];
+      const futureMatches = db.matches
+        .filter(
+          (entry) =>
+            entry.leagueId === player.leagueId &&
+            entry.status === 'Scheduled' &&
+            assignments[entry.id] === coveringRole &&
+            !makeupMatchIds.includes(entry.id)
+        )
+        .sort((a, b) =>
+          `${a.scheduledDate}${a.scheduledTime}`.localeCompare(
+            `${b.scheduledDate}${b.scheduledTime}`
+          )
+        );
+      const granted = futureMatches.slice(0, needed).map((entry) => entry.id);
+      granted.forEach((matchId) => {
+        assignments[matchId] = unavailableRole;
+      });
+      onCall.makeupMatchIds = [...makeupMatchIds, ...granted];
+      onCall.matchAssignments = assignments;
+      return granted;
+    };
+
+    if (typeof availableForHandoff === 'boolean') {
+      if (role === 'primary') {
+        onCall.primaryAvailableForHandoff = availableForHandoff;
+      } else {
+        onCall.partnerAvailableForHandoff = availableForHandoff;
+      }
+      let processedCount = 0;
+      if (availableForHandoff) {
+        const unavailableRole = role === 'primary' ? 'partner' : 'primary';
+        const pendingUnavailableMatchIds =
+          unavailableRole === 'primary'
+            ? onCall.primaryUnavailableMatchIds || []
+            : onCall.partnerUnavailableMatchIds || [];
+        const pendingMatches = pendingUnavailableMatchIds
+          .filter((matchId) => assignments[matchId] === unavailableRole)
+          .map((matchId) => db.matches.find((entry) => entry.id === matchId))
+          .filter((entry): entry is Match => Boolean(entry));
+        for (const missedMatch of pendingMatches) {
+          const assignedMatches = db.matches
+            .filter(
+              (entry) =>
+                entry.leagueId === player.leagueId &&
+                entry.status === 'Scheduled' &&
+                assignments[entry.id] === unavailableRole
+            )
+            .sort((a, b) =>
+              `${a.scheduledDate}${a.scheduledTime}`.localeCompare(
+                `${b.scheduledDate}${b.scheduledTime}`
+              )
+            );
+          const missedIndex = assignedMatches.findIndex(
+            (entry) => entry.id === missedMatch.id
+          );
+          const nextAssignedMatch =
+            missedIndex >= 0 ? assignedMatches[missedIndex + 1] : undefined;
+          assignments[missedMatch.id] = role;
+          if (nextAssignedMatch) assignments[nextAssignedMatch.id] = role;
+          onCall.handoffs = [
+            ...(onCall.handoffs || []),
+            {
+              id: uid('ohd'),
+              unavailableRole,
+              coveringRole: role,
+              missedMatchId: missedMatch.id,
+              nextAssignedMatchId: nextAssignedMatch?.id,
+              createdAt: new Date().toISOString(),
+            },
+          ];
+          grantMakeupWeeks(unavailableRole, role);
+          processedCount += 1;
+        }
+        onCall.matchAssignments = assignments;
+      }
+      db.matches
+        .filter(
+          (entry) =>
+            entry.leagueId === player.leagueId &&
+            entry.status === 'Scheduled'
+        )
+        .forEach(applyBothCoverage);
+      saveDatabase(db);
+      return res.json({
+        db,
+        availableForHandoff,
+        processedCount,
+        message:
+          processedCount > 0
+            ? `${processedCount} automatic handoff${processedCount === 1 ? '' : 's'} completed.`
+            : undefined,
+      });
+    }
+
+    if (!matchId || typeof unavailable !== 'boolean') {
+      return res.status(400).json({ error: 'Choose a match and availability state.' });
+    }
+    const match = db.matches.find((entry) => entry.id === matchId);
+    if (
+      !match ||
+      match.leagueId !== player.leagueId ||
+      match.status !== 'Scheduled'
+    ) {
+      return res.status(400).json({ error: 'This match is not scheduled in your league.' });
+    }
+    if (assignments[matchId] !== role) {
+      return res.status(400).json({ error: 'This game is not assigned to you.' });
+    }
+
+    const unavailableMatchIds =
+      role === 'primary'
+        ? onCall.primaryUnavailableMatchIds || []
+        : onCall.partnerUnavailableMatchIds || [];
+    if (unavailable) {
+      if (role === 'primary') {
+        onCall.primaryAvailableForHandoff = false;
+      } else {
+        onCall.partnerAvailableForHandoff = false;
+      }
+      if (!unavailableMatchIds.includes(matchId)) unavailableMatchIds.push(matchId);
+      if (role === 'primary') {
+        onCall.primaryUnavailableMatchIds = unavailableMatchIds;
+      } else {
+        onCall.partnerUnavailableMatchIds = unavailableMatchIds;
+      }
+
+      const otherRole = role === 'primary' ? 'partner' : 'primary';
+      const otherAvailable =
+        otherRole === 'primary'
+          ? onCall.primaryAvailableForHandoff === true
+          : onCall.partnerAvailableForHandoff === true;
+      const coverageReason = applyBothCoverage(match);
+      if (coverageReason) {
+        saveDatabase(db);
+        return res.json({
+          db,
+          handoff: false,
+          bothPartnersAssigned: true,
+          message:
+            coverageReason === 'bothAvailable'
+              ? 'Both partners can play because both are available and another teammate is out.'
+              : 'Both partners can play because neither partner is available.',
+        });
+      }
+      if (!otherAvailable) {
+        saveDatabase(db);
+        return res.json({
+          db,
+          handoff: false,
+          message: 'Unavailable saved. Your partner has not marked themselves available to cover.',
+        });
+      }
+
+      const assignedMatches = db.matches
+        .filter(
+          (entry) =>
+            entry.leagueId === player.leagueId &&
+            entry.status === 'Scheduled' &&
+            assignments[entry.id] === role
+        )
+        .sort((a, b) =>
+          `${a.scheduledDate}${a.scheduledTime}`.localeCompare(
+            `${b.scheduledDate}${b.scheduledTime}`
+          )
+        );
+      const missedIndex = assignedMatches.findIndex((entry) => entry.id === matchId);
+      const nextAssignedMatch =
+        missedIndex >= 0 ? assignedMatches[missedIndex + 1] : undefined;
+      assignments[matchId] = otherRole;
+      if (nextAssignedMatch) assignments[nextAssignedMatch.id] = otherRole;
+      onCall.matchAssignments = assignments;
+      onCall.handoffs = [
+        ...(onCall.handoffs || []),
+        {
+          id: uid('ohd'),
+          unavailableRole: role,
+          coveringRole: otherRole,
+          missedMatchId: matchId,
+          nextAssignedMatchId: nextAssignedMatch?.id,
+          createdAt: new Date().toISOString(),
+        },
+      ];
+      grantMakeupWeeks(role, otherRole);
+      saveDatabase(db);
+      return res.json({
+        db,
+        handoff: true,
+        nextAssignedMatchId: nextAssignedMatch?.id,
+        message: nextAssignedMatch
+          ? 'Automatic handoff complete. Your partner will cover this game and your next assigned game.'
+          : 'Automatic handoff complete. Your partner will cover this game.',
+      });
+    }
+
+    const remainingUnavailable = unavailableMatchIds.filter((entry) => entry !== matchId);
+    if (role === 'primary') {
+      onCall.primaryUnavailableMatchIds = remainingUnavailable;
+    } else {
+      onCall.partnerUnavailableMatchIds = remainingUnavailable;
+    }
+    saveDatabase(db);
+    return res.json({ db, handoff: false, message: 'Availability updated.' });
   });
 
   // Free Agent Friend Invites (Pay for Both: $250 self + $250 friend = $500 total when friend accepts)
@@ -9500,15 +10166,45 @@ export async function createApp() {
         player,
         team,
         league,
-        identity.userId
+        identity.userId,
+        player.onCallPartner ? league.entryFeeSolo / 2 : undefined
       );
+      let partnerCheckoutUrl: string | undefined;
+      let partnerInviteDeliveryError: string | undefined;
+      if (player.onCallPartner) {
+        partnerCheckoutUrl = await createOnCallPartnerCheckout(
+          paymentClient,
+          player,
+          team,
+          league
+        );
+        try {
+          await sendAppEmail({
+            to: player.onCallPartner.partnerEmail,
+            subject: 'Your Ball Out Soccer on-call partner payment link',
+            html: `<p>Hi ${escapeHtml(player.onCallPartner.partnerName)},</p><p>${escapeHtml(player.name)} added you as their on-call partner for <strong>${escapeHtml(league.name)}</strong>.</p><p><a href="${partnerCheckoutUrl}">Pay your on-call partner share</a></p>`,
+          });
+        } catch (emailError) {
+          partnerInviteDeliveryError =
+            emailError instanceof Error
+              ? emailError.message
+              : 'The partner payment email could not be delivered.';
+          console.error('Unable to email on-call partner payment link.', emailError);
+        }
+      }
       saveDatabase(db);
       return res.json({
         db,
         player,
         team,
         checkoutUrl,
-        amountDue: Math.max(0, league.entryFeeSolo - (player.registrationPaidAmount || 0)),
+        partnerCheckoutUrl,
+        partnerInviteDeliveryError,
+        amountDue: Math.max(
+          0,
+          (player.onCallPartner ? league.entryFeeSolo / 2 : league.entryFeeSolo) -
+            (player.registrationPaidAmount || 0)
+        ),
       });
     } catch (error) {
       if (error instanceof Error && error.message.includes('processing')) {

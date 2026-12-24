@@ -9,7 +9,7 @@ import {
   Shield,
   X,
 } from 'lucide-react';
-import type { LeagueDatabase, StandingRow } from '../types.ts';
+import type { LeagueDatabase, OnCallSwapRequest, StandingRow } from '../types.ts';
 import { SignInButton, useAppAuth } from '../auth/AuthProvider.tsx';
 import {
   calculateSeasonDurationLabel,
@@ -68,6 +68,10 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
   const [scoreDrafts, setScoreDrafts] = useState<Record<string, { home: string; away: string }>>({});
   const [scoreBusyMatchId, setScoreBusyMatchId] = useState('');
   const setScoreFeedback = (message: string) => notifyToastFromMessage(message);
+  const [swapRequestMatchId, setSwapRequestMatchId] = useState('');
+  const [swapTargetMatchId, setSwapTargetMatchId] = useState('');
+  const [swapBusyId, setSwapBusyId] = useState('');
+  const [handoffBusyId, setHandoffBusyId] = useState('');
   const [hypeByMatch, setHypeByMatch] = useState<
     Record<string, { hypeCount: number; matchOfNight: boolean }>
   >({});
@@ -117,7 +121,10 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
             .filter(
               (player) =>
                 player.leagueId === league.id &&
-                player.email.trim().toLowerCase() === accountEmail
+                (
+                  player.email.trim().toLowerCase() === accountEmail ||
+                  player.onCallPartner?.partnerEmail.trim().toLowerCase() === accountEmail
+                )
             )
             .sort((a, b) =>
               (b.registrationCompletedAt || b.joinedTeamAt).localeCompare(
@@ -127,6 +134,22 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
         : undefined,
     [auth.isSignedIn, auth.emailVerified, accountEmail, db.players, league]
   );
+  const onCallRole = useMemo<'primary' | 'partner' | undefined>(() => {
+    if (!currentLeaguePlayer?.onCallPartner || !accountEmail) return undefined;
+    if (currentLeaguePlayer.email.trim().toLowerCase() === accountEmail) return 'primary';
+    if (
+      currentLeaguePlayer.onCallPartner.partnerEmail.trim().toLowerCase() === accountEmail
+    ) {
+      return 'partner';
+    }
+    return undefined;
+  }, [accountEmail, currentLeaguePlayer]);
+  const onCallAvailableForHandoff =
+    onCallRole === 'primary'
+      ? currentLeaguePlayer?.onCallPartner?.primaryAvailableForHandoff === true
+      : onCallRole === 'partner'
+        ? currentLeaguePlayer?.onCallPartner?.partnerAvailableForHandoff === true
+        : false;
   const standingsRows = useMemo<{ row: StandingRow; isOpenSlot: boolean }[]>(() => {
     if (!league) return [];
     const rows = standings.map((row) => ({ row, isOpenSlot: false }));
@@ -182,6 +205,9 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
   useEffect(() => {
     if (isOneDayEvent && section !== 'schedule') setSection('schedule');
   }, [isOneDayEvent, section]);
+  useEffect(() => {
+    if (onCallRole && scheduleView !== 'team') setScheduleView('team');
+  }, [onCallRole, scheduleView]);
   const chemistryByTeam = useMemo(() => {
     if (!league) return new Map<string, ReturnType<typeof computeSquadChemistry>>();
     return new Map(
@@ -203,8 +229,45 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
           m.homeTeamId === currentScheduleTeamId ||
           m.awayTeamId === currentScheduleTeamId
       )
+      .filter(
+        (m) =>
+          !onCallRole ||
+          currentLeaguePlayer?.onCallPartner?.matchAssignments?.[m.id] === onCallRole ||
+          currentLeaguePlayer?.onCallPartner?.matchAssignments?.[m.id] === 'both'
+      )
       .sort((a, b) => b.week - a.week);
-  }, [league, db.matches, scheduleFilter, scheduleView, currentScheduleTeamId]);
+  }, [
+    league,
+    db.matches,
+    scheduleFilter,
+    scheduleView,
+    currentScheduleTeamId,
+    currentLeaguePlayer,
+    onCallRole,
+  ]);
+  const partnerAssignedMatches = useMemo(() => {
+    if (!league || !onCallRole || !currentLeaguePlayer?.onCallPartner) return [];
+    const partnerRole = onCallRole === 'primary' ? 'partner' : 'primary';
+    return db.matches
+      .filter(
+        (match) =>
+          match.leagueId === league.id &&
+          match.status === 'Scheduled' &&
+          currentLeaguePlayer.onCallPartner?.matchAssignments?.[match.id] === partnerRole
+      )
+      .sort((a, b) =>
+        `${a.scheduledDate}${a.scheduledTime}`.localeCompare(
+          `${b.scheduledDate}${b.scheduledTime}`
+        )
+      );
+  }, [league, db.matches, currentLeaguePlayer, onCallRole]);
+  const pendingSwapRequests = useMemo(
+    () =>
+      currentLeaguePlayer?.onCallPartner?.swapRequests?.filter(
+        (request) => request.status === 'Pending'
+      ) || [],
+    [currentLeaguePlayer]
+  );
 
   useEffect(() => {
     if (!league || section !== 'schedule') return;
@@ -271,6 +334,147 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
       setSubFeedback(error instanceof Error ? error.message : 'Could not claim this matchday spot.');
     } finally {
       setSubClaimBusyId('');
+    }
+  };
+
+  const submitOnCallSwap = async (
+    requestedMatchId: string,
+    offeredMatchId: string
+  ) => {
+    if (!currentLeaguePlayer || !onCallRole) return;
+    setSwapBusyId(requestedMatchId);
+    try {
+      const token = await auth.getToken();
+      if (!token) throw new Error('Your sign-in session expired. Sign in again.');
+      const response = await fetch('/api/on-call/swap-request', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          playerId: currentLeaguePlayer.id,
+          requestedMatchId,
+          offeredMatchId,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Could not request this swap.');
+      onDatabaseUpdate?.(result.db);
+      notifyToastFromMessage('Schedule swap request sent.');
+      setSwapRequestMatchId('');
+      setSwapTargetMatchId('');
+    } catch (error) {
+      notifyToastFromMessage(
+        error instanceof Error ? error.message : 'Could not request this swap.'
+      );
+    } finally {
+      setSwapBusyId('');
+    }
+  };
+
+  const respondToOnCallSwap = async (
+    request: OnCallSwapRequest,
+    action: 'accept' | 'reject'
+  ) => {
+    if (!currentLeaguePlayer) return;
+    setSwapBusyId(request.id);
+    try {
+      const token = await auth.getToken();
+      if (!token) throw new Error('Your sign-in session expired. Sign in again.');
+      const response = await fetch('/api/on-call/swap-request', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          playerId: currentLeaguePlayer.id,
+          requestId: request.id,
+          action,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Could not respond to this swap.');
+      onDatabaseUpdate?.(result.db);
+      notifyToastFromMessage(
+        action === 'accept' ? 'Schedule swap accepted.' : 'Schedule swap declined.'
+      );
+    } catch (error) {
+      notifyToastFromMessage(
+        error instanceof Error ? error.message : 'Could not respond to this swap.'
+      );
+    } finally {
+      setSwapBusyId('');
+    }
+  };
+
+  const setOnCallAvailability = async (availableForHandoff: boolean) => {
+    if (!currentLeaguePlayer || !onCallRole) return;
+    setHandoffBusyId('availability');
+    try {
+      const token = await auth.getToken();
+      if (!token) throw new Error('Your sign-in session expired. Sign in again.');
+      const response = await fetch('/api/on-call/handoff', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          playerId: currentLeaguePlayer.id,
+          availableForHandoff,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Could not update availability.');
+      onDatabaseUpdate?.(result.db);
+      notifyToastFromMessage(
+        result.message ||
+          (availableForHandoff
+            ? 'You are now available to cover your partner.'
+            : 'You are no longer available to cover your partner.')
+      );
+    } catch (error) {
+      notifyToastFromMessage(
+        error instanceof Error ? error.message : 'Could not update availability.'
+      );
+    } finally {
+      setHandoffBusyId('');
+    }
+  };
+
+  const requestOnCallHandoff = async (matchId: string, unavailable: boolean) => {
+    if (!currentLeaguePlayer || !onCallRole) return;
+    setHandoffBusyId(matchId);
+    try {
+      const token = await auth.getToken();
+      if (!token) throw new Error('Your sign-in session expired. Sign in again.');
+      const response = await fetch('/api/on-call/handoff', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          playerId: currentLeaguePlayer.id,
+          matchId,
+          unavailable,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Could not update handoff.');
+      onDatabaseUpdate?.(result.db);
+      notifyToastFromMessage(
+        result.message ||
+          (unavailable ? 'Unavailable for this game.' : 'Available for this game.')
+      );
+    } catch (error) {
+      notifyToastFromMessage(
+        error instanceof Error ? error.message : 'Could not update handoff.'
+      );
+    } finally {
+      setHandoffBusyId('');
     }
   };
 
@@ -683,7 +887,11 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
           <div className="flex items-center justify-between gap-4">
             <div>
               <h2 className="font-display text-xl font-bold text-white">
-                {scheduleView === 'team' ? 'My Team Schedule' : 'League Schedule & Results'}
+                {onCallRole
+                  ? 'My On-Call Schedule'
+                  : scheduleView === 'team'
+                    ? 'My Team Schedule'
+                    : 'League Schedule & Results'}
               </h2>
               <div className="mt-2 flex items-center gap-2">
                 <button
@@ -695,15 +903,17 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
                 >
                   My Team
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setScheduleView('league')}
-                  className={`rounded-md px-3 py-1 text-xs font-semibold ${
-                    scheduleView === 'league' ? 'bg-emerald-500 text-slate-950' : 'border border-white/10 text-slate-300'
-                  }`}
-                >
-                  All Teams
-                </button>
+                {!onCallRole && (
+                  <button
+                    type="button"
+                    onClick={() => setScheduleView('league')}
+                    className={`rounded-md px-3 py-1 text-xs font-semibold ${
+                      scheduleView === 'league' ? 'bg-emerald-500 text-slate-950' : 'border border-white/10 text-slate-300'
+                    }`}
+                  >
+                    All Teams
+                  </button>
+                )}
                 {scheduleView === 'team' && (
                   <select
                     value={currentScheduleTeamId}
@@ -736,6 +946,35 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
             </div>
           </div>
 
+          {onCallRole && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-400/20 bg-emerald-500/5 px-4 py-3">
+              <div>
+                <p className="text-xs font-semibold text-white">Partner coverage availability</p>
+                <p className="mt-1 text-[11px] text-slate-400">
+                  {onCallAvailableForHandoff
+                    ? 'You are available to cover your partner’s game and next assigned slot.'
+                    : 'Turn this on when you can cover your partner’s game.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={handoffBusyId === 'availability'}
+                onClick={() => void setOnCallAvailability(!onCallAvailableForHandoff)}
+                className={`rounded-lg px-3 py-2 text-xs font-bold disabled:opacity-50 ${
+                  onCallAvailableForHandoff
+                    ? 'border border-emerald-400/40 text-emerald-300'
+                    : 'bg-emerald-500 text-slate-950'
+                }`}
+              >
+                {handoffBusyId === 'availability'
+                  ? 'Updating…'
+                  : onCallAvailableForHandoff
+                    ? 'Available to Cover'
+                    : 'Mark Available to Cover'}
+              </button>
+            </div>
+          )}
+
           {leagueMatches.some((match) => (hypeByMatch[match.id]?.matchOfNight ?? match.matchOfNight)) && (
             <div className="rounded-xl border border-amber-400/40 bg-amber-400/10 px-4 py-3 text-sm font-bold text-amber-200">
               Crazy Match Happening Now — the sideline has named this the Match of the Night!
@@ -763,6 +1002,31 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
                 );
                 const hypeCount = hypeByMatch[m.id]?.hypeCount ?? m.hypeCount ?? 0;
                 const hypeProgress = Math.min(100, (hypeCount / MATCH_OF_NIGHT_HYPE_THRESHOLD) * 100);
+                const onCallSwapRequest = pendingSwapRequests.find(
+                  (request) =>
+                    request.requestedMatchId === m.id ||
+                    request.offeredMatchId === m.id
+                );
+                const isIncomingOnCallSwap =
+                  Boolean(onCallSwapRequest) &&
+                  onCallSwapRequest?.requestedBy !== onCallRole;
+                const isOnCallAssignedMatch =
+                  Boolean(onCallRole) &&
+                  (
+                    currentLeaguePlayer?.onCallPartner?.matchAssignments?.[m.id] === onCallRole ||
+                    currentLeaguePlayer?.onCallPartner?.matchAssignments?.[m.id] === 'both'
+                  );
+                const isBothOnCallAssigned =
+                  currentLeaguePlayer?.onCallPartner?.matchAssignments?.[m.id] === 'both';
+                const isMakeupWeek =
+                  currentLeaguePlayer?.onCallPartner?.makeupMatchIds?.includes(m.id) === true;
+                const isUnavailableForOnCall =
+                  Boolean(onCallRole) &&
+                  (
+                    onCallRole === 'primary'
+                      ? currentLeaguePlayer?.onCallPartner?.primaryUnavailableMatchIds
+                      : currentLeaguePlayer?.onCallPartner?.partnerUnavailableMatchIds
+                  )?.includes(m.id) === true;
                 return (
                   <div
                     key={m.id}
@@ -793,6 +1057,133 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
                       <div className="rounded-lg border border-rose-400/20 bg-rose-500/5 px-3 py-2 text-xs text-rose-200">
                         {m.scheduleAlertStatus === 'Cancelled' ? 'Match cancelled' : 'Match rescheduled'}
                         {m.scheduleAlertMessage ? `: ${m.scheduleAlertMessage}` : ''}
+                      </div>
+                    )}
+
+                    {onCallRole && isOnCallAssignedMatch && (
+                      <div className="rounded-lg border border-emerald-400/20 bg-emerald-500/5 p-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-xs text-slate-300">
+                            {isBothOnCallAssigned
+                              ? 'Both rotation partners are assigned.'
+                              : isMakeupWeek
+                                ? 'Makeup week assigned to you.'
+                                : isUnavailableForOnCall
+                                  ? 'Marked unavailable for this game.'
+                                  : 'You are assigned to this game.'}
+                          </p>
+                          {!isBothOnCallAssigned && (
+                            <button
+                              type="button"
+                              disabled={handoffBusyId === m.id}
+                              onClick={() =>
+                                void requestOnCallHandoff(m.id, !isUnavailableForOnCall)
+                              }
+                              className={`rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50 ${
+                                isUnavailableForOnCall
+                                  ? 'border border-white/15 text-slate-300'
+                                  : 'bg-amber-400 text-slate-950'
+                              }`}
+                            >
+                              {handoffBusyId === m.id
+                                ? 'Updating…'
+                                : isUnavailableForOnCall
+                                  ? 'Mark Available'
+                                  : 'Cannot Play This Week'}
+                            </button>
+                          )}
+                        </div>
+                        {isUnavailableForOnCall && !isBothOnCallAssigned && (
+                          <p className="mt-2 text-[11px] text-slate-400">
+                            If your partner is available, they cover this game and your next assigned slot.
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {onCallRole && isOnCallAssignedMatch && !isBothOnCallAssigned && (
+                      <div className="rounded-lg border border-emerald-400/20 bg-emerald-500/5 p-3">
+                        {onCallSwapRequest ? (
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-xs text-slate-300">
+                              {isIncomingOnCallSwap
+                                ? 'Your partner requested a schedule swap.'
+                                : 'Swap request sent to your partner.'}
+                            </p>
+                            {isIncomingOnCallSwap && (
+                              <div className="flex gap-2">
+                                <button
+                                  type="button"
+                                  disabled={swapBusyId === onCallSwapRequest.id}
+                                  onClick={() =>
+                                    void respondToOnCallSwap(onCallSwapRequest, 'accept')
+                                  }
+                                  className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 disabled:opacity-50"
+                                >
+                                  Accept
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={swapBusyId === onCallSwapRequest.id}
+                                  onClick={() =>
+                                    void respondToOnCallSwap(onCallSwapRequest, 'reject')
+                                  }
+                                  className="rounded-lg border border-white/15 px-3 py-1.5 text-xs font-semibold text-slate-300 disabled:opacity-50"
+                                >
+                                  Decline
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        ) : swapRequestMatchId === m.id ? (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <label className="text-xs text-slate-300">
+                              Trade with
+                              <select
+                                value={swapTargetMatchId}
+                                onChange={(event) => setSwapTargetMatchId(event.target.value)}
+                                className="ml-2 rounded-lg border border-white/15 bg-[#090D12] px-2 py-1.5 text-xs text-white"
+                              >
+                                <option value="">Choose partner game</option>
+                                {partnerAssignedMatches.map((match) => (
+                                  <option key={match.id} value={match.id}>
+                                    {match.scheduledDate} · {match.scheduledTime}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <button
+                              type="button"
+                              disabled={!swapTargetMatchId || swapBusyId === m.id}
+                              onClick={() => void submitOnCallSwap(m.id, swapTargetMatchId)}
+                              className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 disabled:opacity-50"
+                            >
+                              Send request
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSwapRequestMatchId('');
+                                setSwapTargetMatchId('');
+                              }}
+                              className="text-xs text-slate-400 hover:text-white"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={partnerAssignedMatches.length === 0}
+                            onClick={() => {
+                              setSwapRequestMatchId(m.id);
+                              setSwapTargetMatchId('');
+                            }}
+                            className="text-xs font-semibold text-emerald-300 disabled:opacity-50"
+                          >
+                            Request Swap
+                          </button>
+                        )}
                       </div>
                     )}
 

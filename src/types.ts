@@ -348,6 +348,50 @@ export interface Player {
   registrationStatus?: RegistrationStatus;
   registrationCancelledAt?: string;
   registrationCompletedAt?: string;
+  onCallPartner?: OnCallPartnerProfile;
+}
+
+export interface OnCallPartnerProfile {
+  partnerName: string;
+  partnerEmail: string;
+  partnerPhone?: string;
+  rotationMode: 'alternate-games' | 'alternate-weeks' | 'flexible';
+  scheduleNotes?: string;
+  primarySharePaid?: number;
+  partnerSharePaid?: number;
+  primaryPaymentStatus?: 'Pending' | 'Paid';
+  partnerPaymentStatus?: 'Pending' | 'Paid';
+  partnerInviteToken?: string;
+  partnerCheckoutSessionId?: string;
+  partnerPaymentIntentId?: string;
+  matchAssignments?: Record<string, 'primary' | 'partner' | 'both'>;
+  bothCoverageOriginalAssignments?: Record<string, 'primary' | 'partner'>;
+  swapRequests?: OnCallSwapRequest[];
+  primaryAvailableForHandoff?: boolean;
+  partnerAvailableForHandoff?: boolean;
+  primaryUnavailableMatchIds?: string[];
+  partnerUnavailableMatchIds?: string[];
+  makeupMatchIds?: string[];
+  handoffs?: OnCallHandoff[];
+}
+
+export interface OnCallSwapRequest {
+  id: string;
+  requestedBy: 'primary' | 'partner';
+  requestedMatchId: string;
+  offeredMatchId: string;
+  status: 'Pending' | 'Accepted' | 'Rejected';
+  createdAt: string;
+  respondedAt?: string;
+}
+
+export interface OnCallHandoff {
+  id: string;
+  unavailableRole: 'primary' | 'partner';
+  coveringRole: 'primary' | 'partner';
+  missedMatchId: string;
+  nextAssignedMatchId?: string;
+  createdAt: string;
 }
 
 export interface MatchEvent {

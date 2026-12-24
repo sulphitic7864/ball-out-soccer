@@ -1,7 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { X, Check, Copy, Users, UserPlus, Link2, BookmarkCheck, ShieldAlert, MapPin, Clock } from 'lucide-react';
 import { SignInButton, useAppAuth } from '../auth/AuthProvider.tsx';
-import type { FreeAgentFriendInvite, League, LeagueDatabase, PlayerPosition, Team } from '../types.ts';
+import type {
+  FreeAgentFriendInvite,
+  League,
+  LeagueDatabase,
+  OnCallPartnerProfile,
+  PlayerPosition,
+  Team,
+} from '../types.ts';
 import {
   checkDivisionGenderEligibility,
   computeDynamicPrizeDisplay,
@@ -15,7 +22,7 @@ interface RegistrationModalProps {
   onClose: () => void;
   db: LeagueDatabase;
   initialLeagueId?: string;
-  initialMode?: 'team' | 'split' | 'solo' | 'waitlist';
+  initialMode?: 'team' | 'split' | 'solo' | 'on-call' | 'waitlist';
   initialSplitCode?: string;
   onDatabaseUpdate: (db: LeagueDatabase) => void;
   onGoToClubhouse: (teamId: string) => void;
@@ -53,7 +60,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   onGoToHub,
 }) => {
   const auth = useAppAuth();
-  const [mode, setMode] = useState<'team' | 'split' | 'solo' | 'waitlist'>(initialMode);
+  const [mode, setMode] = useState<'team' | 'split' | 'solo' | 'on-call' | 'waitlist'>(initialMode);
   const [registrationStep, setRegistrationStep] = useState(0);
   const [leagueId, setLeagueId] = useState<string>(initialLeagueId || db.leagues[0]?.id || '');
 
@@ -79,6 +86,12 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   const [friendEmail, setFriendEmail] = useState('');
   const [friendGender, setFriendGender] = useState<'Female' | 'Male'>('Male');
   const [friendPosition, setFriendPosition] = useState<PlayerPosition>('MID');
+  const [onCallPartnerName, setOnCallPartnerName] = useState('');
+  const [onCallPartnerEmail, setOnCallPartnerEmail] = useState('');
+  const [onCallPartnerPhone, setOnCallPartnerPhone] = useState('');
+  const [onCallRotationMode, setOnCallRotationMode] =
+    useState<OnCallPartnerProfile['rotationMode']>('alternate-games');
+  const [onCallScheduleNotes, setOnCallScheduleNotes] = useState('');
   const [waitlistType, setWaitlistType] = useState<'Team Captain' | 'Solo Player'>('Team Captain');
 
   const [waiverChecked, setWaiverChecked] = useState(false);
@@ -102,6 +115,8 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
     friendInvite?: FreeAgentFriendInvite;
     requiresPaymentCheckout?: boolean;
     checkoutUrl?: string;
+    partnerCheckoutUrl?: string;
+    partnerInviteDeliveryError?: string;
   } | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -120,6 +135,11 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
       setTeamRosterCsv(null);
       setCaptainDateOfBirth('');
       setPlayerDateOfBirth('');
+      setOnCallPartnerName('');
+      setOnCallPartnerEmail('');
+      setOnCallPartnerPhone('');
+      setOnCallRotationMode('alternate-games');
+      setOnCallScheduleNotes('');
     }
   }, [isOpen, initialLeagueId, initialMode, initialSplitCode]);
 
@@ -188,8 +208,14 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
       ? []
       : [{ id: 'split' as const, label: 'Join Existing Team', icon: <Link2 className="h-3.5 w-3.5" /> }]),
     { id: 'solo' as const, label: 'Solo Agent', icon: <UserPlus className="h-3.5 w-3.5" /> },
+    {
+      id: 'on-call' as const,
+      label: 'On-Call Partner',
+      icon: <Clock className="h-3.5 w-3.5" />,
+    },
     { id: 'waitlist' as const, label: 'Early-Bird List', icon: <BookmarkCheck className="h-3.5 w-3.5" /> },
   ];
+  const isSoloFlow = mode === 'solo' || mode === 'on-call';
   const standbyFee = splitLeague?.entryFeeSolo ?? selectedLeague?.entryFeeSolo ?? 250;
   const activeTargetLeague = mode === 'split' ? splitLeague : selectedLeague;
   const activeVenue = activeTargetLeague
@@ -344,8 +370,10 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                 100
             )
         : 0
-      : mode === 'solo'
-      ? selectedLeague?.entryFeeSolo ?? 250
+      : isSoloFlow
+      ? mode === 'on-call'
+        ? (selectedLeague?.entryFeeSolo ?? 250) / 2
+        : selectedLeague?.entryFeeSolo ?? 250
       : 0;
   const standbyRegistration =
     mode === 'split' &&
@@ -406,13 +434,24 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
       return;
     }
 
-    if (mode === 'solo' || mode === 'split') {
+    if (isSoloFlow || mode === 'split') {
       if (!auth.configured || !auth.isSignedIn || !auth.emailVerified || !auth.email) {
         setError('Sign in before continuing registration.');
         return;
       }
       if (playerEmail.trim().toLowerCase() !== auth.email.toLowerCase()) {
         setError('Player email must match the email on your signed-in account.');
+        return;
+      }
+    }
+
+    if (mode === 'on-call') {
+      if (!onCallPartnerName.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(onCallPartnerEmail)) {
+        setError('Enter your on-call partner’s name and a valid email address.');
+        return;
+      }
+      if (onCallPartnerEmail.trim().toLowerCase() === playerEmail.trim().toLowerCase()) {
+        setError('Your partner must use a different email address.');
         return;
       }
     }
@@ -617,6 +656,16 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
             friendEmail: inviteFriend ? friendEmail : undefined,
             friendGender: inviteFriend ? friendGender : undefined,
             friendPosition: inviteFriend ? friendPosition : undefined,
+            onCallPartner:
+              mode === 'on-call'
+                ? {
+                    partnerName: onCallPartnerName,
+                    partnerEmail: onCallPartnerEmail,
+                    partnerPhone: onCallPartnerPhone || undefined,
+                    rotationMode: onCallRotationMode,
+                    scheduleNotes: onCallScheduleNotes || undefined,
+                  }
+                : undefined,
           }),
         });
         const data = await res.json();
@@ -630,11 +679,28 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
           throw new Error(data.error || 'Free agent registration failed');
         }
         if (data.checkoutUrl) {
+          const soloFee = selectedLeague?.entryFeeSolo ?? 250;
+          if (mode === 'on-call') {
+            onDatabaseUpdate(data.db);
+            setSuccessResult({
+              title: `On-Call Partnership — ${data.team.name}`,
+              subtitle: `Your $${formatMoney(soloFee / 2)} share is ready for secure payment. Your partner receives a separate $${formatMoney(soloFee / 2)} Stripe link and the shared rotation plan is saved.`,
+              teamId: data.team.id,
+              playerId: data.player.id,
+              registrationStatus: data.player.registrationStatus || 'Pending Payment',
+              pendingAmount: soloFee / 2,
+              checkoutUrl: data.checkoutUrl,
+              partnerCheckoutUrl: data.partnerCheckoutUrl,
+              partnerInviteDeliveryError: data.partnerInviteDeliveryError,
+            });
+            return;
+          }
           window.location.assign(data.checkoutUrl);
           return;
         }
         onDatabaseUpdate(data.db);
         const soloFee = selectedLeague?.entryFeeSolo ?? 250;
+        const paidShare = mode === 'on-call' ? soloFee / 2 : soloFee;
         const pStatus: 'Pending Payment' | 'Complete' = data.player.registrationStatus || 'Pending Payment';
         setSuccessResult({
           title:
@@ -643,7 +709,9 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
               : `Free Agent Pending Payment — ${data.team.name}`,
           subtitle:
             pStatus !== 'Complete'
-              ? `Details saved as PENDING PAYMENT. Process $${soloFee} payment to mark Free Agent registration Complete.`
+              ? mode === 'on-call'
+                ? `On-call partnership saved. Pay your $${formatMoney(paidShare)} share now; your partner receives a secure Stripe link for their $${formatMoney(paidShare)} share.`
+                : `Details saved as PENDING PAYMENT. Process $${soloFee} payment to mark Free Agent registration Complete.`
               : data.friendInvite
               ? `$${soloFee} paid for yourself (Complete). Friend invite sent to ${data.friendInvite.friendName} — when they accept, you pay +$${soloFee} for your friend ($${soloFee * 2} total paid by you for both).`
               : `$${soloFee} paid for yourself in ${selectedLeague?.name} — marked Complete on ${data.team.name}.`,
@@ -652,6 +720,8 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
           registrationStatus: pStatus,
           pendingAmount: soloFee,
           friendInvite: data.friendInvite,
+          partnerCheckoutUrl: data.partnerCheckoutUrl,
+          partnerInviteDeliveryError: data.partnerInviteDeliveryError,
         });
       }
     } catch (err) {
@@ -663,7 +733,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if ((mode === 'team' || mode === 'solo') && registrationStep < 2) {
+    if ((mode === 'team' || isSoloFlow) && registrationStep < 2) {
       setError('');
       if (registrationStep === 0 && !leagueId) {
         setError('Select a league to continue.');
@@ -686,12 +756,28 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
           return;
         }
       }
-      if (registrationStep === 1 && mode === 'solo' && (!playerName.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(playerEmail))) {
+      if (registrationStep === 1 && isSoloFlow && (!playerName.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(playerEmail))) {
         setError('Enter your player name and a valid email address to continue.');
         return;
       }
-      if (registrationStep === 1 && mode === 'solo' && (!auth.isSignedIn || !auth.emailVerified || playerEmail.toLowerCase() !== auth.email?.toLowerCase())) {
+      if (registrationStep === 1 && isSoloFlow && (!auth.isSignedIn || !auth.emailVerified || playerEmail.toLowerCase() !== auth.email?.toLowerCase())) {
         setError('Sign in and use your account email as your player email.');
+        return;
+      }
+      if (
+        registrationStep === 1 &&
+        mode === 'on-call' &&
+        (!onCallPartnerName.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(onCallPartnerEmail))
+      ) {
+        setError('Enter your on-call partner’s name and valid email address.');
+        return;
+      }
+      if (
+        registrationStep === 1 &&
+        mode === 'on-call' &&
+        onCallPartnerEmail.trim().toLowerCase() === playerEmail.trim().toLowerCase()
+      ) {
+        setError('Your partner must use a different email address.');
         return;
       }
       setRegistrationStep((step) => Math.min(2, step + 1));
@@ -880,6 +966,26 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                 </div>
               )}
 
+              {successResult.partnerCheckoutUrl && (
+                <div className="mt-4 pt-4 border-t border-emerald-500/20 space-y-2 text-xs">
+                  <p className="font-semibold text-white">Partner payment link</p>
+                  <p className="text-slate-400">
+                    Share this secure Stripe link with {onCallPartnerName || 'your partner'}.
+                  </p>
+                  <input
+                    type="text"
+                    readOnly
+                    value={successResult.partnerCheckoutUrl}
+                    className="w-full rounded-lg border border-white/10 bg-[#090D12] px-3 py-2 text-xs font-mono text-slate-200"
+                  />
+                  {successResult.partnerInviteDeliveryError && (
+                    <p className="text-amber-200">
+                      Email delivery failed: {successResult.partnerInviteDeliveryError}. Copy the payment link above.
+                    </p>
+                  )}
+                </div>
+              )}
+
               {successResult.splitCode && (
                 <div className="mt-4 pt-4 border-t border-emerald-500/20 space-y-2">
                   <p className="text-xs font-medium text-slate-300">
@@ -973,7 +1079,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
           <form onSubmit={handleSubmit} className="mt-3 flex min-h-0 flex-1 flex-col">
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain pr-1">
             {/* Registration Mode Selector */}
-            <div className={`grid grid-cols-2 ${registrationModes.length === 4 ? 'sm:grid-cols-4' : registrationModes.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-1.5 rounded-xl bg-[#090D12] p-1.5 border border-white/10`}>
+            <div className={`grid grid-cols-2 ${registrationModes.length === 5 ? 'sm:grid-cols-5' : registrationModes.length === 4 ? 'sm:grid-cols-4' : registrationModes.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-1.5 rounded-xl bg-[#090D12] p-1.5 border border-white/10`}>
               {registrationModes.map((opt) => (
                 <button
                   key={opt.id}
@@ -995,7 +1101,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
               ))}
             </div>
 
-            {(mode === 'team' || mode === 'solo') && (
+            {(mode === 'team' || isSoloFlow) && (
               <div className="grid grid-cols-3 gap-2" aria-label="Registration steps">
                 {['League', mode === 'team' ? 'Team & roster' : 'Player details', 'Confirm'].map((step, index) => (
                   <div
@@ -1016,7 +1122,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
 
             {/* Account gender selects eligible single-gender programs and Co-Ed roster slots. */}
             {mode !== 'waitlist' &&
-              ((mode !== 'team' && mode !== 'solo') || registrationStep === 0) && (
+              ((mode !== 'team' && !isSoloFlow) || registrationStep === 0) && (
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#090D12] px-4 py-3">
                 <div>
                   <div className="text-xs font-semibold text-white">Player Account Gender</div>
@@ -1052,7 +1158,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
             )}
 
             {mode !== 'waitlist' &&
-              ((mode !== 'team' && mode !== 'solo') || registrationStep === 0) &&
+              ((mode !== 'team' && !isSoloFlow) || registrationStep === 0) &&
               !genderEligibility.allowed && (
               <div className="flex items-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
                 <ShieldAlert className="h-4 w-4 text-rose-400 shrink-0" />
@@ -1060,7 +1166,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
               </div>
             )}
 
-            {((mode !== 'team' && mode !== 'solo') || registrationStep === 0) && (mode !== 'split' ? (
+            {((mode !== 'team' && !isSoloFlow) || registrationStep === 0) && (mode !== 'split' ? (
               db.leagues.length === 0 ? (
                 <div className="rounded-xl border border-amber-400/30 bg-amber-400/10 p-4 text-xs space-y-2">
                   <div className="font-semibold text-amber-200">
@@ -1204,7 +1310,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
             ))}
 
             {activeTargetLeague &&
-              ((mode !== 'team' && mode !== 'solo') || registrationStep === 0) && (
+              ((mode !== 'team' && !isSoloFlow) || registrationStep === 0) && (
               <div className="rounded-xl border border-white/10 bg-[#090D12] p-4 space-y-2.5 text-xs">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
                   <span className="inline-flex items-center gap-1.5 font-semibold text-white">
@@ -1526,9 +1632,9 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
             )}
 
             {mode !== 'team' &&
-              ((mode !== 'solo') || registrationStep === 1) && (
+              (!isSoloFlow || registrationStep === 1) && (
               <>
-              {(mode === 'split' || mode === 'solo') &&
+              {(mode === 'split' || isSoloFlow) &&
                 (!auth.configured || !auth.isSignedIn || !auth.emailVerified) && (
                   <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-400/25 bg-amber-400/5 px-3 py-2 text-xs text-amber-200">
                     <span>
@@ -1647,6 +1753,82 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
               </>
             )}
 
+            {mode === 'on-call' && registrationStep === 1 && selectedLeague && (
+              <div className="rounded-xl border border-emerald-400/25 bg-emerald-400/5 p-4 space-y-3">
+                <div>
+                  <div className="text-xs font-semibold text-emerald-300">On-Call Split &amp; Rotation</div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
+                    Two free-agent partners share one roster slot. Each partner pays half, and the shared rotation
+                    is saved with the schedule.
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <label className="text-xs text-slate-300">
+                    Partner full name
+                    <input
+                      type="text"
+                      required
+                      value={onCallPartnerName}
+                      onChange={(event) => setOnCallPartnerName(event.target.value)}
+                      className="mt-1.5 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-sm text-white"
+                    />
+                  </label>
+                  <label className="text-xs text-slate-300">
+                    Partner email
+                    <input
+                      type="email"
+                      required
+                      value={onCallPartnerEmail}
+                      onChange={(event) => setOnCallPartnerEmail(event.target.value)}
+                      className="mt-1.5 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-sm text-white"
+                    />
+                  </label>
+                  <label className="text-xs text-slate-300">
+                    Partner phone (optional)
+                    <input
+                      type="tel"
+                      value={onCallPartnerPhone}
+                      onChange={(event) => setOnCallPartnerPhone(event.target.value)}
+                      className="mt-1.5 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-sm text-white"
+                    />
+                  </label>
+                  <label className="text-xs text-slate-300">
+                    Rotation plan
+                    <select
+                      value={onCallRotationMode}
+                      onChange={(event) =>
+                        setOnCallRotationMode(event.target.value as OnCallPartnerProfile['rotationMode'])
+                      }
+                      className="mt-1.5 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-sm text-white"
+                    >
+                      <option value="alternate-games">Alternate games</option>
+                      <option value="alternate-weeks">Alternate weeks</option>
+                      <option value="flexible">Flexible / use shift notes</option>
+                    </select>
+                  </label>
+                </div>
+                <label className="block text-xs text-slate-300">
+                  Shift / availability notes
+                  <textarea
+                    rows={2}
+                    value={onCallScheduleNotes}
+                    onChange={(event) => setOnCallScheduleNotes(event.target.value)}
+                    placeholder="Example: Partner A takes odd weeks; Partner B takes shifts that conflict with call."
+                    className="mt-1.5 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-sm text-white"
+                  />
+                </label>
+                <p className="text-[11px] text-slate-400">
+                  Full fee ${formatMoney(selectedLeague.entryFeeSolo)} · your share $
+                  {formatMoney(selectedLeague.entryFeeSolo / 2)} · partner share $
+                  {formatMoney(selectedLeague.entryFeeSolo / 2)}
+                </p>
+                <p className="text-[11px] text-slate-400">
+                  Free-agent roster limit: {selectedLeague.rosterMaxCap}. One on-call pair uses 2 spots,
+                  so a 10-player roster supports 5 rotating pairs.
+                </p>
+              </div>
+            )}
+
             {mode === 'solo' && registrationStep === 1 && selectedLeague && (
               <div className="rounded-xl border border-amber-400/25 bg-amber-400/5 p-4 space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -1710,7 +1892,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
             )}
 
             {mode !== 'waitlist' &&
-              ((mode !== 'team' && mode !== 'solo') || registrationStep === 2) && (
+              ((mode !== 'team' && !isSoloFlow) || registrationStep === 2) && (
               <div className="rounded-xl border border-white/10 bg-[#090D12] p-4 space-y-3">
                 <div className="text-xs font-semibold text-white">
                   Digital Liability Waiver &amp; Cash-Prize Rules
@@ -1751,7 +1933,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
             )}
 
             {mode !== 'waitlist' &&
-              ((mode !== 'team' && mode !== 'solo') || registrationStep === 2) && (
+              ((mode !== 'team' && !isSoloFlow) || registrationStep === 2) && (
               <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4 space-y-2.5">
                 {mode === 'team' ? (
                   <>
@@ -1875,7 +2057,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-2.5">
-                {(mode === 'team' || mode === 'solo') && registrationStep > 0 && (
+                {(mode === 'team' || isSoloFlow) && registrationStep > 0 && (
                   <button
                     type="button"
                     onClick={() => {
@@ -1895,7 +2077,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                   Cancel
                 </button>
                 {!standbyRegistration &&
-                  mode === 'solo' &&
+                  isSoloFlow &&
                   checkoutAmountDue > 0 &&
                   registrationStep === 2 && (
                   <button
@@ -1918,14 +2100,14 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                       (mode !== 'waitlist' &&
                         checkoutAmountDue > 0 &&
                         !paymentAuthorized &&
-                        ((mode !== 'solo' && mode !== 'team') || registrationStep === 2)) ||
-                      ((mode === 'team' || mode === 'solo') && db.leagues.length === 0)
+                        ((!isSoloFlow && mode !== 'team') || registrationStep === 2)) ||
+                      ((mode === 'team' || isSoloFlow) && db.leagues.length === 0)
                     }
                     className="min-h-[42px] rounded-lg bg-emerald-500 px-5 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
                   >
                     {submitting
                       ? 'Submitting…'
-                      : (mode === 'team' || mode === 'solo') && registrationStep < 2
+                      : (mode === 'team' || isSoloFlow) && registrationStep < 2
                       ? 'Next'
                       : mode === 'team'
                       ? effectiveTeamFee > 0

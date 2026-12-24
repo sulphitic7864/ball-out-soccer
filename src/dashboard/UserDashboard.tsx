@@ -83,7 +83,10 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     const email = auth.email?.trim().toLowerCase();
     const matchingPlayers = db.players.filter(
       (player) =>
-        player.email.trim().toLowerCase() === email &&
+        (
+          player.email.trim().toLowerCase() === email ||
+          player.onCallPartner?.partnerEmail.trim().toLowerCase() === email
+        ) &&
         !player.registrationCancelledAt &&
         !db.teams.find((team) => team.id === player.teamId)?.registrationUnavailable
     );
@@ -105,9 +108,26 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       ...linkedTeams.map((team) => team.leagueId),
     ]);
     const linkedLeagues = db.leagues.filter((league) => leagueIds.has(league.id));
-    const linkedMatches = db.matches.filter(
-      (match) => teamIds.has(match.homeTeamId) || teamIds.has(match.awayTeamId)
-    );
+    const linkedMatches = db.matches.filter((match) => {
+      if (!teamIds.has(match.homeTeamId) && !teamIds.has(match.awayTeamId)) return false;
+      const rotationPlayer = linkedPlayers.find(
+        (player) =>
+          player.onCallPartner &&
+          (player.teamId === match.homeTeamId || player.teamId === match.awayTeamId)
+      );
+      if (!rotationPlayer?.onCallPartner || !email) return true;
+      const role =
+        rotationPlayer.email.trim().toLowerCase() === email
+          ? 'primary'
+          : rotationPlayer.onCallPartner.partnerEmail.trim().toLowerCase() === email
+            ? 'partner'
+            : undefined;
+      return (
+        !role ||
+        rotationPlayer.onCallPartner.matchAssignments?.[match.id] === role ||
+        rotationPlayer.onCallPartner.matchAssignments?.[match.id] === 'both'
+      );
+    });
     const scheduled = linkedMatches
       .filter((match) => match.status === 'Scheduled')
       .sort((a, b) => a.scheduledDate.localeCompare(b.scheduledDate))
