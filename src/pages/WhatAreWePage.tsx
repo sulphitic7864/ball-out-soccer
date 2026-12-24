@@ -56,17 +56,79 @@ export const WhatAreWePage: React.FC<WhatAreWePageProps> = ({
         </article>
       </div>
     </section>
-    <section className="mt-16 grid gap-4 border-t border-white/10 pt-10 md:grid-cols-3">
-      {[
-        ['Leagues', 'Manage a season with dedicated rosters, fixtures, results, and standings.'],
-        ['Weekend tournaments', 'Publish event details, accept team registrations, and share match updates.'],
-        ['Pickup runs', 'Set player and position caps, then organize sign-ups and game-day details.'],
-      ].map(([title, body]) => (
-        <article key={title} className="rounded-xl border border-white/10 bg-[#111821] p-5">
-          <h3 className="font-display text-lg font-bold text-white">{title}</h3>
-          <p className="mt-2 text-sm leading-relaxed text-slate-400">{body}</p>
-        </article>
-      ))}
+    <section className="mt-16 border-t border-white/10 pt-10" aria-labelledby="competition-modes-title">
+      <header className="max-w-3xl">
+        <p className="text-xs font-bold uppercase tracking-[0.2em] text-emerald-300">
+          Find your format
+        </p>
+        <h2 id="competition-modes-title" className="mt-3 font-display text-2xl font-extrabold text-white sm:text-3xl">
+          Three ways to play, across every sport
+        </h2>
+        <p className="mt-2 text-sm leading-relaxed text-slate-400">
+          Compare season leagues, focused tournaments, and casual pickup runs for Soccer,
+          Basketball, and Volleyball.
+        </p>
+      </header>
+      <div className="mt-6 overflow-x-auto rounded-xl border border-white/10">
+        <table className="w-full min-w-[760px] border-collapse text-left">
+          <thead>
+            <tr className="bg-[#111821]">
+              <th scope="col" className="w-36 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-400">
+                Sport
+              </th>
+              <th scope="col" className="border-l border-white/10 px-4 py-3 text-sm font-bold text-emerald-300">
+                League
+                <span className="mt-1 block text-xs font-normal text-slate-400">Season-long play</span>
+              </th>
+              <th scope="col" className="border-l border-white/10 px-4 py-3 text-sm font-bold text-amber-300">
+                Tournament
+                <span className="mt-1 block text-xs font-normal text-slate-400">Focused event</span>
+              </th>
+              <th scope="col" className="border-l border-white/10 px-4 py-3 text-sm font-bold text-sky-300">
+                Pickup Run
+                <span className="mt-1 block text-xs font-normal text-slate-400">Casual games</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {[
+              {
+                sport: 'Soccer',
+                league: 'Scheduled season, team rosters, match results, and standings.',
+                tournament: 'League stage, knockout bracket, or a combined event.',
+                pickup: 'Casual soccer games with player sign-ups and participation caps.',
+              },
+              {
+                sport: 'Basketball',
+                league: 'Season schedule, team rosters, game results, and standings.',
+                tournament: 'Basketball event with a league stage, knockout, or both.',
+                pickup: 'Casual basketball runs with player sign-ups and participation caps.',
+              },
+              {
+                sport: 'Volleyball',
+                league: 'Season schedule, team rosters, match results, and standings.',
+                tournament: 'Volleyball event with a league stage, knockout, or both.',
+                pickup: 'Casual volleyball runs with player sign-ups and participation caps.',
+              },
+            ].map(({ sport, league, tournament, pickup }) => (
+              <tr key={sport} className="border-t border-white/10">
+                <th scope="row" className="bg-[#111821] px-4 py-4 text-sm font-bold text-white">
+                  {sport}
+                </th>
+                <td className="border-l border-white/10 px-4 py-4 text-sm leading-relaxed text-slate-300">
+                  {league}
+                </td>
+                <td className="border-l border-white/10 px-4 py-4 text-sm leading-relaxed text-slate-300">
+                  {tournament}
+                </td>
+                <td className="border-l border-white/10 px-4 py-4 text-sm leading-relaxed text-slate-300">
+                  {pickup}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </section>
     <section className="mt-16 border-t border-white/10 pt-10">
       <header className="mx-auto max-w-3xl text-center">
