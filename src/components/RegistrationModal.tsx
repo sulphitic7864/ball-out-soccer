@@ -805,10 +805,12 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
         <div className="flex shrink-0 items-start justify-between gap-4 border-b border-white/10 pb-3 sm:pb-4">
           <div>
             <h2 className="font-display text-xl font-bold text-white tracking-tight sm:text-2xl">
-              Create or Join a Team
+              {mode === 'on-call' ? 'On-Call Split Registration' : 'Create or Join a Team'}
             </h2>
             <p className="mt-0.5 hidden text-sm text-slate-400 sm:block">
-              Create a team first, then share its join link so teammates can join and split the fee.
+              {mode === 'on-call'
+                ? 'Pair with a shift-based teammate, split the fee, and set your game-slot rotation.'
+                : 'Create a team first, then share its join link so teammates can join and split the fee.'}
             </p>
           </div>
           <button

@@ -1,14 +1,16 @@
 import React from 'react';
-import { ArrowRight, LockKeyhole, ShieldCheck, Trophy, Users } from 'lucide-react';
+import { ArrowLeftRight, ArrowRight, Clock3, LockKeyhole, ShieldCheck, Trophy, Users } from 'lucide-react';
 
 interface WhatAreWePageProps {
   onBrowseLeagues: () => void;
   onHostSignUp: () => void;
+  onStartOnCall: () => void;
 }
 
 export const WhatAreWePage: React.FC<WhatAreWePageProps> = ({
   onBrowseLeagues,
   onHostSignUp,
+  onStartOnCall,
 }) => (
   <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-12 sm:px-6 lg:py-20">
     <section className="grid items-center gap-10 lg:grid-cols-[1.1fr_0.9fr]">
@@ -128,6 +130,46 @@ export const WhatAreWePage: React.FC<WhatAreWePageProps> = ({
             ))}
           </tbody>
         </table>
+      </div>
+    </section>
+    <section className="mt-10 overflow-hidden rounded-2xl border border-emerald-400/30 bg-gradient-to-br from-emerald-400/10 via-[#111821] to-[#111821] p-6 sm:p-8">
+      <div className="grid gap-6 lg:grid-cols-[1fr_auto] lg:items-center">
+        <div>
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.2em] text-emerald-300">
+            <Clock3 className="h-4 w-4" aria-hidden="true" />
+            Built for changing shifts
+          </div>
+          <h2 className="mt-3 font-display text-2xl font-extrabold text-white sm:text-3xl">
+            On-Call Split
+          </h2>
+          <p className="mt-2 max-w-3xl text-sm leading-relaxed text-slate-300">
+            For medical workers and other shift-based players: pair up, split the registration fee
+            50/50, and alternate games or weeks. When work changes your availability, request a
+            game-slot swap with your partner.
+          </p>
+          <div className="mt-5 grid gap-3 sm:grid-cols-3">
+            <div className="rounded-lg border border-white/10 bg-black/20 p-3">
+              <p className="text-sm font-semibold text-white">Share the fee</p>
+              <p className="mt-1 text-xs text-slate-400">You and your partner each pay half.</p>
+            </div>
+            <div className="rounded-lg border border-white/10 bg-black/20 p-3">
+              <p className="text-sm font-semibold text-white">Rotate game slots</p>
+              <p className="mt-1 text-xs text-slate-400">Alternate games, weeks, or use a flexible plan.</p>
+            </div>
+            <div className="rounded-lg border border-white/10 bg-black/20 p-3">
+              <p className="text-sm font-semibold text-white">Swap when shifts change</p>
+              <p className="mt-1 text-xs text-slate-400">Send a swap request to your partner.</p>
+            </div>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onStartOnCall}
+          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-emerald-400 px-5 py-3 text-sm font-bold text-slate-950 hover:bg-emerald-300"
+        >
+          Start an On-Call Split
+          <ArrowLeftRight className="h-4 w-4" aria-hidden="true" />
+        </button>
       </div>
     </section>
     <section className="mt-16 border-t border-white/10 pt-10">

@@ -97,7 +97,7 @@ export default function App() {
   >('locker');
   const [regModalOpen, setRegModalOpen] = useState(false);
   const [regLeagueId, setRegLeagueId] = useState<string>('');
-  const [regMode, setRegMode] = useState<'team' | 'split' | 'solo' | 'waitlist'>('team');
+  const [regMode, setRegMode] = useState<'team' | 'split' | 'solo' | 'on-call' | 'waitlist'>('team');
   const [regSplitCode, setRegSplitCode] = useState<string>('');
   const [registrationPaymentNotice, setRegistrationPaymentNotice] = useState<{
     status: 'pending' | 'complete' | 'unavailable';
@@ -239,7 +239,7 @@ export default function App() {
 
   const openRegistration = (
     leagueId: string,
-    mode: 'team' | 'split' | 'solo' | 'waitlist' = 'team',
+    mode: 'team' | 'split' | 'solo' | 'on-call' | 'waitlist' = 'team',
     splitCode = ''
   ) => {
     const accountEmail =
@@ -566,12 +566,14 @@ export default function App() {
           <WhatAreWePage
             onBrowseLeagues={() => navigateToLeagueType('All')}
             onHostSignUp={() => navigateToPage('/admin')}
+            onStartOnCall={() => openRegistration('', 'on-call')}
           />
         )}
         {currentPath === '/' && (
           <WhatAreWePage
             onBrowseLeagues={() => navigateToLeagueType('All')}
             onHostSignUp={() => navigateToPage('/admin')}
+            onStartOnCall={() => openRegistration('', 'on-call')}
           />
         )}
         {currentPath === '/plans' && (
