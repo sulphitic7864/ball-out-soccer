@@ -1,5 +1,15 @@
 import React from 'react';
-import { ArrowLeftRight, ArrowRight, Clock3, LockKeyhole, ShieldCheck, Trophy, Users } from 'lucide-react';
+import {
+  ArrowLeftRight,
+  ArrowRight,
+  Clock3,
+  Eye,
+  EyeOff,
+  LockKeyhole,
+  ShieldCheck,
+  Trophy,
+  Users,
+} from 'lucide-react';
 
 interface WhatAreWePageProps {
   onBrowseLeagues: () => void;
@@ -211,17 +221,63 @@ export const WhatAreWePage: React.FC<WhatAreWePageProps> = ({
         ))}
       </div>
     </section>
-    <section className="mt-16 grid gap-5 border-t border-white/10 pt-10 md:grid-cols-[1fr_auto] md:items-center">
-      <div>
-        <p className="text-xs font-bold uppercase tracking-[0.2em] text-emerald-300">Private by design</p>
-        <h2 className="mt-2 font-display text-2xl font-bold text-white">Every competition has its own workspace</h2>
-        <p className="mt-2 max-w-3xl text-sm leading-relaxed text-slate-400">
-          League, tournament, and pickup-run records are scoped to their competition. Rosters,
-          standings, fixtures, market activity, clubhouse, and community stay with that event;
-          private competitions are withheld from public discovery until an invite is verified.
+    <section
+      className="mt-16 rounded-2xl border border-sky-300/20 bg-gradient-to-br from-sky-400/5 via-[#111821] to-[#111821] p-6 sm:p-8"
+      aria-labelledby="competition-visibility-title"
+    >
+      <header className="max-w-3xl">
+        <p className="text-xs font-bold uppercase tracking-[0.2em] text-sky-300">
+          <LockKeyhole className="mr-2 inline h-4 w-4" aria-hidden="true" />
+          Competition visibility
+        </p>
+        <h2 id="competition-visibility-title" className="mt-3 font-display text-2xl font-extrabold text-white sm:text-3xl">
+          Public listings are open. Private leagues stay off the scroll list.
+        </h2>
+        <p className="mt-2 text-sm leading-relaxed text-slate-400">
+          Choose whether a competition is easy to discover or shared only with invited players.
+          Rosters, schedules, and community tools stay scoped to each competition.
+        </p>
+      </header>
+      <div className="mt-6 grid gap-4 md:grid-cols-2">
+        <article className="rounded-xl border border-emerald-400/25 bg-emerald-400/5 p-5">
+          <div className="flex items-center gap-2">
+            <Eye className="h-5 w-5 text-emerald-300" aria-hidden="true" />
+            <h3 className="font-display text-lg font-bold text-white">Public league</h3>
+            <span className="ml-auto rounded-full border border-emerald-300/30 bg-emerald-300/10 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-slate-950">
+              Listed openly
+            </span>
+          </div>
+          <p className="mt-3 text-sm leading-relaxed text-slate-300">
+            Appears in the public directory and scroll list, where anyone can browse the listing.
+          </p>
+        </article>
+        <article className="rounded-xl border border-amber-300/25 bg-amber-300/5 p-5">
+          <div className="flex items-center gap-2">
+            <EyeOff className="h-5 w-5 text-amber-200" aria-hidden="true" />
+            <h3 className="font-display text-lg font-bold text-white">Private league</h3>
+            <span className="ml-auto rounded-full border border-amber-300/30 bg-amber-300/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-amber-100">
+              Hidden until invited
+            </span>
+          </div>
+          <p className="mt-3 text-sm leading-relaxed text-slate-300">
+            Stays out of the public directory and scroll list. Invited players can reveal the
+            listing by verifying its access code; organizers and authorized participants retain access.
+          </p>
+        </article>
+      </div>
+      <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center">
+        <button
+          type="button"
+          onClick={onBrowseLeagues}
+          className="inline-flex min-h-10 items-center justify-center gap-2 self-start rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold text-white hover:bg-white/5"
+        >
+          Browse the public directory
+          <ArrowRight className="h-4 w-4" aria-hidden="true" />
+        </button>
+        <p className="text-xs text-slate-400">
+          Have a private invite? Verify its code in the directory to reveal the listing.
         </p>
       </div>
-      <LockKeyhole className="h-10 w-10 text-emerald-300" aria-hidden="true" />
     </section>
   </main>
 );

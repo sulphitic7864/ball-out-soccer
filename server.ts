@@ -6329,9 +6329,11 @@ export async function createApp() {
     }
   });
 
-  app.get('/api/state', (_req, res) => {
+  app.get('/api/state', async (req, res) => {
     if (pruneExpiredCommunityPosts()) saveDatabase(db);
-    res.json(db);
+    const identity = await optionalIdentity(req);
+    const visibleLeagueIds = await visibleLeagueIdsForRequest(req, identity);
+    res.json(scopeLeagueDatabase(db, visibleLeagueIds, identity));
   });
 
   app.get('/api/open-roster-board', async (req, res) => {

@@ -70,7 +70,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
   const [dayFilter, setDayFilter] = useState<string>('All');
   const [skillFilter, setSkillFilter] = useState<string>('All');
   const [sportFilter, setSportFilter] = useState<'All Sports' | HostSport>('All Sports');
-  const [visibilityFilter, setVisibilityFilter] = useState<'All' | 'Public' | 'Private'>('All');
+  const [visibilityFilter, setVisibilityFilter] = useState<'All' | 'Public' | 'Private'>('Public');
   const [formatFilter, setFormatFilter] = useState<'All' | LeagueFormat>('All');
   const [divisionFilter, setDivisionFilter] = useState<'All' | LeagueDivision>('All');
   const [searchQuery, setSearchQuery] = useState('');
@@ -263,6 +263,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
     try {
       await onUnlockPrivateLeague(privateInviteCode.trim());
       setPrivateInviteCode('');
+      setVisibilityFilter('Private');
       setPrivateInviteNotice(
         listingName
           ? `Invite accepted. ${listingName} is now available below.`
