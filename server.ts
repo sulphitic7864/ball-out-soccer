@@ -522,6 +522,16 @@ async function ensureMariaDbSchema(pool: Pool): Promise<void> {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
   );
   await pool.query(
+    `CREATE TABLE IF NOT EXISTS ball_out_player_contexts (
+      user_id CHAR(36) NOT NULL PRIMARY KEY,
+      active_league_id VARCHAR(80) NULL,
+      active_team_id VARCHAR(80) NULL,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      CONSTRAINT fk_ball_out_player_contexts_user
+        FOREIGN KEY (user_id) REFERENCES ball_out_users(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
+  );
+  await pool.query(
     `CREATE TABLE IF NOT EXISTS ball_out_league_managers (
       id CHAR(36) NOT NULL PRIMARY KEY,
       league_id CHAR(36) NOT NULL,
@@ -770,7 +780,9 @@ function scopeLeagueDatabase(
       .filter(
         (player) =>
           identity &&
-          player.email.trim().toLowerCase() === identity.email.trim().toLowerCase() &&
+          (player.email.trim().toLowerCase() === identity.email.trim().toLowerCase() ||
+            player.onCallPartner?.partnerEmail.trim().toLowerCase() ===
+              identity.email.trim().toLowerCase()) &&
           !player.registrationCancelledAt
       )
       .map((player) => player.id)
@@ -1412,10 +1424,20 @@ export async function createApp() {
       }
       for (const player of db.players) {
         if (
-          player.email.trim().toLowerCase() === identity.email.trim().toLowerCase() &&
+          (player.email.trim().toLowerCase() === identity.email.trim().toLowerCase() ||
+            player.onCallPartner?.partnerEmail.trim().toLowerCase() ===
+              identity.email.trim().toLowerCase()) &&
           !player.registrationCancelledAt
         ) {
           visible.add(player.leagueId);
+        }
+      }
+      for (const team of db.teams) {
+        if (
+          team.captainAccountId === identity.userId &&
+          !team.registrationUnavailable
+        ) {
+          visible.add(team.leagueId);
         }
       }
     }
@@ -1802,7 +1824,7 @@ export async function createApp() {
         player.leagueId === leagueId &&
         !player.registrationCancelledAt &&
         !db.teams.find((team) => team.id === player.teamId)?.registrationUnavailable
-    ).length;
+    ).reduce((count, player) => count + (player.onCallPartner ? 2 : 1), 0);
   const pickupPositionCount = (leagueId: string, position: Player['position']): number =>
     db.players.filter(
       (player) =>
@@ -1810,15 +1832,27 @@ export async function createApp() {
         !player.registrationCancelledAt &&
         !db.teams.find((team) => team.id === player.teamId)?.registrationUnavailable &&
         (position === 'GK' ? player.position === 'GK' : player.position !== 'GK')
-    ).length;
-  const pickupPositionCapReached = (league: League, position: Player['position']): boolean => {
-    const cap =
+    ).reduce((count, player) => count + (player.onCallPartner ? 2 : 1), 0);
+  const pickupCapacityReached = (
+    league: League,
+    position?: Player['position'],
+    additionalPlayers = 0
+  ): boolean => {
+    const playerLimit = league.maxPlayers ?? 14;
+    const totalWouldExceed =
+      additionalPlayers > 0
+        ? pickupPlayerCount(league.id) + additionalPlayers > playerLimit
+        : pickupPlayerCount(league.id) >= playerLimit;
+    const positionCap =
       position === 'GK' ? league.pickupGoalkeeperCap : league.pickupOutfieldCap;
-    return cap !== undefined && cap !== null && pickupPositionCount(league.id, position) >= cap;
+    const positionWouldExceed =
+      position && positionCap !== undefined && positionCap !== null
+        ? additionalPlayers > 0
+          ? pickupPositionCount(league.id, position) + additionalPlayers > positionCap
+          : pickupPositionCount(league.id, position) >= positionCap
+        : false;
+    return totalWouldExceed || positionWouldExceed;
   };
-  const pickupCapacityReached = (league: League, position?: Player['position']): boolean =>
-    pickupPlayerCount(league.id) >= (league.maxPlayers ?? 14) ||
-    Boolean(position && pickupPositionCapReached(league, position));
   const acceptFreeAgentFriendInvite = (
     invite: FreeAgentFriendInvite,
     paymentIntentId?: string
@@ -4473,6 +4507,132 @@ export async function createApp() {
           (invite.status === 'Pending' || invite.status === 'Payment Pending')
       )
     );
+  });
+
+  const accountPlayerContext = (identity: AuthIdentity) => {
+    const email = identity.email.trim().toLowerCase();
+    const memberships = db.players.filter(
+      (player) =>
+        !player.registrationCancelledAt &&
+        !db.teams.find((team) => team.id === player.teamId)?.registrationUnavailable &&
+        (player.email.trim().toLowerCase() === email ||
+          player.onCallPartner?.partnerEmail.trim().toLowerCase() === email)
+    );
+    const eligibleTeamIds = new Set([
+      ...memberships.map((player) => player.teamId).filter(Boolean),
+      ...db.teams
+        .filter(
+          (team) =>
+            team.captainAccountId === identity.userId &&
+            !team.registrationUnavailable
+        )
+        .map((team) => team.id),
+    ]);
+    const eligibleTeams = db.teams.filter(
+      (team) => eligibleTeamIds.has(team.id) && !team.registrationUnavailable
+    );
+    const eligibleLeagueIds = new Set([
+      ...memberships.map((player) => player.leagueId),
+      ...eligibleTeams.map((team) => team.leagueId),
+    ]);
+    return { eligibleTeamIds, eligibleTeams, eligibleLeagueIds };
+  };
+
+  app.get('/api/account/player-context', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    try {
+      const [rows] = await getMariaDbPool().execute<RowDataPacket[]>(
+        `SELECT active_league_id, active_team_id
+         FROM ball_out_player_contexts
+         WHERE user_id = ?
+         LIMIT 1`,
+        [identity.userId]
+      );
+      const stored = rows[0] as
+        | (RowDataPacket & { active_league_id: string | null; active_team_id: string | null })
+        | undefined;
+      const context = accountPlayerContext(identity);
+      const activeLeagueId =
+        stored?.active_league_id &&
+        context.eligibleLeagueIds.has(stored.active_league_id)
+          ? stored.active_league_id
+          : null;
+      const storedTeam = stored?.active_team_id
+        ? context.eligibleTeams.find(
+            (team) =>
+              team.id === stored.active_team_id &&
+              team.leagueId === activeLeagueId
+          )
+        : undefined;
+      return res.json({
+        activeLeagueId,
+        activeTeamId: storedTeam?.id || null,
+      });
+    } catch (error) {
+      console.error(`Unable to load active player context for account ${identity.userId}.`, error);
+      return res.status(503).json({ error: 'Could not load your active league and team right now.' });
+    }
+  });
+
+  app.put('/api/account/player-context', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const body = req.body as Record<string, unknown> | null;
+    if (
+      !body ||
+      typeof body !== 'object' ||
+      Array.isArray(body) ||
+      Object.keys(body).some(
+        (field) => field !== 'activeLeagueId' && field !== 'activeTeamId'
+      ) ||
+      typeof body.activeLeagueId !== 'string' ||
+      !body.activeLeagueId.trim() ||
+      body.activeLeagueId.length > 80 ||
+      (body.activeTeamId !== null &&
+        body.activeTeamId !== undefined &&
+        (typeof body.activeTeamId !== 'string' || body.activeTeamId.length > 80))
+    ) {
+      return res.status(400).json({ error: 'Choose a valid active league and team.' });
+    }
+    const activeLeagueId = body.activeLeagueId.trim();
+    const activeTeamId =
+      typeof body.activeTeamId === 'string' && body.activeTeamId.trim()
+        ? body.activeTeamId.trim()
+        : null;
+    const context = accountPlayerContext(identity);
+    const activeTeam = activeTeamId
+      ? context.eligibleTeams.find(
+          (team) =>
+            team.id === activeTeamId &&
+            team.leagueId === activeLeagueId &&
+            context.eligibleTeamIds.has(team.id)
+        )
+      : undefined;
+    if (
+      !context.eligibleLeagueIds.has(activeLeagueId) ||
+      (activeTeamId && !activeTeam)
+    ) {
+      return res.status(403).json({
+        error: 'You can only save a league and team where your account has an active membership.',
+      });
+    }
+
+    try {
+      await getMariaDbPool().execute(
+        `INSERT INTO ball_out_player_contexts (user_id, active_league_id, active_team_id)
+         VALUES (?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           active_league_id = VALUES(active_league_id),
+           active_team_id = VALUES(active_team_id),
+           updated_at = CURRENT_TIMESTAMP`,
+        [identity.userId, activeLeagueId, activeTeamId]
+      );
+      return res.json({ activeLeagueId, activeTeamId });
+    } catch (error) {
+      console.error(`Unable to save active player context for account ${identity.userId}.`, error);
+      return res.status(503).json({ error: 'Could not save your active league and team right now.' });
+    }
   });
 
   app.patch('/api/account/players/:id', async (req, res) => {
@@ -9584,6 +9744,11 @@ export async function createApp() {
     if (inviteFriend && !friendName?.trim()) {
       return res.status(400).json({ error: 'Friend full name is required when inviting a friend.' });
     }
+    if (inviteFriend && onCallPartner) {
+      return res.status(400).json({
+        error: 'Choose either an on-call partner or a friend invite for this free-agent registration.',
+      });
+    }
     if (
       onCallPartner &&
       (
@@ -9600,6 +9765,63 @@ export async function createApp() {
     const fullFee = Math.max(0, league.entryFeeSolo);
     const fee = onCallPartner ? fullFee / 2 : fullFee;
     const isPaymentDone = fee === 0;
+    const primaryEmail = identity.email.trim().toLowerCase();
+    const pendingPrimaryTeamInvite = db.teamInvites.some(
+      (invite) =>
+        invite.leagueId === league.id &&
+        invite.invitedEmail?.trim().toLowerCase() === primaryEmail &&
+        (invite.status === 'Pending' || invite.status === 'Payment Pending')
+    );
+    if (pendingPrimaryTeamInvite) {
+      return res.status(409).json({
+        error: 'You already have a pending team invitation in this competition. Accept it or ask the host to cancel it before registering again.',
+      });
+    }
+    if (
+      db.players.some(
+        (entry) =>
+          entry.leagueId === league.id &&
+          !entry.registrationCancelledAt &&
+          !db.teams.find((team) => team.id === entry.teamId)?.registrationUnavailable &&
+          entry.onCallPartner?.partnerEmail.trim().toLowerCase() === primaryEmail
+      )
+    ) {
+      return res.status(409).json({
+        error: 'Your account is already listed as an on-call partner in this competition.',
+      });
+    }
+    if (onCallPartner) {
+      const partnerEmail = onCallPartner.partnerEmail.trim().toLowerCase();
+      const partnerAlreadyRegistered = db.players.some(
+        (entry) =>
+          entry.leagueId === league.id &&
+          !entry.registrationCancelledAt &&
+          !db.teams.find((team) => team.id === entry.teamId)?.registrationUnavailable &&
+          (entry.email.trim().toLowerCase() === partnerEmail ||
+            entry.onCallPartner?.partnerEmail.trim().toLowerCase() === partnerEmail)
+      );
+      const partnerHasPendingTeamInvite = db.teamInvites.some(
+        (invite) =>
+          invite.leagueId === league.id &&
+          invite.invitedEmail?.trim().toLowerCase() === partnerEmail &&
+          (invite.status === 'Pending' || invite.status === 'Payment Pending')
+      );
+      const partnerHasPendingFriendInvite = db.freeAgentInvites.some(
+        (invite) =>
+          invite.leagueId === league.id &&
+          invite.friendEmail?.trim().toLowerCase() === partnerEmail &&
+          invite.status === 'Pending'
+      );
+      if (
+        partnerAlreadyRegistered ||
+        partnerHasPendingTeamInvite ||
+        partnerHasPendingFriendInvite
+      ) {
+        return res.status(409).json({
+          error: 'Your on-call partner already has a registration or pending invitation in this competition.',
+        });
+      }
+    }
     const existingPlayer = db.players.find(
       (entry) =>
         entry.leagueId === league.id &&
@@ -9662,7 +9884,11 @@ export async function createApp() {
 
     if (
       isPickupTournamentFormat(league.tournamentEventFormat) &&
-      pickupCapacityReached(league, position || 'MID')
+      pickupCapacityReached(
+        league,
+        position || 'MID',
+        requestedPhysicalCount
+      )
     ) {
       return res.status(409).json({
         error: 'This pickup session has reached the player or position limit.',
@@ -9696,7 +9922,7 @@ export async function createApp() {
       const capacityError = hostCapacityErrorForAddition(league.ownerUserId, {
         events: 0,
         teams: isNewHouseTeam ? 1 : 0,
-        players: 1 + (inviteFriend ? 1 : 0),
+        players: requestedPhysicalCount + (inviteFriend ? 1 : 0),
       });
       if (capacityError) return res.status(409).json({ error: capacityError });
     }
@@ -10044,7 +10270,31 @@ export async function createApp() {
     swapRequests.push(request);
     onCall.swapRequests = swapRequests;
     saveDatabase(db);
-    return res.status(201).json({ db, request });
+    let notificationDeliveryError: string | undefined;
+    const recipientEmail =
+      role === 'primary' ? onCall.partnerEmail.trim().toLowerCase() : player.email.trim().toLowerCase();
+    const recipientName =
+      role === 'primary' ? onCall.partnerName.trim() : player.name.trim();
+    const requesterName =
+      role === 'primary' ? player.name.trim() : onCall.partnerName.trim();
+    const requestedGame = requestedMatch
+      ? `${requestedMatch.scheduledDate} at ${requestedMatch.scheduledTime} (${requestedMatch.homeTeamName} vs ${requestedMatch.awayTeamName})`
+      : 'your assigned game';
+    const offeredGame = offeredMatch
+      ? `${offeredMatch.scheduledDate} at ${offeredMatch.scheduledTime} (${offeredMatch.homeTeamName} vs ${offeredMatch.awayTeamName})`
+      : 'your partner’s assigned game';
+    try {
+      await sendAppEmail({
+        to: recipientEmail,
+        subject: `Schedule swap request for ${db.leagues.find((entry) => entry.id === player.leagueId)?.name || 'your league'}`,
+        html: `<p>Hi ${escapeHtml(recipientName)},</p><p>${escapeHtml(requesterName)} requested an on-call schedule swap.</p><p>Requested game: <strong>${escapeHtml(requestedGame)}</strong><br>Offered game: <strong>${escapeHtml(offeredGame)}</strong></p><p><a href="${appBaseUrl()}/schedule">Review the request and choose Accept or Decline</a></p>`,
+      });
+    } catch (error) {
+      console.error(`Unable to notify on-call partner ${recipientEmail} about swap ${request.id}.`, error);
+      notificationDeliveryError =
+        'The swap request was saved, but the partner email notification could not be delivered.';
+    }
+    return res.status(201).json({ db, request, notificationDeliveryError });
   });
 
   app.post('/api/on-call/handoff', async (req, res) => {

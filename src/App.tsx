@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { LeagueDatabase } from './types.ts';
 import { TopBar, MobileBottomBar, type AppTab } from './components/TopBar.tsx';
 import { LeagueDirectory } from './pages/LeagueDirectory.tsx';
@@ -19,6 +19,60 @@ import { PublicSchedulesPage } from './pages/PublicSchedulesPage.tsx';
 import { HostAdminPortal } from './dashboard/HostAdminPortal.tsx';
 import { useAppAuth } from './auth/AuthProvider.tsx';
 import { getPrivateAccessHeaders, savePrivateAccessToken } from './utils/privateLeagueAccess.ts';
+import { notifyToastFromMessage } from './utils/toastNotifications.ts';
+
+interface PlayerLeagueSummary {
+  id: string;
+  name: string;
+  teams: Array<{ id: string; name: string }>;
+  primaryColor?: string;
+  accentColor?: string;
+}
+
+function resolvePlayerLeagues(
+  db: LeagueDatabase | null,
+  email?: string,
+  userId?: string
+): PlayerLeagueSummary[] {
+  if (!db || !email) return [];
+  const normalizedEmail = email.trim().toLowerCase();
+  const playerMemberships = db.players.filter(
+    (player) =>
+      !player.registrationCancelledAt &&
+      !db.teams.find((team) => team.id === player.teamId)?.registrationUnavailable &&
+      (player.email.trim().toLowerCase() === normalizedEmail ||
+        player.onCallPartner?.partnerEmail.trim().toLowerCase() === normalizedEmail)
+  );
+  const teamIds = new Set([
+    ...playerMemberships.map((player) => player.teamId).filter(Boolean),
+    ...db.teams
+      .filter(
+        (team) =>
+          userId &&
+          team.captainAccountId === userId &&
+          !team.registrationUnavailable
+      )
+      .map((team) => team.id),
+  ]);
+  const teams = db.teams.filter(
+    (team) => teamIds.has(team.id) && !team.registrationUnavailable
+  );
+  const leagueIds = new Set([
+    ...playerMemberships.map((player) => player.leagueId),
+    ...teams.map((team) => team.leagueId),
+  ]);
+  return db.leagues
+    .filter((league) => leagueIds.has(league.id))
+    .map((league) => ({
+      id: league.id,
+      name: league.name,
+      teams: teams
+        .filter((team) => team.leagueId === league.id)
+        .map((team) => ({ id: team.id, name: team.name })),
+      primaryColor: league.theme?.primary || league.primaryColor,
+      accentColor: league.theme?.secondary,
+    }));
+}
 
 function getRouteState(): {
   tab: AppTab;
@@ -106,6 +160,32 @@ export default function App() {
     category: string;
     alternatives: Array<{ id: string; name: string; href: string }>;
   } | null>(null);
+  const playerLeagues = useMemo(
+    () => resolvePlayerLeagues(db, auth.email, auth.userId),
+    [auth.email, auth.userId, db]
+  );
+  const currentPlayerContextUserRef = useRef('');
+  const loadedPlayerContextUserRef = useRef('');
+  const loadingPlayerContextUserRef = useRef('');
+  currentPlayerContextUserRef.current =
+    auth.isSignedIn && auth.userId ? auth.userId : '';
+
+  const savePlayerContext = async (leagueId: string, teamId: string) => {
+    const token = await auth.getToken();
+    if (!token) throw new Error('Your sign-in session expired. Sign in again.');
+    const response = await fetch('/api/account/player-context', {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ activeLeagueId: leagueId, activeTeamId: teamId || null }),
+    });
+    const result = await response.json();
+    if (!response.ok) {
+      throw new Error(result.error || 'Could not save your active league and team.');
+    }
+  };
 
   const navigateToTab = (tab: AppTab) => {
     const routes: Record<AppTab, string> = {
@@ -135,22 +215,41 @@ export default function App() {
 
   const selectActiveLeague = (leagueId: string) => {
     setSelectedLeagueId(leagueId);
-    const accountEmail = auth.email?.trim().toLowerCase();
-    if (!accountEmail || !db) return;
-    const player = db.players.find(
-      (entry) =>
-        entry.leagueId === leagueId &&
-        entry.email.trim().toLowerCase() === accountEmail &&
-        !entry.registrationCancelledAt &&
-        !db.teams.find((team) => team.id === entry.teamId)?.registrationUnavailable
-    );
-    setSelectedTeamId(player?.teamId || '');
+    const membership = playerLeagues.find((league) => league.id === leagueId);
+    const teamId = membership?.teams.find((team) => team.id === selectedTeamId)?.id ||
+      membership?.teams[0]?.id ||
+      '';
+    setSelectedTeamId(teamId);
+    if (membership && auth.isSignedIn && auth.emailVerified) {
+      void savePlayerContext(leagueId, teamId).catch((error) =>
+        notifyToastFromMessage(
+          error instanceof Error ? error.message : 'Could not save your active league and team.'
+        )
+      );
+    }
   };
 
   const selectActiveTeam = (teamId: string) => {
     setSelectedTeamId(teamId);
     const team = db?.teams.find((entry) => entry.id === teamId);
-    if (team) setSelectedLeagueId(team.leagueId);
+    if (team) {
+      setSelectedLeagueId(team.leagueId);
+      if (
+        playerLeagues.some(
+          (league) =>
+            league.id === team.leagueId &&
+            league.teams.some((memberTeam) => memberTeam.id === team.id)
+        ) &&
+        auth.isSignedIn &&
+        auth.emailVerified
+      ) {
+        void savePlayerContext(team.leagueId, team.id).catch((error) =>
+          notifyToastFromMessage(
+            error instanceof Error ? error.message : 'Could not save your active league and team.'
+          )
+        );
+      }
+    }
   };
 
   const unlockPrivateLeague = async (code: string) => {
@@ -267,13 +366,19 @@ export default function App() {
     const existingRegistration = db?.players.find(
       (player) =>
         player.leagueId === leagueId &&
-        player.email.trim().toLowerCase() === accountEmail
+        !player.registrationCancelledAt &&
+        !db.teams.find((team) => team.id === player.teamId)?.registrationUnavailable &&
+        (player.email.trim().toLowerCase() === accountEmail ||
+          player.onCallPartner?.partnerEmail.trim().toLowerCase() === accountEmail)
     );
     if (existingRegistration) {
       navigateToTab('account');
       return;
     }
 
+    if (leagueId && db?.leagues.some((league) => league.id === leagueId)) {
+      setSelectedLeagueId(leagueId);
+    }
     setRegLeagueId(leagueId);
     setRegMode(mode);
     setRegSplitCode(splitCode);
@@ -281,17 +386,41 @@ export default function App() {
   };
 
   const syncSelections = (data: LeagueDatabase) => {
-    setSelectedLeagueId((prev) =>
-      prev && data.leagues.some((l) => l.id === prev) ? prev : data.leagues[0]?.id || ''
-    );
-    setSelectedTeamId((prev) =>
-      prev && data.teams.some((t) => t.id === prev) ? prev : data.teams[0]?.id || ''
+    const memberships = resolvePlayerLeagues(data, auth.email, auth.userId);
+    const nextLeagueId =
+      selectedLeagueId && data.leagues.some((league) => league.id === selectedLeagueId)
+        ? selectedLeagueId
+        : memberships[0]?.id || '';
+    const eligibleTeams =
+      memberships.find((league) => league.id === nextLeagueId)?.teams || [];
+    setSelectedLeagueId(nextLeagueId);
+    setSelectedTeamId((previousTeamId) =>
+      eligibleTeams.some((team) => team.id === previousTeamId)
+        ? previousTeamId
+        : eligibleTeams[0]?.id || ''
     );
   };
 
   const handleDatabaseUpdate = (nextDb: LeagueDatabase) => {
+    const previousMemberships = resolvePlayerLeagues(db, auth.email, auth.userId);
+    const nextMemberships = resolvePlayerLeagues(nextDb, auth.email, auth.userId);
     setDb(nextDb);
     syncSelections(nextDb);
+    if (
+      previousMemberships.length === 0 &&
+      nextMemberships.length > 0 &&
+      auth.isSignedIn &&
+      auth.emailVerified
+    ) {
+      const nextLeague =
+        nextMemberships.find((league) => league.id === selectedLeagueId) ||
+        nextMemberships[0];
+      void savePlayerContext(nextLeague.id, nextLeague.teams[0]?.id || '').catch((error) =>
+        notifyToastFromMessage(
+          error instanceof Error ? error.message : 'Could not save your active league and team.'
+        )
+      );
+    }
   };
 
   const fetchState = async () => {
@@ -321,6 +450,24 @@ export default function App() {
     }
   };
 
+  const refreshState = async () => {
+    const res = await fetch('/api/state', {
+      headers: getPrivateAccessHeaders(),
+    });
+    if (!res.ok) {
+      const errorBody = await res.json().catch(() => null);
+      const message =
+        errorBody && typeof errorBody.error === 'string'
+          ? errorBody.error
+          : `Failed to refresh league platform data (${res.status})`;
+      throw new Error(message);
+    }
+    const data: LeagueDatabase = await res.json();
+    setDb(data);
+    syncSelections(data);
+    return data;
+  };
+
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const joinCode = params.get('join');
@@ -341,7 +488,8 @@ export default function App() {
           player.leagueId === targetLeagueId &&
           !player.registrationCancelledAt &&
           !loadedDb.teams.find((team) => team.id === player.teamId)?.registrationUnavailable &&
-          player.email.trim().toLowerCase() === accountEmail
+          (player.email.trim().toLowerCase() === accountEmail ||
+            player.onCallPartner?.partnerEmail.trim().toLowerCase() === accountEmail)
       );
       if (existingRegistration) {
         navigateToTab('account');
@@ -374,6 +522,82 @@ export default function App() {
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
+
+  useEffect(() => {
+    if (!auth.isLoaded) return;
+    if (!auth.isSignedIn || !auth.emailVerified || !auth.userId) {
+      loadedPlayerContextUserRef.current = '';
+      loadingPlayerContextUserRef.current = '';
+      return;
+    }
+    const userId = auth.userId;
+    if (
+      !db ||
+      playerLeagues.length === 0 ||
+      loadedPlayerContextUserRef.current === userId ||
+      loadingPlayerContextUserRef.current === userId
+    ) {
+      return;
+    }
+    loadingPlayerContextUserRef.current = userId;
+    void (async () => {
+      try {
+        const token = await auth.getToken();
+        if (!token) throw new Error('Your sign-in session expired. Sign in again.');
+        const response = await fetch('/api/account/player-context', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const result = await response.json() as {
+          activeLeagueId?: string | null;
+          activeTeamId?: string | null;
+          error?: string;
+        };
+        if (!response.ok) {
+          throw new Error(result.error || 'Could not load your active league and team.');
+        }
+        if (currentPlayerContextUserRef.current !== userId) return;
+
+        const storedLeague = playerLeagues.find(
+          (league) => league.id === result.activeLeagueId
+        );
+        const nextLeague =
+          storedLeague ||
+          playerLeagues.find((league) => league.id === selectedLeagueId) ||
+          playerLeagues[0];
+        const nextTeam =
+          nextLeague.teams.find((team) => team.id === result.activeTeamId) ||
+          nextLeague.teams[0];
+        setSelectedLeagueId(nextLeague.id);
+        setSelectedTeamId(nextTeam?.id || '');
+        if (
+          result.activeLeagueId !== nextLeague.id ||
+          (result.activeTeamId || '') !== (nextTeam?.id || '')
+        ) {
+          await savePlayerContext(nextLeague.id, nextTeam?.id || '');
+        }
+        loadedPlayerContextUserRef.current = userId;
+      } catch (error) {
+        if (currentPlayerContextUserRef.current === userId) {
+          notifyToastFromMessage(
+            error instanceof Error ? error.message : 'Could not load your active league and team.'
+          );
+        }
+      } finally {
+        if (loadingPlayerContextUserRef.current === userId) {
+          loadingPlayerContextUserRef.current = '';
+        }
+      }
+    })();
+  }, [
+    auth.emailVerified,
+    auth.getToken,
+    auth.isLoaded,
+    auth.isSignedIn,
+    auth.userId,
+    db,
+    playerLeagues,
+    selectedLeagueId,
+  ]);
 
   useEffect(() => {
     const teamId = new URLSearchParams(window.location.search).get('registrationTeamId');
@@ -477,12 +701,24 @@ export default function App() {
   const themedLeague =
     db.leagues.find((league) => league.id === selectedLeagueId) ||
     (organizerSlug ? db.leagues.find((league) => league.customSlug?.toLowerCase() === organizerSlug) : undefined);
+  const activeBrand = themedLeague
+    ? {
+        ...db.brand,
+        siteName: themedLeague.name,
+        primaryColor: themedLeague.theme?.primary || themedLeague.primaryColor || db.brand.primaryColor,
+        accentColor: themedLeague.theme?.secondary || db.brand.accentColor,
+      }
+    : db.brand;
+  const isPlayerWorkspaceRoute =
+    auth.isSignedIn &&
+    playerLeagues.length > 0 &&
+    ['/schedule', '/market', '/teams', '/community', '/dashboard', '/player'].includes(currentPath);
 
   return (
     <div className="min-h-screen bg-[#090D12] text-slate-100 flex flex-col">
       {activeTab !== 'admin' && (
         <TopBar
-          brand={db.brand}
+          brand={activeBrand}
           activeTab={activeTab}
           activePath={currentPath}
           onSelectTab={navigateToTab}
@@ -491,25 +727,12 @@ export default function App() {
           onNavigateToDashboard={() => navigateToTab('account')}
           onOpenLogin={auth.openSignIn}
           onGetStarted={() => auth.openRegister('player')}
-          playerLeagues={
-            auth.isSignedIn
-              ? Array.from(new Set(
-                  db.players
-                    .filter(
-                      (player) =>
-                        player.email.trim().toLowerCase() === auth.email?.trim().toLowerCase() &&
-                        !player.registrationCancelledAt &&
-                        !db.teams.find((team) => team.id === player.teamId)?.registrationUnavailable
-                    )
-                    .map((player) => player.leagueId)
-                ))
-                  .map((leagueId) => db.leagues.find((league) => league.id === leagueId))
-                  .filter((league): league is NonNullable<typeof league> => Boolean(league))
-                  .map((league) => ({ id: league.id, name: league.name }))
-              : []
-          }
+          playerLeagues={auth.isSignedIn ? playerLeagues : []}
           selectedLeagueId={selectedLeagueId}
           onSelectLeague={selectActiveLeague}
+          onSelectTeam={selectActiveTeam}
+          selectedTeamId={selectedTeamId}
+          currentLeagueName={themedLeague?.name}
         />
       )}
 
@@ -560,12 +783,12 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  setSelectedLeagueId(registrationPaymentNotice.leagueId!);
-                  navigateToTab('hub');
+                  selectActiveLeague(registrationPaymentNotice.leagueId!);
+                  navigateToTab('account');
                 }}
                 className="mt-3 min-h-[40px] rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
               >
-                View {registrationPaymentNotice.competitionName} Hub
+                View {registrationPaymentNotice.competitionName} Overview
               </button>
             )}
         </section>
@@ -575,12 +798,12 @@ export default function App() {
         className="league-theme flex-1"
         data-layout={themedLeague?.layoutId || 'classic'}
         style={{
-          '--league-primary': themedLeague?.theme?.primary || themedLeague?.primaryColor || db.brand.primaryColor,
-          '--league-secondary': themedLeague?.theme?.secondary || db.brand.accentColor,
+          '--league-primary': activeBrand.primaryColor,
+          '--league-secondary': activeBrand.accentColor,
           '--league-background': themedLeague?.theme?.background || '#090D12',
           '--league-surface': themedLeague?.theme?.surface || '#111821',
           '--league-text-accent': themedLeague?.theme?.textAccent || '#34D399',
-          '--league-text': themedLeague?.theme?.textAccent || '#F1F5F9',
+          '--league-text': '#F1F5F9',
         } as CSSProperties}
       >
         {currentPath === '/what-are-we' && (
@@ -618,7 +841,7 @@ export default function App() {
           <PublicSchedulesPage
             db={db}
             onOpenLeague={(leagueId) => {
-              setSelectedLeagueId(leagueId);
+              selectActiveLeague(leagueId);
               navigateToTab('hub');
             }}
           />
@@ -641,7 +864,7 @@ export default function App() {
             onSelectLeagueType={navigateToLeagueType}
             onRegisterLeague={(leagueId, mode = 'team') => openRegistration(leagueId, mode)}
             onOpenHub={(leagueId) => {
-              setSelectedLeagueId(leagueId);
+              selectActiveLeague(leagueId);
               navigateToTab('hub');
             }}
             onBrowseSchedule={() => navigateToPage('/public-schedules')}
@@ -671,6 +894,8 @@ export default function App() {
             }}
             onOpenRegister={openRegistration}
             onDatabaseUpdate={handleDatabaseUpdate}
+            onBrowseLeagues={() => navigateToLeagueType('All')}
+            onRefreshDatabase={refreshState}
           />
         )}
 
@@ -678,7 +903,6 @@ export default function App() {
           <TransferMarket
             db={db}
             selectedLeagueId={selectedLeagueId}
-            onSelectLeague={selectActiveLeague}
             initialSubTab={marketSubTab}
             onDatabaseUpdate={handleDatabaseUpdate}
             onRegisterForLeague={(leagueId) => openRegistration(leagueId)}
@@ -728,6 +952,7 @@ export default function App() {
               navigateToTab('market');
             }}
             initialSection={communitySection}
+            lockToActiveLeague={playerLeagues.length > 0}
           />
         )}
 
@@ -735,15 +960,17 @@ export default function App() {
           <UserDashboard
             db={db}
             onDatabaseUpdate={handleDatabaseUpdate}
+            selectedLeagueId={selectedLeagueId}
+            selectedTeamId={selectedTeamId}
             onOpenSchedule={() => navigateToTab('hub')}
             onOpenCommunity={(section) => navigateToCommunity(section)}
             onOpenTeam={(teamId, clubhouseTab = 'locker') => {
               setSelectedClubhouseTab(clubhouseTab);
-              setSelectedTeamId(teamId);
+              selectActiveTeam(teamId);
               navigateToTab('clubhouse');
             }}
             onOpenMarket={(tab, leagueId) => {
-              if (leagueId) setSelectedLeagueId(leagueId);
+              if (leagueId) selectActiveLeague(leagueId);
               setMarketSubTab(tab);
               navigateToTab('market');
             }}
@@ -766,13 +993,15 @@ export default function App() {
           <div className="mx-auto max-w-7xl px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
             <div>{db.brand.siteName} · Leagues, tournaments & player community</div>
             <div className="flex flex-wrap items-center gap-4">
-              <button
-                type="button"
-                onClick={() => navigateToTab('leagues')}
-                className="hover:text-slate-300 cursor-pointer"
-              >
-                Leagues
-              </button>
+              {!isPlayerWorkspaceRoute && (
+                <button
+                  type="button"
+                  onClick={() => navigateToTab('leagues')}
+                  className="hover:text-slate-300 cursor-pointer"
+                >
+                  Players directory
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => navigateToTab('clubhouse')}
@@ -800,10 +1029,11 @@ export default function App() {
 
       {activeTab !== 'admin' && (
         <MobileBottomBar
-          brand={db.brand}
+          brand={activeBrand}
           activeTab={activeTab}
           onSelectTab={navigateToTab}
           onSelectLeagueType={navigateToLeagueType}
+          playerWorkspace={isPlayerWorkspaceRoute}
         />
       )}
 
@@ -822,6 +1052,10 @@ export default function App() {
         onGoToHub={(leagueId) => {
           selectActiveLeague(leagueId);
           navigateToTab('hub');
+        }}
+        onGoToOverview={(leagueId) => {
+          selectActiveLeague(leagueId);
+          navigateToTab('account');
         }}
       />
     </div>

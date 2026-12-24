@@ -16,9 +16,16 @@ interface TopBarProps {
   onOpenLogin: () => void;
   onGetStarted: () => void;
   onNavigateToDashboard: () => void;
-  playerLeagues: Array<{ id: string; name: string }>;
+  playerLeagues: Array<{
+    id: string;
+    name: string;
+    teams: Array<{ id: string; name: string }>;
+  }>;
   selectedLeagueId: string;
   onSelectLeague: (leagueId: string) => void;
+  selectedTeamId: string;
+  onSelectTeam: (teamId: string) => void;
+  currentLeagueName?: string;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -34,12 +41,15 @@ export const TopBar: React.FC<TopBarProps> = ({
   playerLeagues,
   selectedLeagueId,
   onSelectLeague,
+  selectedTeamId,
+  onSelectTeam,
+  currentLeagueName,
 }) => {
   const auth = useAppAuth();
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement>(null);
-  const navItems: {
+  const publicNavItems: {
     label: string;
     href: string;
     isActive: boolean;
@@ -88,6 +98,96 @@ export const TopBar: React.FC<TopBarProps> = ({
       onClick: () => onNavigateToPage('/sponsors'),
     },
   ];
+  const isPlayerWorkspace =
+    auth.isSignedIn &&
+    playerLeagues.length > 0 &&
+    ['/schedule', '/market', '/teams', '/community', '/dashboard', '/player'].includes(activePath);
+  const playerNavItems: typeof publicNavItems = [
+    {
+      label: 'Overview',
+      href: '/dashboard',
+      isActive: activeTab === 'account',
+      onClick: () => onSelectTab('account'),
+    },
+    {
+      label: 'Hub',
+      href: '/schedule',
+      isActive: activeTab === 'hub',
+      onClick: () => onSelectTab('hub'),
+    },
+    {
+      label: 'Market',
+      href: '/market',
+      isActive: activeTab === 'market',
+      onClick: () => onSelectTab('market'),
+    },
+    {
+      label: 'Clubhouse',
+      href: '/teams',
+      isActive: activeTab === 'clubhouse',
+      onClick: () => onSelectTab('clubhouse'),
+    },
+    {
+      label: 'Community',
+      href: '/community',
+      isActive: activeTab === 'community',
+      onClick: () => onSelectTab('community'),
+    },
+  ];
+  const navItems = isPlayerWorkspace ? playerNavItems : publicNavItems;
+  const activeLeague = playerLeagues.find((league) => league.id === selectedLeagueId);
+  const displayedLeague =
+    activeLeague || (!selectedLeagueId ? playerLeagues[0] : undefined);
+  const leagueSelectValue =
+    activeLeague?.id || selectedLeagueId || playerLeagues[0]?.id || '';
+  const activeTeam = displayedLeague?.teams.find((team) => team.id === selectedTeamId);
+  const playerContextControls = (
+    <div className="flex min-w-0 flex-1 items-center gap-2 md:flex-none">
+      <label className="min-w-0 flex-1 md:flex-none">
+        <span className="sr-only">Switch active league</span>
+        <select
+          aria-label="Switch active league"
+          value={leagueSelectValue}
+          onChange={(event) => onSelectLeague(event.target.value)}
+          className="min-h-10 w-full max-w-full rounded-lg border border-white/15 bg-[#111821] px-2.5 text-xs text-white md:max-w-40"
+        >
+          {selectedLeagueId && !activeLeague && (
+            <option value={selectedLeagueId}>
+              {currentLeagueName ? `Current event · ${currentLeagueName}` : 'Current event'}
+            </option>
+          )}
+          {playerLeagues.map((league) => (
+            <option key={league.id} value={league.id}>{league.name}</option>
+          ))}
+        </select>
+      </label>
+      {displayedLeague?.teams.length ? (
+        displayedLeague.teams.length > 1 ? (
+          <label className="min-w-0 flex-1 md:flex-none">
+            <span className="sr-only">Switch active team</span>
+            <select
+              aria-label="Switch active team"
+              value={activeTeam?.id || ''}
+              onChange={(event) => onSelectTeam(event.target.value)}
+              className="min-h-10 w-full max-w-full rounded-lg border border-white/15 bg-[#111821] px-2.5 text-xs text-white md:max-w-40"
+            >
+              {displayedLeague.teams.map((team) => (
+                <option key={team.id} value={team.id}>{team.name}</option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <span className="max-w-32 truncate rounded-lg border border-white/10 bg-[#111821] px-2.5 py-2 text-xs text-slate-300 md:max-w-40">
+            {displayedLeague.teams[0].name}
+          </span>
+        )
+      ) : (
+        <span className="rounded-lg border border-white/10 bg-[#111821] px-2.5 py-2 text-xs text-slate-400">
+          Free agent
+        </span>
+      )}
+    </div>
+  );
 
   useEffect(() => {
     if (!mobileMenuOpen) return;
@@ -130,7 +230,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   return (
     <header className="sticky top-0 z-40 border-b border-white/10 bg-[#090D12]/95 backdrop-blur-md">
-      <div className="mx-auto flex min-h-20 max-w-7xl items-center justify-between gap-3 px-4 sm:gap-5 sm:px-6">
+      <div className="mx-auto flex min-h-20 max-w-7xl flex-wrap items-center justify-between gap-3 px-4 sm:gap-5 sm:px-6">
         <a
           href="/"
           onClick={(event) => {
@@ -183,20 +283,8 @@ export const TopBar: React.FC<TopBarProps> = ({
           >
             {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </button>
-          {auth.isSignedIn && playerLeagues.length > 1 && (
-            <label className="mr-3 hidden md:block">
-              <span className="sr-only">Active league</span>
-              <select
-                aria-label="Switch active league"
-                value={selectedLeagueId}
-                onChange={(event) => onSelectLeague(event.target.value)}
-                className="max-w-40 rounded-lg border border-white/15 bg-[#111821] px-2.5 py-2 text-xs text-white"
-              >
-                {playerLeagues.map((league) => (
-                  <option key={league.id} value={league.id}>{league.name}</option>
-                ))}
-              </select>
-            </label>
+          {auth.isSignedIn && playerLeagues.length > 0 && (
+            <div className="hidden md:flex">{playerContextControls}</div>
           )}
           {auth.isSignedIn ? (
             <div className="relative" ref={accountMenuRef}>
@@ -291,6 +379,9 @@ export const TopBar: React.FC<TopBarProps> = ({
             </div>
           )}
         </div>
+        {auth.isSignedIn && playerLeagues.length > 0 && (
+          <div className="w-full pb-3 md:hidden">{playerContextControls}</div>
+        )}
       </div>
       {mobileMenuOpen && (
         <nav
@@ -355,14 +446,24 @@ export const MobileBottomBar: React.FC<{
   activeTab: AppTab;
   onSelectTab: (tab: AppTab) => void;
   onSelectLeagueType: (type: 'All' | 'League' | 'Tournament' | 'Events' | 'Pickup Runs') => void;
-}> = ({ brand, activeTab, onSelectTab, onSelectLeagueType }) => {
-  const items: { id: AppTab; label: string; icon: React.ReactNode; href: string }[] = [
-    { id: 'leagues', label: 'Players', icon: <Trophy className="h-5 w-5" />, href: '/players' },
-    { id: 'hub', label: 'Hub', icon: <Calendar className="h-5 w-5" />, href: '/schedule' },
-    { id: 'market', label: 'Market', icon: <ArrowLeftRight className="h-5 w-5" />, href: '/market' },
-    { id: 'clubhouse', label: 'Clubhouse', icon: <MessageSquare className="h-5 w-5" />, href: '/teams' },
-    { id: 'community', label: 'Community', icon: <Users className="h-5 w-5" />, href: '/community' },
-  ];
+  playerWorkspace: boolean;
+}> = ({ brand, activeTab, onSelectTab, onSelectLeagueType, playerWorkspace }) => {
+  const items: { id: AppTab; label: string; icon: React.ReactNode; href: string }[] =
+    playerWorkspace
+      ? [
+          { id: 'account', label: 'Overview', icon: <Trophy className="h-5 w-5" />, href: '/dashboard' },
+          { id: 'hub', label: 'Hub', icon: <Calendar className="h-5 w-5" />, href: '/schedule' },
+          { id: 'market', label: 'Market', icon: <ArrowLeftRight className="h-5 w-5" />, href: '/market' },
+          { id: 'clubhouse', label: 'Clubhouse', icon: <MessageSquare className="h-5 w-5" />, href: '/teams' },
+          { id: 'community', label: 'Community', icon: <Users className="h-5 w-5" />, href: '/community' },
+        ]
+      : [
+          { id: 'leagues', label: 'Players', icon: <Trophy className="h-5 w-5" />, href: '/players' },
+          { id: 'hub', label: 'Hub', icon: <Calendar className="h-5 w-5" />, href: '/schedule' },
+          { id: 'market', label: 'Market', icon: <ArrowLeftRight className="h-5 w-5" />, href: '/market' },
+          { id: 'clubhouse', label: 'Clubhouse', icon: <MessageSquare className="h-5 w-5" />, href: '/teams' },
+          { id: 'community', label: 'Community', icon: <Users className="h-5 w-5" />, href: '/community' },
+        ];
 
   return (
     <nav

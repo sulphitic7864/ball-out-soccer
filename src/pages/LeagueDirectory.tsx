@@ -87,7 +87,8 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
         db.players
           .filter(
             (player) =>
-              player.email.trim().toLowerCase() === normalizedUserEmail &&
+              (player.email.trim().toLowerCase() === normalizedUserEmail ||
+                player.onCallPartner?.partnerEmail.trim().toLowerCase() === normalizedUserEmail) &&
               !player.registrationCancelledAt &&
               !db.teams.find((team) => team.id === player.teamId)?.registrationUnavailable
           )
@@ -127,9 +128,9 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
     };
   }, [isFilterMenuOpen]);
 
-  const filteredLeagues = useMemo(() => {
+  const filteredListings = useMemo(() => {
     const query = searchQuery.trim().toLocaleLowerCase();
-    return db.leagues.filter((lg) => {
+    const matchesFilters = (lg: League) => {
       if (lg.status === 'DRAFT') return false;
       if (organizerSlug && lg.customSlug?.toLowerCase() !== organizerSlug) return false;
       if (
@@ -141,9 +142,6 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
         return false;
       }
       if (sportFilter !== 'All Sports' && (lg.sport || 'soccer') !== sportFilter) return false;
-      if (visibilityFilter !== 'All' && (lg.visibility || 'public') !== visibilityFilter.toLowerCase()) {
-        return false;
-      }
       if (formatFilter !== 'All' && lg.format !== formatFilter) return false;
       if (divisionFilter !== 'All' && lg.division !== divisionFilter) return false;
       if (typeFilter === 'Pickup Runs' && !isPickupTournamentFormat(lg.tournamentEventFormat)) {
@@ -184,7 +182,18 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
         if (!registrationTypeAvailable) return false;
       }
       return true;
-    });
+    };
+    const matches = db.leagues.filter(matchesFilters);
+    return {
+      publicLeagues:
+        visibilityFilter === 'Private'
+          ? []
+          : matches.filter((league) => league.visibility !== 'private'),
+      privateLeagues:
+        visibilityFilter === 'Public'
+          ? []
+          : matches.filter((league) => league.visibility === 'private'),
+    };
   }, [
     db.leagues,
     organizerSlug,
@@ -199,6 +208,8 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
     skillFilter,
     searchQuery,
   ]);
+  const filteredLeagues = filteredListings.publicLeagues;
+  const filteredPrivateLeagues = filteredListings.privateLeagues;
   const upcomingDirectoryMatches = useMemo(() => {
     const today = new Date().toISOString().slice(0, 10);
     const visiblePublicLeagueIds = new Set(
@@ -288,8 +299,8 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
       setVisibilityFilter('Private');
       setPrivateInviteNotice(
         listingName
-          ? `Invite accepted. ${listingName} is now available below.`
-          : 'Private competition access granted. Its listing is now available below.'
+          ? `Invite accepted. ${listingName} is available in the unlocked private listings below.`
+          : 'Private competition access granted. Unlocked listings are shown in a separate private section below.'
       );
     } catch (error) {
       setPrivateInviteNotice(error instanceof Error ? error.message : 'Could not unlock this competition.');
@@ -563,8 +574,9 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
           className="flex flex-col gap-3 rounded-xl border border-white/10 bg-[#111821] p-4 sm:flex-row sm:items-end"
         >
           <label className="flex-1 text-xs font-medium text-slate-300">
-            Have an invite code for a private league or event?
+            Enter a private league or event code
             <input
+              aria-label="Private league invite code"
               value={privateInviteCode}
               onChange={(event) => setPrivateInviteCode(event.target.value.toUpperCase())}
               autoComplete="off"
@@ -947,15 +959,39 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
                   (team.amountPaid || 0) <= 0
                 )
             ).length;
-            const playerCount = db.players.filter(
-              (player) =>
-                player.leagueId === league.id &&
-                !player.registrationCancelledAt &&
-                !db.teams.find((team) => team.id === player.teamId)?.registrationUnavailable
-            ).length;
+            const playerCount = db.players
+              .filter(
+                (player) =>
+                  player.leagueId === league.id &&
+                  !player.registrationCancelledAt &&
+                  !db.teams.find((team) => team.id === player.teamId)?.registrationUnavailable
+              )
+              .reduce((count, player) => count + (player.onCallPartner ? 2 : 1), 0);
             const capacityReached = isPickup
               ? playerCount >= (league.maxPlayers ?? 14)
               : activeTeamCount >= league.maxTeams;
+            const remainingSpots = isPickup
+              ? Math.max(0, (league.maxPlayers ?? 14) - playerCount)
+              : Math.max(0, league.maxTeams - activeTeamCount);
+            const leagueTeams = db.teams.filter(
+              (team) => team.leagueId === league.id && !team.registrationUnavailable
+            );
+            const hasStripePayments = leagueTeams.some(
+              (team) => team.registrationPaymentsRequireStripe === true
+            );
+            const hasManualPayments = leagueTeams.some(
+              (team) =>
+                (team.totalFee > 0 || league.entryFeeTeam > 0 || league.entryFeeSolo > 0) &&
+                team.registrationPaymentsRequireStripe !== true
+            );
+            const paymentMethodLabel =
+              hasStripePayments && hasManualPayments
+                ? 'Stripe & host payment'
+                : hasManualPayments
+                  ? 'Manual host payment / approval'
+                  : hasStripePayments
+                    ? 'Stripe online payment'
+                    : 'No payment required';
             const registrationComplete =
               userRegistration?.registrationStatus === 'Complete' && userRegistration.waiverSigned;
 
@@ -1008,6 +1044,28 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
                       {league.name}
                     </h3>
                     <div className="flex flex-wrap gap-2 text-[10px] font-semibold">
+                      <span
+                        className={`rounded-full border px-2 py-1 ${
+                          paymentMethodLabel.startsWith('Manual')
+                            ? 'border-amber-300/30 bg-amber-300/10 text-amber-100'
+                            : paymentMethodLabel.startsWith('Stripe')
+                              ? 'border-sky-300/30 bg-sky-300/10 text-sky-100'
+                              : 'border-white/15 bg-white/5 text-slate-300'
+                        }`}
+                      >
+                        {paymentMethodLabel}
+                      </span>
+                      <span
+                        className={`rounded-full border px-2 py-1 ${
+                          capacityReached
+                            ? 'border-amber-300/30 bg-amber-300/10 text-amber-100'
+                            : 'border-emerald-300/30 bg-emerald-300/10 text-emerald-100'
+                        }`}
+                      >
+                        {capacityReached
+                          ? 'Waitlist Open'
+                          : `Spots Remaining: ${remainingSpots} ${isPickup ? 'players' : 'teams'}`}
+                      </span>
                       {league.visibility === 'private' && (
                         <span className="rounded-full border border-amber-300/30 bg-amber-300/10 px-2 py-1 text-amber-100">Private</span>
                       )}
@@ -1146,6 +1204,138 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
         </div>
         )}
       </section>
+
+      {filteredPrivateLeagues.length > 0 && (
+        <section
+          className="mx-auto w-full max-w-7xl space-y-4 px-4 sm:px-6"
+          aria-labelledby="unlocked-private-leagues-title"
+        >
+          <div className="rounded-xl border border-amber-300/20 bg-amber-300/5 p-4">
+            <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-amber-200">
+              Invite access only
+            </p>
+            <h2 id="unlocked-private-leagues-title" className="mt-1 font-display text-xl font-bold text-white">
+              Unlocked private listings
+            </h2>
+            <p className="mt-1 text-xs text-slate-300">
+              These listings stay outside the public directory and only appear after invite-code access or an existing membership.
+            </p>
+          </div>
+          <div className="grid gap-4 md:grid-cols-2">
+            {filteredPrivateLeagues.map((league) => {
+              const isPickup = isPickupTournamentFormat(league.tournamentEventFormat);
+              const activeTeams = db.teams.filter(
+                (team) =>
+                  team.leagueId === league.id &&
+                  !team.registrationUnavailable &&
+                  !(
+                    team.registrationStatus === 'Pending Payment' &&
+                    team.captainRegistrationSessionId &&
+                    (team.amountPaid || 0) <= 0
+                  )
+              ).length;
+              const activePlayers = db.players
+                .filter(
+                  (player) =>
+                    player.leagueId === league.id &&
+                    !player.registrationCancelledAt &&
+                    !db.teams.find((team) => team.id === player.teamId)?.registrationUnavailable
+                )
+                .reduce((count, player) => count + (player.onCallPartner ? 2 : 1), 0);
+              const maxSpots = isPickup ? league.maxPlayers ?? 14 : league.maxTeams;
+              const filledSpots = isPickup ? activePlayers : activeTeams;
+              const remainingSpots = Math.max(0, maxSpots - filledSpots);
+              const capacityReached = filledSpots >= maxSpots;
+              const registration = userRegistrationsByLeague.get(league.id);
+              const privateTeams = db.teams.filter(
+                (team) => team.leagueId === league.id && !team.registrationUnavailable
+              );
+              const privateHasStripe = privateTeams.some(
+                (team) => team.registrationPaymentsRequireStripe === true
+              );
+              const privateHasManual = privateTeams.some(
+                (team) =>
+                  (team.totalFee > 0 || league.entryFeeTeam > 0 || league.entryFeeSolo > 0) &&
+                  team.registrationPaymentsRequireStripe !== true
+              );
+              const paymentMode =
+                privateHasStripe && privateHasManual
+                  ? 'Stripe & host payment'
+                  : privateHasManual
+                    ? 'Manual host payment / approval'
+                    : privateHasStripe
+                      ? 'Stripe online payment'
+                      : 'No payment required';
+              return (
+                <article
+                  key={league.id}
+                  className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-amber-300/20 bg-[#111821] p-4"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="truncate font-display text-lg font-bold text-white">{league.name}</h3>
+                      <span className="rounded-full border border-amber-300/30 bg-amber-300/10 px-2 py-1 text-[10px] font-semibold text-amber-100">
+                        Private
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-slate-400">
+                      {league.city} · {league.sport || 'soccer'} · {league.format} · {league.division}
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-2 text-[10px] font-semibold">
+                      <span
+                        className={`rounded-full border px-2 py-1 ${
+                          paymentMode.startsWith('Manual')
+                            ? 'border-amber-300/30 bg-amber-300/10 text-amber-100'
+                            : paymentMode.startsWith('Stripe')
+                              ? 'border-sky-300/30 bg-sky-300/10 text-sky-100'
+                              : 'border-white/15 bg-white/5 text-slate-300'
+                        }`}
+                      >
+                        {paymentMode}
+                      </span>
+                      <span
+                        className={`rounded-full border px-2 py-1 ${
+                          capacityReached
+                            ? 'border-amber-300/30 bg-amber-300/10 text-amber-100'
+                            : 'border-emerald-300/30 bg-emerald-300/10 text-emerald-100'
+                        }`}
+                      >
+                        {capacityReached
+                          ? 'Waitlist Open'
+                          : `Spots Remaining: ${remainingSpots} ${isPickup ? 'players' : 'teams'}`}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onOpenHub(league.id)}
+                      className="min-h-10 rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-white hover:bg-white/5"
+                    >
+                      Hub
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        registration
+                          ? onOpenAccount()
+                          : onRegisterLeague(
+                              league.id,
+                              capacityReached ? 'waitlist' : isPickup ? 'solo' : 'team'
+                            )
+                      }
+                      style={{ backgroundColor: db.brand.primaryColor }}
+                      className="min-h-10 rounded-lg px-3 py-2 text-xs font-bold text-slate-950 hover:opacity-90"
+                    >
+                      {registration ? 'View registration' : capacityReached ? 'Join waitlist' : 'Register'}
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Sponsors & Partners Showcase + Become a Partner Form */}
       <section id="partnerships" className="order-6 mx-auto max-w-7xl px-4 sm:px-6 space-y-6 scroll-mt-24">

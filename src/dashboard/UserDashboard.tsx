@@ -16,9 +16,13 @@ import { TeamRegistrationInvites } from '../components/TeamRegistrationInvites.t
 
 interface UserDashboardProps {
   db: LeagueDatabase;
+  selectedLeagueId: string;
+  selectedTeamId: string;
   onDatabaseUpdate: (db: LeagueDatabase) => void;
   onOpenSchedule: () => void;
-  onOpenCommunity: (section: 'my-leagues' | 'rosters' | 'subs') => void;
+  onOpenCommunity: (
+    section: 'my-leagues' | 'rosters' | 'subs' | 'chat' | 'messages' | 'rides' | 'ticker'
+  ) => void;
   onOpenTeam: (
     teamId: string,
     tab?: 'locker' | 'rides' | 'roster'
@@ -58,6 +62,8 @@ function formatMatchDate(date: string): string {
 
 export const UserDashboard: React.FC<UserDashboardProps> = ({
   db,
+  selectedLeagueId,
+  selectedTeamId,
   onDatabaseUpdate,
   onOpenSchedule,
   onOpenCommunity,
@@ -84,6 +90,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     const email = auth.email?.trim().toLowerCase();
     const matchingPlayers = db.players.filter(
       (player) =>
+        (!selectedLeagueId || player.leagueId === selectedLeagueId) &&
         (
           player.email.trim().toLowerCase() === email ||
           player.onCallPartner?.partnerEmail.trim().toLowerCase() === email
@@ -92,7 +99,10 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
         !db.teams.find((team) => team.id === player.teamId)?.registrationUnavailable
     );
     const captainTeams = db.teams.filter(
-      (team) => team.captainAccountId === auth.userId && !team.registrationUnavailable
+      (team) =>
+        team.captainAccountId === auth.userId &&
+        (!selectedLeagueId || team.leagueId === selectedLeagueId) &&
+        !team.registrationUnavailable
     );
     const playerIds = new Set([
       ...matchingPlayers.map((player) => player.id),
@@ -145,10 +155,13 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       upcomingMatches: scheduled,
       recentResults: results,
       waitlistEntries: db.waitlist.filter(
-        (entry) => email && entry.email.trim().toLowerCase() === email
+        (entry) =>
+          email &&
+          entry.email.trim().toLowerCase() === email &&
+          (!selectedLeagueId || entry.leagueId === selectedLeagueId)
       ),
     };
-  }, [auth.email, auth.userId, db]);
+  }, [auth.email, auth.userId, db, selectedLeagueId]);
 
   const gamesPlayed = players.reduce((total, player) => total + (player.gamesPlayed || 0), 0);
   const goals = players.reduce((total, player) => total + (player.goals || 0), 0);
@@ -159,12 +172,70 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   const pendingRegistrations = players.filter(
     (player) => player.registrationStatus !== 'Complete' || !player.waiverSigned
   ).length;
-  const primaryPlayer = players.find(
-    (player) => player.email.trim().toLowerCase() === auth.email?.trim().toLowerCase()
+  const activeLeague = leagues.find((league) => league.id === selectedLeagueId);
+  const activeLeagueTeams = teams.filter((team) => team.leagueId === selectedLeagueId);
+  const activeTeam =
+    activeLeagueTeams.find((team) => team.id === selectedTeamId) ||
+    activeLeagueTeams[0];
+  const activeTeamRoster = activeTeam
+    ? db.players.filter(
+        (player) =>
+          player.teamId === activeTeam.id &&
+          !player.registrationCancelledAt &&
+          !db.teams.find((team) => team.id === player.teamId)?.registrationUnavailable
+      )
+    : [];
+  const normalizedAccountEmail = auth.email?.trim().toLowerCase();
+  const activePlayer =
+    activeTeamRoster.find(
+      (player) => player.email.trim().toLowerCase() === normalizedAccountEmail
+    ) ||
+    activeTeamRoster.find(
+      (player) =>
+        player.onCallPartner?.partnerEmail.trim().toLowerCase() === normalizedAccountEmail
+    );
+  const primaryPlayer =
+    activePlayer ||
+    players.find(
+      (player) => player.email.trim().toLowerCase() === normalizedAccountEmail
+    );
+  const activeOnCallRole =
+    activePlayer?.onCallPartner && normalizedAccountEmail
+      ? activePlayer.email.trim().toLowerCase() === normalizedAccountEmail
+        ? 'primary'
+        : 'partner'
+      : undefined;
+  const activeTeamMatches = activeTeam
+    ? db.matches
+        .filter(
+          (match) =>
+            match.leagueId === selectedLeagueId &&
+            match.status === 'Scheduled' &&
+            match.scheduleAlertStatus !== 'Cancelled' &&
+            (match.homeTeamId === activeTeam.id || match.awayTeamId === activeTeam.id) &&
+            (!activeOnCallRole ||
+              activePlayer?.onCallPartner?.matchAssignments?.[match.id] === activeOnCallRole ||
+              activePlayer?.onCallPartner?.matchAssignments?.[match.id] === 'both')
+        )
+        .sort((a, b) =>
+          `${a.scheduledDate} ${a.scheduledTime}`.localeCompare(
+            `${b.scheduledDate} ${b.scheduledTime}`
+          )
+        )
+    : [];
+  const nextGame = activeTeamMatches[0];
+  const activeRosterHeadcount = activeTeamRoster.reduce(
+    (count, player) => count + (player.onCallPartner ? 2 : 1),
+    0
   );
   const ownedPlayerIds = new Set(
     players
-      .filter((player) => player.email.trim().toLowerCase() === auth.email?.trim().toLowerCase())
+      .filter(
+        (player) =>
+          player.email.trim().toLowerCase() === auth.email?.trim().toLowerCase() ||
+          player.onCallPartner?.partnerEmail.trim().toLowerCase() ===
+            auth.email?.trim().toLowerCase()
+      )
       .map((player) => player.id)
   );
 
@@ -368,7 +439,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-400">
             Player account
           </p>
-          <h1 className="mt-1 font-display text-3xl font-bold text-white sm:text-4xl">Dashboard</h1>
+          <h1 className="mt-1 font-display text-3xl font-bold text-white sm:text-4xl">Overview</h1>
           <p className="mt-2 text-sm text-slate-400">{auth.email}</p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -379,10 +450,10 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
           >
             Browse programs <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </button>
-          {teams[0] && (
+          {activeTeam && (
             <button
               type="button"
-              onClick={() => onOpenTeam(teams[0].id)}
+              onClick={() => onOpenTeam(activeTeam.id)}
               className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold text-white hover:bg-white/5"
             >
               <Users className="h-4 w-4" aria-hidden="true" /> Team space
@@ -391,22 +462,104 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
         </div>
       </header>
 
-      <nav aria-label="Player portal" className="grid gap-2 sm:grid-cols-3">
-        {([
-          ['my-leagues', 'My Leagues'],
-          ['rosters', 'Open Roster Spots'],
-          ['subs', 'Sub Requests'],
-        ] as const).map(([section, label]) => (
-          <button
-            key={section}
-            type="button"
-            onClick={() => onOpenCommunity(section)}
-            className="min-h-11 rounded-lg border border-white/15 bg-[#111821] px-4 py-2 text-sm font-semibold text-slate-200 hover:border-emerald-400/40 hover:text-white"
-          >
-            {label}
-          </button>
-        ))}
-      </nav>
+      {activeLeague ? (
+        <section
+          aria-label="Active league overview"
+          className="space-y-4 rounded-2xl border border-emerald-400/20 bg-[#111821] p-5 sm:p-6"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wide text-emerald-300">
+                Active league snapshot
+              </p>
+              <h2 className="mt-1 font-display text-2xl font-bold text-white">{activeLeague.name}</h2>
+              <p className="mt-1 text-xs text-slate-400">
+                {activeLeague.sport || 'soccer'} · {activeLeague.format} · {activeLeague.division} · {activeLeague.city}
+              </p>
+            </div>
+            {activeTeam && (
+              <span className="rounded-full border border-white/10 bg-[#090D12] px-3 py-1.5 text-xs font-semibold text-slate-300">
+                {activeTeam.name}
+              </span>
+            )}
+          </div>
+          <div className="grid gap-3 md:grid-cols-3">
+            <article className="rounded-xl border border-white/10 bg-[#090D12] p-4">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Your team</p>
+              <p className="mt-1 font-semibold text-white">{activeTeam?.name || 'No team assigned yet'}</p>
+              <p className="mt-1 text-xs text-slate-300">
+                {activePlayer
+                  ? `Player registration: ${activePlayer.registrationStatus || 'Pending Payment'}`
+                  : activeTeam
+                    ? `Team status: ${activeTeam.isConfirmed ? 'Confirmed' : 'Pending confirmation'}`
+                    : 'Your league membership is not linked to an active team.'}
+              </p>
+            </article>
+            <article className="rounded-xl border border-white/10 bg-[#090D12] p-4">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Roster</p>
+              <p className="mt-1 font-display text-2xl font-bold text-white">
+                {activeRosterHeadcount}
+                {activeTeam ? ` / ${activeTeam.rosterLimit}` : ''}
+              </p>
+              <p className="mt-1 text-xs text-slate-400">Active player spots, including both on-call partners.</p>
+            </article>
+            <article className="rounded-xl border border-white/10 bg-[#090D12] p-4">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Next game</p>
+              {nextGame ? (
+                <>
+                  <p className="mt-1 font-semibold text-white">
+                    vs {nextGame.homeTeamId === activeTeam?.id ? nextGame.awayTeamName : nextGame.homeTeamName}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-300">
+                    {formatMatchDate(nextGame.scheduledDate)} · {nextGame.scheduledTime} · Week {nextGame.week}
+                  </p>
+                </>
+              ) : (
+                <p className="mt-1 text-sm text-slate-400">No upcoming game is scheduled.</p>
+              )}
+            </article>
+          </div>
+          <div className="flex flex-wrap gap-2 border-t border-white/10 pt-4">
+            <button
+              type="button"
+              onClick={onOpenSchedule}
+              className="min-h-10 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+            >
+              Open Hub
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenMarket('board', activeLeague.id, activePlayer?.id)}
+              className="min-h-10 rounded-lg border border-white/15 px-4 py-2 text-xs font-semibold text-white hover:bg-white/5"
+            >
+              Open Market
+            </button>
+            {activeTeam && (
+              <button
+                type="button"
+                onClick={() => onOpenTeam(activeTeam.id)}
+                className="min-h-10 rounded-lg border border-white/15 px-4 py-2 text-xs font-semibold text-white hover:bg-white/5"
+              >
+                Open Clubhouse
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onOpenCommunity('chat')}
+              className="min-h-10 rounded-lg border border-white/15 px-4 py-2 text-xs font-semibold text-white hover:bg-white/5"
+            >
+              Open Community
+            </button>
+          </div>
+        </section>
+      ) : (
+        <section className="rounded-2xl border border-white/10 bg-[#111821] p-5 text-sm text-slate-300">
+          <p className="font-semibold text-white">No active league selected</p>
+          <p className="mt-1 text-xs text-slate-400">
+            Browse public events to register, or choose one of your joined leagues from the top bar.
+          </p>
+        </section>
+      )}
 
       <TeamRegistrationInvites
         onDatabaseUpdate={onDatabaseUpdate}

@@ -68,7 +68,6 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
 }) => {
   const auth = useAppAuth();
   const [subTab, setSubTab] = useState<ClubhouseTab>(initialSubTab);
-  const [previewLeagueId, setPreviewLeagueId] = useState(db.leagues[0]?.id || '');
   const [copied, setCopied] = useState(false);
   const [inviteName, setInviteName] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
@@ -127,7 +126,8 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
     auth.isSignedIn && auth.emailVerified && accountEmail
       ? db.players.filter(
           (player) =>
-            player.email.trim().toLowerCase() === accountEmail &&
+            (player.email.trim().toLowerCase() === accountEmail ||
+              player.onCallPartner?.partnerEmail.trim().toLowerCase() === accountEmail) &&
             !player.registrationCancelledAt &&
             !db.teams.find((entry) => entry.id === player.teamId)?.registrationUnavailable
         )
@@ -151,7 +151,9 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
   );
 
   const actingPlayer = roster.find(
-    (player) => player.email.trim().toLowerCase() === accountEmail
+    (player) =>
+      player.email.trim().toLowerCase() === accountEmail ||
+      player.onCallPartner?.partnerEmail.trim().toLowerCase() === accountEmail
   );
   const accountRoleLabel = auth.isHostAdmin
     ? actingPlayer
@@ -191,12 +193,6 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
   );
 
   useEffect(() => {
-    if (!db.leagues.some((entry) => entry.id === previewLeagueId)) {
-      setPreviewLeagueId(db.leagues[0]?.id || '');
-    }
-  }, [db.leagues, previewLeagueId]);
-
-  useEffect(() => {
     if (team && subTab === 'studio' && !isActingRosterCaptain) setSubTab('locker');
     if (team && subTab === 'sub-request' && !isActingRosterCaptain) setSubTab('locker');
   }, [isActingRosterCaptain, subTab, team]);
@@ -228,33 +224,16 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
       { id: 'studio' as const, label: 'Team Studio & QR', detail: 'Customize your team space and share its QR code.' },
     ];
     const selectedPreviewTab = previewTabs.find((tab) => tab.id === subTab) || previewTabs[0];
-    const previewLeague = db.leagues.find((entry) => entry.id === previewLeagueId);
+    const previewLeague = db.leagues.find((entry) => entry.id === selectedLeagueId);
     return (
       <div className="mx-auto max-w-7xl space-y-5 px-4 py-8 pb-24 sm:px-6">
         <header className="rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wide text-emerald-400">Team Hub</p>
-              <h1 className="mt-1 font-display text-3xl font-bold text-white">Your Clubhouse</h1>
-              <p className="mt-2 max-w-2xl text-sm text-slate-400">
-                Explore the team features. Register for a league and join a team to unlock them.
-              </p>
-            </div>
-            {db.leagues.length > 0 && (
-              <label className="text-xs font-semibold text-slate-300">
-                Choose a league
-                <select
-                  aria-label="Choose a league to register for"
-                  value={previewLeagueId}
-                  onChange={(event) => setPreviewLeagueId(event.target.value)}
-                  className="mt-1 block min-h-10 min-w-56 rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white"
-                >
-                  {db.leagues.map((entry) => (
-                    <option key={entry.id} value={entry.id}>{entry.name}</option>
-                  ))}
-                </select>
-              </label>
-            )}
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wide text-emerald-400">Team Hub</p>
+            <h1 className="mt-1 font-display text-3xl font-bold text-white">Your Clubhouse</h1>
+            <p className="mt-2 max-w-2xl text-sm text-slate-400">
+              Explore the team features. Register for a league and join a team to unlock them.
+            </p>
           </div>
           <nav className="scrollbar-hidden mt-5 flex items-center gap-2 overflow-x-auto border-t border-white/10 pt-4" aria-label="Clubhouse Features">
             {previewTabs.map((tab) => (
@@ -299,7 +278,7 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
                 onClick={onBrowseLeagues}
                 className="min-h-[42px] rounded-lg bg-emerald-500 px-5 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
               >
-                Browse Leagues
+                Browse public leagues
               </button>
             )}
             {!auth.isSignedIn && (

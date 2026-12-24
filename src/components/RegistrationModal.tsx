@@ -27,6 +27,7 @@ interface RegistrationModalProps {
   onDatabaseUpdate: (db: LeagueDatabase) => void;
   onGoToClubhouse: (teamId: string) => void;
   onGoToHub: (leagueId: string) => void;
+  onGoToOverview: (leagueId: string) => void;
 }
 
 function formatMoney(amount: number): string {
@@ -58,6 +59,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   onDatabaseUpdate,
   onGoToClubhouse,
   onGoToHub,
+  onGoToOverview,
 }) => {
   const auth = useAppAuth();
   const [mode, setMode] = useState<'team' | 'split' | 'solo' | 'on-call' | 'waitlist'>(initialMode);
@@ -142,6 +144,9 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
       setOnCallPartnerPhone('');
       setOnCallRotationMode('alternate-games');
       setOnCallScheduleNotes('');
+      setInviteFriend(false);
+      setFriendName('');
+      setFriendEmail('');
     }
   }, [isOpen, initialLeagueId, initialMode, initialSplitCode]);
 
@@ -1036,6 +1041,18 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    onGoToOverview(activeTargetLeague.id);
+                    onClose();
+                  }}
+                  className="min-h-[42px] rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
+                >
+                  Go to Overview
+                </button>
+              )}
+              {mode !== 'waitlist' && activeTargetLeague && (
+                <button
+                  type="button"
+                  onClick={() => {
                     onGoToHub(activeTargetLeague.id);
                     onClose();
                   }}
@@ -1097,6 +1114,11 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                   type="button"
                   onClick={() => {
                     setMode(opt.id);
+                    if (opt.id === 'on-call') {
+                      setInviteFriend(false);
+                      setFriendName('');
+                      setFriendEmail('');
+                    }
                     setRegistrationStep(0);
                     setError('');
                     setSafetyAcknowledged(false);

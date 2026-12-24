@@ -26,6 +26,7 @@ interface CommunityHubProps {
   onOpenLeague: (leagueId: string) => void;
   onOpenMarket: (tab: 'deals', leagueId: string) => void;
   initialSection?: CommunitySection;
+  lockToActiveLeague?: boolean;
 }
 
 const sections: { id: CommunitySection; label: string; description: string }[] = [
@@ -75,10 +76,11 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   onOpenLeague,
   onOpenMarket,
   initialSection = 'chat',
+  lockToActiveLeague = false,
 }) => {
   const auth = useAppAuth();
   const [section, setSection] = useState<CommunitySection>(initialSection);
-  const [leagueId, setLeagueId] = useState(selectedLeagueId || db.leagues[0]?.id || '');
+  const [leagueId, setLeagueId] = useState(selectedLeagueId || '');
   const [peerId, setPeerId] = useState('');
   const [messageText, setMessageText] = useState('');
   const [replyToDirectMessageId, setReplyToDirectMessageId] = useState('');
@@ -117,7 +119,9 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   const accountPlayers = db.players.filter(
     (entry) =>
       auth.email &&
-      entry.email.trim().toLowerCase() === auth.email.trim().toLowerCase() &&
+      (entry.email.trim().toLowerCase() === auth.email.trim().toLowerCase() ||
+        entry.onCallPartner?.partnerEmail.trim().toLowerCase() ===
+          auth.email.trim().toLowerCase()) &&
       !entry.registrationCancelledAt
   );
   const publicLeagueIds = new Set(
@@ -133,6 +137,10 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   const player: Player | undefined =
     auth.isSignedIn && auth.emailVerified && accountEmail
       ? leaguePlayers.find((entry) => entry.email.trim().toLowerCase() === accountEmail)
+        || leaguePlayers.find(
+          (entry) =>
+            entry.onCallPartner?.partnerEmail.trim().toLowerCase() === accountEmail
+        )
       : undefined;
   const messagePlayer =
     auth.isSignedIn && auth.emailVerified
@@ -171,7 +179,11 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   const rides = db.rides.filter((ride) => ride.leagueId === league?.id);
   const accountOwnedPlayer = accountPlayers[0];
   const myLeagueIds = new Set(accountPlayers.map((entry) => entry.leagueId));
-  const myLeagues = db.leagues.filter((entry) => myLeagueIds.has(entry.id));
+  const myLeagues = db.leagues.filter(
+    (entry) =>
+      myLeagueIds.has(entry.id) &&
+      (!lockToActiveLeague || entry.id === selectedLeagueId)
+  );
   const today = new Date();
   const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
   const weekEnd = new Date(today);
@@ -243,14 +255,16 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   }, [peerPlayers, peerId, teamMatches, rideMatchId]);
 
   useEffect(() => {
-    if (selectedLeagueId && db.leagues.some((entry) => entry.id === selectedLeagueId)) {
-      setLeagueId(selectedLeagueId);
-    }
-  }, [db.leagues, selectedLeagueId]);
+    if (selectedLeagueId) setLeagueId(selectedLeagueId);
+  }, [selectedLeagueId]);
 
   useEffect(() => {
     if (!leagueId || db.leagues.some((entry) => entry.id === leagueId)) return;
-    setLeagueId(selectedLeagueId || db.leagues[0]?.id || '');
+    setLeagueId(
+      selectedLeagueId && db.leagues.some((entry) => entry.id === selectedLeagueId)
+        ? selectedLeagueId
+        : ''
+    );
   }, [db.leagues, leagueId, selectedLeagueId]);
 
   useEffect(() => {
@@ -622,7 +636,36 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
               League conversations, {hasLiveEvent ? 'custom polls,' : 'polls while events are live,'} private messages, rides, sub requests, and open roster spots live here.
             </p>
           </div>
-          {db.leagues.length > 0 && (
+          {lockToActiveLeague ? (
+            <div className="flex flex-wrap gap-2">
+              {selectedLeagueId && (
+                <button
+                  type="button"
+                  aria-pressed={leagueId === selectedLeagueId}
+                  onClick={() => setLeagueId(selectedLeagueId)}
+                  className={`min-h-10 rounded-lg px-3 py-2 text-xs font-semibold ${
+                    leagueId === selectedLeagueId
+                      ? 'bg-emerald-500 text-slate-950'
+                      : 'border border-white/15 text-slate-300 hover:text-white'
+                  }`}
+                >
+                  Active league
+                </button>
+              )}
+              <button
+                type="button"
+                aria-pressed={!leagueId}
+                onClick={() => setLeagueId('')}
+                className={`min-h-10 rounded-lg px-3 py-2 text-xs font-semibold ${
+                  !leagueId
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'border border-white/15 text-slate-300 hover:text-white'
+                }`}
+              >
+                Players Community
+              </button>
+            </div>
+          ) : db.leagues.length > 0 ? (
             <label className="text-xs font-semibold text-slate-300">
               Browse league community
               <select
@@ -641,7 +684,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                 ))}
               </select>
             </label>
-          )}
+          ) : null}
         </div>
         <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {sections.map((item) => {
@@ -723,7 +766,9 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
             <h2 className="mt-2 font-display text-2xl font-bold text-white">Browse the community</h2>
             <p className="mx-auto mt-2 max-w-lg text-sm text-slate-400">
               {db.leagues.length > 0
-                ? 'Select a league above to browse its community features.'
+                ? lockToActiveLeague
+                  ? 'Choose Active league for in-league spaces or Players Community for the site-wide community.'
+                  : 'Select a league above to browse its community features.'
                 : 'Team-specific features will return when leagues and teams are available. Community posts remain here; polls are available while an event is live.'}
             </p>
             <button

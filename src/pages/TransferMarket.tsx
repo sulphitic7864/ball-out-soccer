@@ -30,7 +30,6 @@ import { notifyToast } from '../utils/toastNotifications.ts';
 interface TransferMarketProps {
   db: LeagueDatabase;
   selectedLeagueId: string;
-  onSelectLeague: (id: string) => void;
   initialSubTab?: 'board' | 'requests' | 'subs' | 'deals' | 'roster';
   onDatabaseUpdate: (db: LeagueDatabase) => void;
   onRegisterForLeague: (leagueId: string) => void;
@@ -40,7 +39,6 @@ interface TransferMarketProps {
 export const TransferMarket: React.FC<TransferMarketProps> = ({
   db,
   selectedLeagueId,
-  onSelectLeague,
   initialSubTab = 'board',
   onDatabaseUpdate,
   onRegisterForLeague,
@@ -82,7 +80,7 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
     if (feedback) notifyToast(feedback.msg, feedback.type === 'err' ? 'error' : 'success');
   };
 
-  const league = db.leagues.find((l) => l.id === selectedLeagueId) || db.leagues[0];
+  const league = db.leagues.find((l) => l.id === selectedLeagueId);
   const latestAdultBirthDate = () => {
     const date = new Date();
     date.setUTCFullYear(date.getUTCFullYear() - 18);
@@ -104,7 +102,11 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
   const accountEmail = auth.email?.trim().toLowerCase();
   const activePlayer: Player | undefined =
     auth.isSignedIn && auth.emailVerified && accountEmail
-      ? leaguePlayers.find((player) => player.email.trim().toLowerCase() === accountEmail)
+      ? leaguePlayers.find(
+          (player) =>
+            player.email.trim().toLowerCase() === accountEmail ||
+            player.onCallPartner?.partnerEmail.trim().toLowerCase() === accountEmail
+        )
       : undefined;
   const activeTeam = db.teams.find((t) => t.id === activePlayer?.teamId);
   const activeRank = standings.find((s) => s.teamId === activeTeam?.id)?.rank ?? 99;
@@ -205,19 +207,6 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
               Browse the market even when a league has not started yet. Register for a team or find a team looking for players to get involved.
             </p>
           </div>
-          {db.leagues.length > 0 && (
-            <label className="text-xs font-semibold text-slate-300">
-              League
-              <select
-                aria-label="Filter Market by League"
-                value={league?.id || ''}
-                onChange={(event) => onSelectLeague(event.target.value)}
-                className="mt-1 block min-h-10 min-w-48 rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white"
-              >
-                {db.leagues.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
-              </select>
-            </label>
-          )}
         </header>
 
         <nav className="flex gap-2 overflow-x-auto" aria-label="Transfer Market Sections">
@@ -731,11 +720,11 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
 
   return (
     <div className="mx-auto max-w-7xl px-4 sm:px-6 py-8 pb-24 space-y-6">
-      {/* Header + League Switcher */}
+      {/* Header */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-white/10 pb-5">
         <div>
           <div className="text-xs font-medium text-emerald-400">
-            Player Swaps & 4-Game Loans
+            {league.name} · Player Swaps & 4-Game Loans
           </div>
           <h1 className="font-display text-3xl sm:text-4xl font-bold text-white mt-0.5">
             Transfer Market
@@ -745,18 +734,6 @@ export const TransferMarket: React.FC<TransferMarketProps> = ({
           </p>
         </div>
 
-        <select
-          aria-label="Filter Market by League"
-          value={league.id}
-          onChange={(e) => onSelectLeague(e.target.value)}
-          className="min-h-[42px] rounded-lg border border-white/15 bg-[#111821] px-3 py-2 text-sm font-medium text-white"
-        >
-          {db.leagues.map((l) => (
-            <option key={l.id} value={l.id}>
-              {l.name} ({l.format})
-            </option>
-          ))}
-        </select>
       </div>
 
       {/* Player Identity & Cooldown / Struggling Lifeline Console */}

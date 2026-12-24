@@ -38,6 +38,8 @@ interface LiveLeagueHubProps {
     splitCode?: string
   ) => void;
   onDatabaseUpdate?: (db: LeagueDatabase) => void;
+  onBrowseLeagues: () => void;
+  onRefreshDatabase?: () => Promise<LeagueDatabase>;
 }
 
 type HubSection = 'standings' | 'schedule' | 'bracket';
@@ -55,10 +57,14 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
   onOpenClubhouse,
   onOpenRegister,
   onDatabaseUpdate,
+  onBrowseLeagues,
+  onRefreshDatabase,
 }) => {
   const auth = useAppAuth();
   const [section, setSection] = useState<HubSection>('standings');
   const autoSelectedMembershipRef = useRef('');
+  const lastSwapRefreshErrorRef = useRef('');
+  const swapRefreshInFlightRef = useRef(false);
   const [scheduleFilter, setScheduleFilter] = useState<'all' | 'Scheduled' | 'Final'>('all');
   const [scheduleView, setScheduleView] = useState<'league' | 'team'>('league');
   const [scheduleTeamId, setScheduleTeamId] = useState('');
@@ -76,7 +82,7 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
     Record<string, { hypeCount: number; matchOfNight: boolean }>
   >({});
 
-  const league = db.leagues.find((l) => l.id === selectedLeagueId) || db.leagues[0];
+  const league = db.leagues.find((l) => l.id === selectedLeagueId);
   const isOneDayEvent =
     isPickupTournamentFormat(league?.tournamentEventFormat) ||
     league?.tournamentEventFormat === 'two-team-event';
@@ -270,6 +276,35 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
   );
 
   useEffect(() => {
+    if (!onCallRole || !onRefreshDatabase) return;
+    let active = true;
+    const refreshSwapState = async () => {
+      if (swapRefreshInFlightRef.current) return;
+      swapRefreshInFlightRef.current = true;
+      try {
+        await onRefreshDatabase();
+        lastSwapRefreshErrorRef.current = '';
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : 'Could not refresh on-call schedule updates.';
+        if (active && lastSwapRefreshErrorRef.current !== message) {
+          lastSwapRefreshErrorRef.current = message;
+          notifyToastFromMessage(`Schedule updates could not be refreshed: ${message}`);
+        }
+      } finally {
+        swapRefreshInFlightRef.current = false;
+      }
+    };
+    const timer = window.setInterval(() => void refreshSwapState(), 10000);
+    window.addEventListener('focus', refreshSwapState);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refreshSwapState);
+    };
+  }, [onCallRole, onRefreshDatabase]);
+
+  useEffect(() => {
     if (!league || section !== 'schedule') return;
     let active = true;
     const refreshHype = async () => {
@@ -361,7 +396,11 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Could not request this swap.');
       onDatabaseUpdate?.(result.db);
-      notifyToastFromMessage('Schedule swap request sent.');
+      notifyToastFromMessage(
+        typeof result.notificationDeliveryError === 'string'
+          ? result.notificationDeliveryError
+          : 'Schedule swap request sent. Your partner can accept or decline it from the league schedule.'
+      );
       setSwapRequestMatchId('');
       setSwapTargetMatchId('');
     } catch (error) {
@@ -491,11 +530,18 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
         <div className="rounded-2xl border border-white/10 bg-[#111821] p-8 sm:p-10 text-center space-y-4">
           <Trophy className="h-10 w-10 text-amber-400 mx-auto" />
           <h1 className="font-display text-3xl font-bold text-white">
-            No Active Leagues Running Yet
+            Choose a league to open its Hub
           </h1>
           <p className="text-sm text-slate-400 max-w-lg mx-auto">
-            Live standings, team and league schedules, and knockout brackets appear automatically when the first league is launched.
+            Your active league Hub stays focused on one event. Choose a joined league in the top bar, or browse public events to open one.
           </p>
+          <button
+            type="button"
+            onClick={onBrowseLeagues}
+            className="min-h-10 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950"
+          >
+            Browse public events
+          </button>
         </div>
       </div>
     );
@@ -516,7 +562,7 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
 
   return (
     <div className="mx-auto max-w-7xl px-4 sm:px-6 py-8 pb-24 space-y-6">
-      {/* Top League Switcher */}
+      {/* Active league */}
       <div className="rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
@@ -562,18 +608,6 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
           </div>
 
           <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-            <select
-              aria-label="Select League"
-              value={league.id}
-              onChange={(e) => onSelectLeague(e.target.value)}
-              className="min-h-[42px] rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-sm font-medium text-white"
-            >
-              {db.leagues.map((l) => (
-                <option key={l.id} value={l.id}>
-                  [{l.status}] {l.name} ({l.format})
-                </option>
-              ))}
-            </select>
             <div className="rounded-lg border border-amber-400/30 bg-amber-400/10 px-3.5 py-2">
               <div className="text-[10px] font-medium text-amber-300">Cash Pot</div>
               <div className="font-display text-base font-bold text-amber-300 whitespace-nowrap">
