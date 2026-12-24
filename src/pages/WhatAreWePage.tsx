@@ -339,6 +339,52 @@ export const WhatAreWePage: React.FC<WhatAreWePageProps> = ({
         </button>
       </div>
     </section>
+    <section
+      className="mt-10 rounded-2xl border border-emerald-300/20 bg-gradient-to-br from-emerald-300/5 via-[#111821] to-[#111821] p-6 sm:p-8"
+      aria-labelledby="payment-paths-title"
+    >
+      <header className="max-w-3xl">
+        <p className="text-xs font-bold uppercase tracking-[0.2em] text-emerald-300">
+          Choose your registration path
+        </p>
+        <h2 id="payment-paths-title" className="mt-3 font-display text-2xl font-extrabold text-white sm:text-3xl">
+          Four ways to join and pay
+        </h2>
+        <p className="mt-2 text-sm leading-relaxed text-slate-400">
+          The amount due depends on whether you join solo, bring a full team, or share a team spot.
+        </p>
+      </header>
+      <div className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <article className="rounded-xl border border-white/10 bg-[#090D12]/70 p-4">
+          <Users className="h-5 w-5 text-sky-200" aria-hidden="true" />
+          <h3 className="mt-3 text-base font-bold text-white">Free Agent</h3>
+          <p className="mt-2 text-sm leading-relaxed text-slate-400">
+            Register as an individual and pay the event’s solo entry fee. Where available, you can invite a friend; their fee is added if they accept.
+          </p>
+        </article>
+        <article className="rounded-xl border border-white/10 bg-[#090D12]/70 p-4">
+          <Trophy className="h-5 w-5 text-amber-200" aria-hidden="true" />
+          <h3 className="mt-3 text-base font-bold text-white">Full Team</h3>
+          <p className="mt-2 text-sm leading-relaxed text-slate-400">
+            The captain creates the team and invites players. The team fee is shared across the planned roster; invitees can pay their shares, and the captain covers any remaining balance when the season starts.
+          </p>
+        </article>
+        <article className="rounded-xl border border-white/10 bg-[#090D12]/70 p-4">
+          <ArrowLeftRight className="h-5 w-5 text-violet-200" aria-hidden="true" />
+          <h3 className="mt-3 text-base font-bold text-white">Split Payment</h3>
+          <p className="mt-2 text-sm leading-relaxed text-slate-400">
+            Join an existing team with its code or link and pay your share of any unfilled team balance. It’s $0 if the team is already paid in full or the captain covers the fee.
+          </p>
+        </article>
+        <article className="rounded-xl border border-white/10 bg-[#090D12]/70 p-4">
+          <Clock3 className="h-5 w-5 text-emerald-200" aria-hidden="true" />
+          <h3 className="mt-3 text-base font-bold text-white">On-Call</h3>
+          <p className="mt-2 text-sm leading-relaxed text-slate-400">
+            Pair with a partner, split the solo entry fee 50/50, and choose an alternating-games, alternating-weeks, or flexible rotation. Each partner gets a separate payment link.
+          </p>
+        </article>
+      </div>
+    </section>
     <section className="mt-16 border-t border-white/10 pt-10" aria-labelledby="competition-modes-title">
       <header className="max-w-3xl">
         <p className="text-xs font-bold uppercase tracking-[0.2em] text-emerald-300">
