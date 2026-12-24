@@ -96,6 +96,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
 
   const [waiverChecked, setWaiverChecked] = useState(false);
   const [waiverSignature, setWaiverSignature] = useState('');
+  const [safetyAcknowledged, setSafetyAcknowledged] = useState(false);
   const [paymentAuthorized, setPaymentAuthorized] = useState(false);
   const [standbyPaymentAuthorized, setStandbyPaymentAuthorized] = useState(false);
 
@@ -128,6 +129,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
       if (initialSplitCode) setSplitCode(initialSplitCode);
       setError('');
       setPaymentAuthorized(false);
+      setSafetyAcknowledged(false);
       setStandbyPaymentAuthorized(false);
       setStandbyRecommendedTeamId(null);
       setSuccessResult(null);
@@ -433,6 +435,10 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
       setError('All required registration info and Digital Liability Waiver e-signature must be filled out.');
       return;
     }
+    if (mode !== 'waitlist' && !safetyAcknowledged) {
+      setError('Acknowledge the game safety notice before continuing to registration or payment.');
+      return;
+    }
 
     if (isSoloFlow || mode === 'split') {
       if (!auth.configured || !auth.isSignedIn || !auth.emailVerified || !auth.email) {
@@ -510,6 +516,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
             promoCode,
             waiverSigned: waiverChecked,
             waiverSignatureName: waiverSignature,
+            safetyAcknowledged,
             rosterInvites: teamInviteDrafts,
           }),
         });
@@ -591,6 +598,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
             gender: playerGender,
             waiverSigned: waiverChecked,
             waiverSignatureName: waiverSignature,
+            safetyAcknowledged,
             paymentProcessed: processPaymentNow,
           }),
         });
@@ -650,6 +658,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
             availableToSub: true,
             waiverSigned: waiverChecked,
             waiverSignatureName: waiverSignature,
+            safetyAcknowledged,
             paymentProcessed: processPaymentNow,
             inviteFriend,
             friendName: inviteFriend ? friendName : undefined,
@@ -1088,6 +1097,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                     setMode(opt.id);
                     setRegistrationStep(0);
                     setError('');
+                    setSafetyAcknowledged(false);
                   }}
                   className={`min-h-[42px] flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
                     mode === opt.id
@@ -1185,7 +1195,11 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                   </label>
                   <select
                     value={leagueId}
-                    onChange={(e) => setLeagueId(e.target.value)}
+                    onChange={(e) => {
+                      setLeagueId(e.target.value);
+                      setSafetyAcknowledged(false);
+                      setPaymentAuthorized(false);
+                    }}
                     className="w-full rounded-lg border border-white/10 bg-[#090D12] px-3 py-2.5 text-sm text-white focus:border-emerald-500 focus:outline-none"
                   >
                     {db.leagues.map((lg) => {
@@ -1894,6 +1908,35 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
             {mode !== 'waitlist' &&
               ((mode !== 'team' && !isSoloFlow) || registrationStep === 2) && (
               <div className="rounded-xl border border-white/10 bg-[#090D12] p-4 space-y-3">
+                <div className="space-y-3 rounded-lg border border-amber-400/30 bg-amber-400/5 p-3">
+                  <p className="text-xs leading-relaxed text-amber-100">
+                    Before you check out, please note that the league host and platform aren't responsible for injuries or accidents during games or pickup runs. Play smart, stay safe, and look out for everyone on the pitch, court, or floor.
+                  </p>
+                  <div className="flex flex-wrap gap-2" role="group" aria-label="Game safety acknowledgement">
+                    <button
+                      type="button"
+                      aria-pressed={safetyAcknowledged}
+                      onClick={() => {
+                        setSafetyAcknowledged(true);
+                        setError('');
+                      }}
+                      className={`min-h-10 rounded-lg px-4 py-2 text-xs font-semibold ${
+                        safetyAcknowledged
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'border border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/10'
+                      }`}
+                    >
+                      Yes, I understand
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className="min-h-10 rounded-lg border border-white/15 px-4 py-2 text-xs font-semibold text-slate-300 hover:bg-white/5"
+                    >
+                      No, exit registration
+                    </button>
+                  </div>
+                </div>
                 <div className="text-xs font-semibold text-white">
                   Digital Liability Waiver &amp; Cash-Prize Rules
                 </div>
@@ -1933,7 +1976,8 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
             )}
 
             {mode !== 'waitlist' &&
-              ((mode !== 'team' && !isSoloFlow) || registrationStep === 2) && (
+              ((mode !== 'team' && !isSoloFlow) || registrationStep === 2) &&
+              safetyAcknowledged && (
               <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4 space-y-2.5">
                 {mode === 'team' ? (
                   <>
@@ -2097,6 +2141,9 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                       (mode !== 'waitlist' && !genderEligibility.allowed) ||
                       (mode === 'team' && selectedLeague?.registrationAudience === 'free-agents-only') ||
                       (mode === 'split' && splitLeague?.registrationAudience === 'free-agents-only') ||
+                      (mode !== 'waitlist' &&
+                        ((mode !== 'team' && !isSoloFlow) || registrationStep === 2) &&
+                        !safetyAcknowledged) ||
                       (mode !== 'waitlist' &&
                         checkoutAmountDue > 0 &&
                         !paymentAuthorized &&

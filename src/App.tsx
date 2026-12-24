@@ -585,7 +585,7 @@ export default function App() {
           <HelpPage db={db} onDatabaseUpdate={handleDatabaseUpdate} />
         )}
         {currentPath === '/features' && <FeaturesPage />}
-        {currentPath === '/sponsors' && <SponsorsPage />}
+        {currentPath === '/sponsors' && <SponsorsPage db={db} />}
         {currentPath === '/public-schedules' && (
           <PublicSchedulesPage
             db={db}

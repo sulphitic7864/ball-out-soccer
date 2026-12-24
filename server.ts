@@ -78,6 +78,7 @@ const MARIADB_CONFIGURED = Boolean(
 const MARIADB_TABLE = 'ball_out_state';
 const AUTH_COOKIE_NAME = 'ball_out_session';
 const AUTH_SESSION_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
+const REGISTRATION_SAFETY_ACKNOWLEDGEMENT_VERSION = '2026-12-24';
 
 let mariaDbPool: Pool | undefined;
 let mariaDbWritePending = false;
@@ -8533,6 +8534,7 @@ export async function createApp() {
       promoCode,
       waiverSigned,
       waiverSignatureName,
+      safetyAcknowledged,
       rosterInvites = [],
     } = req.body as {
       leagueId: string;
@@ -8548,6 +8550,7 @@ export async function createApp() {
       promoCode?: string;
       waiverSigned: boolean;
       waiverSignatureName: string;
+      safetyAcknowledged: boolean;
       rosterInvites?: Array<{
         name: string;
         email: string;
@@ -8593,6 +8596,9 @@ export async function createApp() {
     if (!divCheck.allowed) return res.status(400).json({ error: divCheck.reason });
     if (!waiverSigned || !waiverSignatureName?.trim()) {
       return res.status(400).json({ error: 'Digital liability waiver signature is required.' });
+    }
+    if (safetyAcknowledged !== true) {
+      return res.status(400).json({ error: 'Acknowledge the game safety notice before registering.' });
     }
     if (!Array.isArray(rosterInvites)) {
       return res.status(400).json({ error: 'Roster invitations must be a list.' });
@@ -8744,6 +8750,8 @@ export async function createApp() {
       waiverSigned: true,
       waiverSignedAt: nowIso,
       waiverSignatureName: waiverSignatureName.trim(),
+      safetyAcknowledgedAt: nowIso,
+      safetyAcknowledgementVersion: REGISTRATION_SAFETY_ACKNOWLEDGEMENT_VERSION,
       registrationPaidAmount: 0,
       registrationStatus: totalFee === 0 ? 'Complete' : 'Pending Payment',
       registrationCompletedAt: totalFee === 0 ? nowIso : undefined,
@@ -8985,6 +8993,7 @@ export async function createApp() {
       gender,
       waiverSigned,
       waiverSignatureName,
+      safetyAcknowledged,
     } = req.body as {
       splitPayCode: string;
       playerName: string;
@@ -8994,6 +9003,7 @@ export async function createApp() {
       gender?: 'Male' | 'Female';
       waiverSigned: boolean;
       waiverSignatureName: string;
+      safetyAcknowledged: boolean;
     };
 
     const team = db.teams.find(
@@ -9022,6 +9032,9 @@ export async function createApp() {
     }
     if (!waiverSigned || !waiverSignatureName?.trim()) {
       return res.status(400).json({ error: 'Digital liability waiver signature is required' });
+    }
+    if (safetyAcknowledged !== true) {
+      return res.status(400).json({ error: 'Acknowledge the game safety notice before registering.' });
     }
 
     const incomingGender: 'Male' | 'Female' = gender === 'Female' ? 'Female' : 'Male';
@@ -9180,6 +9193,8 @@ export async function createApp() {
       waiverSigned: true,
       waiverSignedAt: nowIso,
       waiverSignatureName: waiverSignatureName.trim(),
+      safetyAcknowledgedAt: nowIso,
+      safetyAcknowledgementVersion: REGISTRATION_SAFETY_ACKNOWLEDGEMENT_VERSION,
       registrationPaidAmount: splitShare,
       registrationStatus: isPaymentDone ? 'Complete' : 'Pending Payment',
       registrationCompletedAt: isPaymentDone ? nowIso : undefined,
@@ -9210,6 +9225,7 @@ export async function createApp() {
       availableToSub,
       waiverSigned,
       waiverSignatureName,
+      safetyAcknowledged,
       paymentProcessed,
       inviteFriend,
       friendName,
@@ -9227,6 +9243,7 @@ export async function createApp() {
       availableToSub?: boolean;
       waiverSigned: boolean;
       waiverSignatureName: string;
+      safetyAcknowledged: boolean;
       paymentProcessed?: boolean;
       inviteFriend?: boolean;
       friendName?: string;
@@ -9263,6 +9280,9 @@ export async function createApp() {
     }
     if (!waiverSigned || !waiverSignatureName?.trim()) {
       return res.status(400).json({ error: 'Digital liability waiver signature is required' });
+    }
+    if (safetyAcknowledged !== true) {
+      return res.status(400).json({ error: 'Acknowledge the game safety notice before registering.' });
     }
     if (inviteFriend && !friendName?.trim()) {
       return res.status(400).json({ error: 'Friend full name is required when inviting a friend.' });
@@ -9467,6 +9487,8 @@ export async function createApp() {
       waiverSigned: true,
       waiverSignedAt: nowIso,
       waiverSignatureName: waiverSignatureName.trim(),
+      safetyAcknowledgedAt: nowIso,
+      safetyAcknowledgementVersion: REGISTRATION_SAFETY_ACKNOWLEDGEMENT_VERSION,
       registrationPaidAmount: 0,
       registrationStatus: isPaymentDone ? 'Complete' : 'Pending Payment',
       registrationCompletedAt: isPaymentDone ? nowIso : undefined,

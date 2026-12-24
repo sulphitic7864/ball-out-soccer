@@ -341,6 +341,8 @@ export interface Player {
   waiverSigned: boolean;
   waiverSignedAt?: string;
   waiverSignatureName?: string;
+  safetyAcknowledgedAt?: string;
+  safetyAcknowledgementVersion?: string;
   registrationPaidAmount?: number;
   paidByPlayerId?: string;
   registrationCheckoutSessionId?: string;
