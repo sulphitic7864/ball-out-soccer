@@ -81,6 +81,7 @@ import { RostersPage } from './pages/rosters.tsx';
 import { HostsPage } from './pages/hosts.tsx';
 import { PlansPage } from './pages/plans.tsx';
 import { PaymentsPage } from './pages/payments.tsx';
+import { SponsorManagementPage } from './pages/SponsorManagementPage.tsx';
 
 export type AdminSection =
   | 'referee'
@@ -95,7 +96,8 @@ export type AdminSection =
   | 'payments'
   | 'managers'
   | 'hosts'
-  | 'plans';
+  | 'plans'
+  | 'sponsors';
 
 export interface AdminRefDashboardProps {
   db: LeagueDatabase;
@@ -452,6 +454,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
       {section === 'rosters' && authRole === 'admin' && <RostersPage scope={pageScope} />}
       {section === 'hosts' && authRole === 'admin' && <HostsPage scope={pageScope} />}
       {section === 'plans' && authRole === 'admin' && <PlansPage scope={pageScope} />}
+      {section === 'sponsors' && authRole === 'admin' && <SponsorManagementPage />}
 
       {/* 7. PAYMENTS LEDGER (PLAYER-FORMED TEAMS) */}      {section === 'payments' && authRole === 'admin' && <PaymentsPage scope={pageScope} />}
         </div>

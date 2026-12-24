@@ -14,6 +14,7 @@ import { WhatAreWePage } from './pages/WhatAreWePage.tsx';
 import { PlansPage } from './pages/PlansPage.tsx';
 import { HelpPage } from './pages/HelpPage.tsx';
 import { FeaturesPage } from './pages/FeaturesPage.tsx';
+import { SponsorsPage } from './pages/SponsorsPage.tsx';
 import { PublicSchedulesPage } from './pages/PublicSchedulesPage.tsx';
 import { HostAdminPortal } from './dashboard/HostAdminPortal.tsx';
 import { useAppAuth } from './auth/AuthProvider.tsx';
@@ -40,6 +41,7 @@ function getRouteState(): {
     'managers',
     'hosts',
     'plans',
+    'sponsors',
   ];
 
   if (pathname === '/admin' || pathname.startsWith('/admin/')) {
@@ -200,7 +202,7 @@ export default function App() {
       const section = path.split('/')[2] as AdminSection | undefined;
       const validSections: AdminSection[] = [
         'referee', 'leagues', 'supercup', 'customizer', 'staff', 'ops', 'community',
-        'venues', 'rosters', 'payments', 'managers', 'hosts', 'plans',
+        'venues', 'rosters', 'payments', 'managers', 'hosts', 'plans', 'sponsors',
       ];
       setActiveTab('admin');
       setActiveAdminSection(section && validSections.includes(section) ? section : 'leagues');
@@ -583,6 +585,7 @@ export default function App() {
           <HelpPage db={db} onDatabaseUpdate={handleDatabaseUpdate} />
         )}
         {currentPath === '/features' && <FeaturesPage />}
+        {currentPath === '/sponsors' && <SponsorsPage />}
         {currentPath === '/public-schedules' && (
           <PublicSchedulesPage
             db={db}
@@ -603,7 +606,7 @@ export default function App() {
             }}
           />
         )}
-        {!['/', '/what-are-we', '/plans', '/help', '/features', '/public-schedules'].includes(currentPath) && activeTab === 'leagues' && (
+        {!['/', '/what-are-we', '/plans', '/help', '/features', '/sponsors', '/public-schedules'].includes(currentPath) && activeTab === 'leagues' && (
           <LeagueDirectory
             db={db}
             selectedLeagueType={selectedLeagueType}

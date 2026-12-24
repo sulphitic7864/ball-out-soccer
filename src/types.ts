@@ -584,6 +584,28 @@ export interface Partner {
   status: 'Approved' | 'Pending';
 }
 
+export interface SponsorQuestion {
+  id: string;
+  prompt: string;
+}
+
+export interface SponsorAnswer {
+  questionId: string;
+  answer: string;
+  updatedAt: string;
+}
+
+export interface SponsorProfile {
+  id: string;
+  name: string;
+  description: string;
+  websiteUrl?: string;
+  logoUrl?: string;
+  status: 'active' | 'inactive';
+  accessCodeHash?: string;
+  answers: SponsorAnswer[];
+}
+
 export interface PromoCode {
   id: string;
   code: string;
@@ -914,6 +936,8 @@ export interface LeagueDatabase {
   doneDeals: DoneDeal[];
   staff: StaffMember[];
   partners: Partner[];
+  sponsors?: SponsorProfile[];
+  sponsorQuestions?: SponsorQuestion[];
   promoCodes: PromoCode[];
   waitlist: WaitlistEntry[];
   rides: RideRequest[];

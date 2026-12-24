@@ -81,6 +81,12 @@ export const TopBar: React.FC<TopBarProps> = ({
       isActive: activePath === '/features',
       onClick: () => onNavigateToPage('/features'),
     },
+    {
+      label: 'Sponsors',
+      href: '/sponsors',
+      isActive: activePath === '/sponsors',
+      onClick: () => onNavigateToPage('/sponsors'),
+    },
   ];
 
   useEffect(() => {
