@@ -136,6 +136,9 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
     db.hostingPlans.find((plan) => plan.active)?.id || 'starter'
   );
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'season' | 'event'>('monthly');
+  const [hostingPromoCode, setHostingPromoCode] = useState('');
+  const [hostingSafetyAcknowledged, setHostingSafetyAcknowledged] = useState(false);
+  const [hostingSafetyDeclined, setHostingSafetyDeclined] = useState(false);
   const [accessEndsAt, setAccessEndsAt] = useState(
     new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
   );
@@ -264,6 +267,22 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
     [db.matches, db.teams, selectedLeagueId]
   );
   const selectedPlan = db.hostingPlans.find((plan) => plan.id === selectedPlanId && plan.active);
+  const capacityRows = [
+    { label: 'Active events', count: activeHostedLeagues.length, limit: planTierDetails.maxEvents },
+    { label: 'Teams', count: activeHostedTeams.length, limit: planTierDetails.maxTeams },
+    { label: 'Registered players', count: activeHostedPlayers.length, limit: planTierDetails.maxPlayers },
+  ];
+  const trackPlanActivity = async (
+    type: 'plan_selected' | 'billing_cycle_changed',
+    planId: HostingPlan['id'],
+    cycle: 'monthly' | 'season' | 'event'
+  ) => {
+    try {
+      await makeRequest('/api/hosting/analytics', { type, planId, billingCycle: cycle });
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : 'Could not record plan activity.');
+    }
+  };
 
   useEffect(() => {
     if (!hostedLeagues.some((league) => league.id === selectedLeagueId)) {
@@ -480,6 +499,10 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
   };
 
   const handleCheckout = async () => {
+    if (!hostingSafetyAcknowledged) {
+      setFeedback('Confirm the safe-play notice before opening checkout.');
+      return;
+    }
     if (!selectedPlan) {
       setFeedback('No active hosting plan is available. Contact the platform owner.');
       return;
@@ -494,6 +517,8 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
       const result = await makeRequest('/api/hosting/checkout', {
         planId: selectedPlan.id,
         billingCycle,
+        safetyAcknowledged: hostingSafetyAcknowledged,
+        promoCode: billingCycle === 'monthly' ? hostingPromoCode.trim() : '',
         ...(billingCycle === 'monthly' ? {} : { accessEndsAt }),
       });
       if (!result.checkoutUrl) throw new Error('Stripe did not return a checkout link.');
@@ -513,6 +538,17 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
       }
       setFeedback('Your first event is ready to set up. Choose a hosting plan below to activate event creation.');
       hostingPlansRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    const eventLimit = planTierDetails.maxEvents;
+    if (
+      eventLimit !== null &&
+      activeHostedLeagues.length < eventLimit &&
+      activeHostedLeagues.length + 1 >= Math.ceil(eventLimit * 0.8) &&
+      !window.confirm(
+        `This event will bring you to ${activeHostedLeagues.length + 1} of ${eventLimit} active events on your ${activePlan?.name || planTierDetails.displayName} plan. Continue?`
+      )
+    ) {
       return;
     }
     setBusyAction('create-league');
@@ -781,20 +817,32 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
       {setupComplete && (
         <section className="rounded-2xl border border-white/10 bg-[#111821] p-5">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="font-display text-xl font-bold text-white">{planTierDetails.displayName} capacity</h2>
-            <span className="text-xs text-slate-400">Completed events are excluded from active-event limits.</span>
+            <h2 className="font-display text-xl font-bold text-white">{activePlan?.name || planTierDetails.displayName} capacity</h2>
+            <span className="text-xs text-slate-400">Warnings begin at 80% of a configured limit; completed events are excluded.</span>
           </div>
           <div className="mt-4 grid gap-3 sm:grid-cols-3">
-            {[
-              ['Active events', capacityDisplay(activeHostedLeagues.length, planTierDetails.maxEvents)],
-              ['Teams', capacityDisplay(activeHostedTeams.length, planTierDetails.maxTeams)],
-              ['Registered players', capacityDisplay(activeHostedPlayers.length, planTierDetails.maxPlayers)],
-            ].map(([label, value]) => (
-              <div key={label} className="rounded-xl border border-white/10 bg-[#090D12] p-3">
-                <span className="block text-xs text-slate-400">{label}</span>
-                <strong className="mt-1 block text-lg text-white">{value}</strong>
-              </div>
-            ))}
+            {capacityRows.map(({ label, count, limit }) => {
+              const atLimit = limit !== null && count >= limit;
+              const approaching = limit !== null && !atLimit && count / limit >= 0.8;
+              return (
+                <div
+                  key={label}
+                  role={atLimit || approaching ? 'status' : undefined}
+                  className={`rounded-xl border p-3 ${
+                    atLimit
+                      ? 'border-rose-400/40 bg-rose-400/10'
+                      : approaching
+                        ? 'border-amber-300/40 bg-amber-300/10'
+                        : 'border-white/10 bg-[#090D12]'
+                  }`}
+                >
+                  <span className="block text-xs text-slate-300">{label}</span>
+                  <strong className="mt-1 block text-lg text-white">{capacityDisplay(count, limit)}</strong>
+                  {atLimit && <p className="mt-1 text-xs font-semibold text-rose-200">Capacity reached. Increase your plan limit before adding more.</p>}
+                  {approaching && <p className="mt-1 text-xs font-semibold text-amber-100">You are approaching this plan limit.</p>}
+                </div>
+              );
+            })}
           </div>
         </section>
       )}
@@ -978,17 +1026,68 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
               Compare plans
             </button>
           </div>
-          <div className="mt-5 grid gap-4 md:grid-cols-[1fr_1fr_1fr_auto]">
+          <div className="mt-5 rounded-xl border border-amber-300/25 bg-amber-300/5 p-4">
+            <h3 className="text-sm font-bold text-white">Before organizer checkout</h3>
+            <p className="mt-2 text-sm leading-relaxed text-slate-300">
+              The league host and platform aren&apos;t responsible for injuries or accidents during games or pickup runs.
+              Play smart, stay safe, and look out for everyone on the pitch, court, or floor.
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                aria-pressed={hostingSafetyAcknowledged}
+                onClick={() => {
+                  setHostingSafetyAcknowledged(true);
+                  setHostingSafetyDeclined(false);
+                }}
+                className={`min-h-10 rounded-lg px-4 py-2 text-sm font-semibold ${
+                  hostingSafetyAcknowledged
+                    ? 'bg-emerald-400 text-slate-950'
+                    : 'border border-white/15 text-white hover:bg-white/5'
+                }`}
+              >
+                Yes, I understand
+              </button>
+              <button
+                type="button"
+                aria-pressed={hostingSafetyDeclined}
+                onClick={() => {
+                  setHostingSafetyAcknowledged(false);
+                  setHostingSafetyDeclined(true);
+                }}
+                className={`min-h-10 rounded-lg border px-4 py-2 text-sm font-semibold ${
+                  hostingSafetyDeclined
+                    ? 'border-rose-300/50 bg-rose-300/10 text-rose-100'
+                    : 'border-white/15 text-slate-300 hover:bg-white/5'
+                }`}
+              >
+                No, do not continue to payment
+              </button>
+            </div>
+            {hostingSafetyDeclined && (
+              <p role="status" className="mt-2 text-xs font-semibold text-rose-200">
+                Checkout is stopped. Select Yes only if you understand the notice.
+              </p>
+            )}
+            <p className="mt-2 text-xs text-slate-400">
+              Super-Admin may grant 1- or 4-month complimentary passes or monthly percentage discounts for a set number of months. Promo codes apply to monthly subscriptions only and cannot stack with an existing host discount.
+            </p>
+          </div>
+          <div className="mt-5 grid gap-4 md:grid-cols-[1fr_1fr_1fr_1fr_auto]">
             <label className="text-xs text-slate-400">
               Plan
               <select
                 value={selectedPlanId}
-                onChange={(event) => setSelectedPlanId(event.target.value as HostingPlan['id'])}
+                onChange={(event) => {
+                  const planId = event.target.value as HostingPlan['id'];
+                  setSelectedPlanId(planId);
+                  void trackPlanActivity('plan_selected', planId, billingCycle);
+                }}
                 className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white"
               >
                 {db.hostingPlans.filter((plan) => plan.active).map((plan) => (
                   <option key={plan.id} value={plan.id}>
-                    {HOSTING_PLAN_TIER_DETAILS[plan.id].displayName}
+                    {plan.name}
                   </option>
                 ))}
               </select>
@@ -997,7 +1096,11 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
               Billing
               <select
                 value={billingCycle}
-                onChange={(event) => setBillingCycle(event.target.value as typeof billingCycle)}
+                onChange={(event) => {
+                  const cycle = event.target.value as typeof billingCycle;
+                  setBillingCycle(cycle);
+                  if (selectedPlan) void trackPlanActivity('billing_cycle_changed', selectedPlan.id, cycle);
+                }}
                 className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white"
               >
                 <option value="monthly">Monthly</option>
@@ -1018,9 +1121,22 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                 />
               </label>
             )}
+            {billingCycle === 'monthly' && (
+              <label className="text-xs text-slate-400">
+                Lock In Promo / Code
+                <input
+                  value={hostingPromoCode}
+                  onChange={(event) => setHostingPromoCode(event.target.value.toUpperCase())}
+                  maxLength={32}
+                  autoComplete="off"
+                  placeholder="Enter Super-Admin code"
+                  className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 font-mono text-sm text-white placeholder:text-slate-500"
+                />
+              </label>
+            )}
             <button
               type="button"
-              disabled={busyAction === 'checkout' || !selectedPlan || planPrice(selectedPlan, billingCycle) === null}
+              disabled={busyAction === 'checkout' || !selectedPlan || planPrice(selectedPlan, billingCycle) === null || !hostingSafetyAcknowledged}
               onClick={() => void handleCheckout()}
               className="min-h-10 self-end rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50"
             >
@@ -1136,7 +1252,7 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                       <select value={layoutDraft} onChange={(event) => setLayoutDraft(event.target.value as HostingLayoutId)} className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#111821] px-3 text-sm text-white">
                         {(hasCustomizationFeature ? availableLayouts : []).map((layout) => <option key={layout.id} value={layout.id}>{layout.name}</option>)}
                       </select>
-                      <span className="mt-1 block">Your {planTierDetails.displayName} plan includes {planTierDetails.uiLayouts} layout options.</span>
+                      <span className="mt-1 block">Your {activePlan?.name || planTierDetails.displayName} plan includes {planTierDetails.uiLayouts} layout options.</span>
                     </label>
                     <div className="grid gap-3 sm:grid-cols-2">
                       {([

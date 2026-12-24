@@ -26,6 +26,7 @@ export interface BrandConfig {
   accentColor: string;
   bannerEnabled: boolean;
   bannerText: string;
+  whatAreWeCopy?: Record<string, string>;
 }
 
 export interface HostingPlan {
@@ -53,6 +54,34 @@ export interface HostingFeature {
   planIds: HostingPlan['id'][];
 }
 
+export interface HostingAddon {
+  id: string;
+  title: string;
+  description: string;
+  priceLabel: string;
+}
+
+export interface HostingPromoCode {
+  id: string;
+  code: string;
+  discountPercent: number;
+  monthsGranted: number;
+  active: boolean;
+  redeemedByUserIds: string[];
+  createdAt: string;
+  stripeCouponId?: string;
+}
+
+export interface HostingConversionEvent {
+  id: string;
+  type: 'plan_selected' | 'billing_cycle_changed' | 'checkout_started';
+  userId?: string;
+  anonymousId?: string;
+  planId?: HostingPlan['id'];
+  billingCycle?: HostingSubscription['billingCycle'];
+  createdAt: string;
+}
+
 export interface HostingSubscription {
   userId: string;
   planId: HostingPlan['id'];
@@ -64,6 +93,7 @@ export interface HostingSubscription {
   currentPeriodEnd?: string;
   expiresAt?: string;
   hostPerkIds?: string[];
+  hostingPromoCodeId?: string;
 }
 
 export type HostOrganizationType = 'school' | 'business' | 'personal';
@@ -110,6 +140,7 @@ export interface HostSetupProfile {
   gracePeriodEndsAt?: string;
   lastLoginAt?: string;
   lastActivityAt?: string;
+  hostingSafetyAcknowledgedAt?: string;
 }
 
 export interface HostPerk {
@@ -925,6 +956,9 @@ export interface LeagueDatabase {
   brand: BrandConfig;
   hostingPlans: HostingPlan[];
   hostingFeatures?: HostingFeature[];
+  hostingAddons?: HostingAddon[];
+  hostingPromoCodes?: HostingPromoCode[];
+  hostingConversionEvents?: HostingConversionEvent[];
   hostingSubscriptions: HostingSubscription[];
   hostProfiles: HostSetupProfile[];
   hostPerks: HostPerk[];

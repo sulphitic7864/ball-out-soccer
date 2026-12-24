@@ -199,6 +199,25 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
     skillFilter,
     searchQuery,
   ]);
+  const upcomingDirectoryMatches = useMemo(() => {
+    const today = new Date().toISOString().slice(0, 10);
+    const visiblePublicLeagueIds = new Set(
+      filteredLeagues
+        .filter((league) => league.visibility !== 'private')
+        .map((league) => league.id)
+    );
+    return db.matches
+      .filter(
+        (match) =>
+          visiblePublicLeagueIds.has(match.leagueId) &&
+          match.status === 'Scheduled' &&
+          match.scheduleAlertStatus !== 'Cancelled' &&
+          match.scheduledDate >= today
+      )
+      .sort((a, b) =>
+        `${a.scheduledDate} ${a.scheduledTime}`.localeCompare(`${b.scheduledDate} ${b.scheduledTime}`)
+      );
+  }, [db.matches, filteredLeagues]);
 
   const approvedPartners = db.partners.filter((p) => p.status === 'Approved');
 
@@ -212,6 +231,8 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
   );
 
   const resetFilters = () => {
+    setTypeFilter('All');
+    onSelectLeagueType('All');
     setRegistrationFilters([]);
     setDayFilter('All');
     setSkillFilter('All');
@@ -223,6 +244,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
   };
 
   const activeFilterCount =
+    Number(typeFilter !== 'All') +
     Number(registrationFilters.length > 0) +
     Number(dayFilter !== 'All') +
     Number(skillFilter !== 'All') +
@@ -641,7 +663,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
             <div
               className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-[#111821] p-1"
               role="group"
-              aria-label="Listing type"
+              aria-label="Competition format filter"
             >
               {(['All', 'League', 'Tournament', 'Pickup Runs', 'Events'] as const).map((tp) => (
                 <button
@@ -695,7 +717,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
                   <div className="space-y-4 p-4">
                     <label className="block">
                       <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                        Format
+                        Team format
                       </span>
                       <select
                         value={formatFilter}
@@ -807,6 +829,61 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
             </div>
           </div>
         </div>
+
+        <section className="rounded-2xl border border-sky-300/20 bg-sky-300/5 p-4 sm:p-5" aria-labelledby="players-master-schedule-title">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-sky-200">Players directory</p>
+              <h2 id="players-master-schedule-title" className="mt-1 font-display text-xl font-bold text-white">
+                Master schedule · upcoming public games
+              </h2>
+              <p className="mt-1 text-xs text-slate-300">
+                Browse scheduled games before opening a league. Sport, visibility, competition format, division, day, and search filters above apply.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onBrowseSchedule}
+              className="min-h-9 rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-white hover:bg-white/5"
+            >
+              Open full schedule
+            </button>
+          </div>
+          {upcomingDirectoryMatches.length > 0 ? (
+            <div className="mt-4 grid gap-2 md:grid-cols-2">
+              {upcomingDirectoryMatches.map((match) => {
+                const league = db.leagues.find((entry) => entry.id === match.leagueId);
+                if (!league) return null;
+                return (
+                  <article key={match.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#090D12]/80 p-3">
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-semibold text-sky-100">
+                        {league.name} · {league.sport || 'soccer'}
+                      </p>
+                      <h3 className="mt-1 truncate text-sm font-bold text-white">
+                        {match.homeTeamName} <span className="text-slate-500">vs</span> {match.awayTeamName}
+                      </h3>
+                      <p className="mt-1 text-xs text-slate-400">
+                        {match.scheduledDate} · {match.scheduledTime} · {league.locationName}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onOpenHub(league.id)}
+                      className="min-h-9 shrink-0 rounded-lg bg-sky-200 px-3 py-2 text-xs font-bold text-slate-950 hover:bg-sky-100"
+                    >
+                      View event
+                    </button>
+                  </article>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="mt-4 rounded-xl border border-white/10 bg-[#090D12]/70 p-4 text-sm text-slate-300">
+              No upcoming public games match the current filters. Clear filters or browse the full schedule.
+            </p>
+          )}
+        </section>
 
         {/* League & Tournament Cards */}
         {db.leagues.length === 0 ? (

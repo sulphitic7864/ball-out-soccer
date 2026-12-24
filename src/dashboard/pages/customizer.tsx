@@ -1,3 +1,4 @@
+import { useEffect, useState, type FormEvent } from 'react';
 import type {
   CompetitionStructure,
   League,
@@ -19,9 +20,49 @@ import type {
 } from '../../types.ts';
 
 import type { AdminDashboardPageScope } from '../useAdminDashboardState.tsx';
+import { DEFAULT_WHAT_ARE_WE_COPY } from '../../utils/whatAreWeCopy.ts';
 
 export function CustomizerPage({ scope }: { scope: AdminDashboardPageScope }) {
   const { Palette, Save, Trophy, brandAbout, brandBannerEnabled, brandBannerText, brandName, brandRules, brandTagline, brandWaiverDocumentName, brandWaiverDocumentUrl, busy, db, handleApplyColorSwatch, handleSaveBrand, handleWaiverDocumentUpload, setBrandAbout, setBrandBannerEnabled, setBrandBannerText, setBrandName, setBrandRules, setBrandTagline, setBrandWaiverDocumentName, setBrandWaiverDocumentUrl, setWaiverUploadStatus, waiverUploadStatus, waiverUploading } = scope;
+  const [whatAreWeCopy, setWhatAreWeCopy] = useState<Record<string, string>>({
+    ...DEFAULT_WHAT_ARE_WE_COPY,
+    ...db.brand.whatAreWeCopy,
+  });
+  const [savingWhatAreWeCopy, setSavingWhatAreWeCopy] = useState(false);
+  const [whatAreWeCopyStatus, setWhatAreWeCopyStatus] = useState('');
+  useEffect(() => {
+    setWhatAreWeCopy({ ...DEFAULT_WHAT_ARE_WE_COPY, ...db.brand.whatAreWeCopy });
+  }, [db.brand.whatAreWeCopy]);
+  const saveWhatAreWeCopy = async (event: FormEvent) => {
+    event.preventDefault();
+    setSavingWhatAreWeCopy(true);
+    setWhatAreWeCopyStatus('');
+    try {
+      const token = await scope.account.getToken();
+      if (!token) throw new Error('Sign in with the platform-owner account to edit What Are We copy.');
+      const response = await fetch('/api/brand', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ whatAreWeCopy }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not save What Are We copy.');
+      scope.onDatabaseUpdate(data as LeagueDatabase);
+      setWhatAreWeCopyStatus('What Are We copy published.');
+    } catch (error) {
+      setWhatAreWeCopyStatus(error instanceof Error ? error.message : 'Could not save What Are We copy.');
+    } finally {
+      setSavingWhatAreWeCopy(false);
+    }
+  };
+  const whatAreWeCopySections = Object.keys(DEFAULT_WHAT_ARE_WE_COPY).reduce<Record<string, string[]>>(
+    (sections, key) => {
+      const section = key.split('.')[0] || 'other';
+      sections[section] = [...(sections[section] || []), key];
+      return sections;
+    },
+    {}
+  );
   return (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <form onSubmit={handleSaveBrand} className="lg:col-span-7 rounded-2xl border border-white/10 bg-[#111821] p-6 space-y-4">
@@ -170,6 +211,53 @@ export function CustomizerPage({ scope }: { scope: AdminDashboardPageScope }) {
               ))}
             </div>
           </div>
+          <form
+            onSubmit={(event) => void saveWhatAreWeCopy(event)}
+            className="lg:col-span-12 space-y-5 rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6"
+          >
+            <div>
+              <h2 className="font-display text-2xl font-bold text-white">What Are We page copy</h2>
+              <p className="mt-1 max-w-4xl text-sm text-slate-400">
+                Edit every text field used on the What Are We overview. Changes are published through the Super-Admin CMS; field names identify the section and should not be changed.
+              </p>
+            </div>
+            <div className="space-y-3">
+              {Object.entries(whatAreWeCopySections).map(([section, keys]) => (
+                <details key={section} open={section === 'hero' || section === 'audience'} className="rounded-xl border border-white/10 bg-[#090D12] p-4">
+                  <summary className="cursor-pointer text-sm font-bold capitalize text-white">
+                    {section.replaceAll(/([A-Z])/g, ' $1')}
+                  </summary>
+                  <div className="mt-4 grid gap-3 md:grid-cols-2">
+                    {keys.map((key) => (
+                      <label key={key} className="block text-xs font-medium text-slate-300">
+                        {key.slice(section.length + 1).replaceAll('.', ' · ')}
+                        <textarea
+                          rows={whatAreWeCopy[key].length > 140 ? 3 : 1}
+                          maxLength={2000}
+                          value={whatAreWeCopy[key]}
+                          onChange={(inputEvent) =>
+                            setWhatAreWeCopy((current) => ({
+                              ...current,
+                              [key]: inputEvent.target.value,
+                            }))
+                          }
+                          className="mt-1.5 w-full resize-y rounded-lg border border-white/10 bg-[#111821] px-3 py-2 text-sm text-white"
+                        />
+                      </label>
+                    ))}
+                  </div>
+                </details>
+              ))}
+            </div>
+            {whatAreWeCopyStatus && <p role="status" className="text-sm text-slate-300">{whatAreWeCopyStatus}</p>}
+            <button
+              type="submit"
+              disabled={savingWhatAreWeCopy}
+              className="min-h-11 rounded-lg bg-emerald-500 px-5 py-2.5 text-sm font-bold text-slate-950 disabled:opacity-50"
+            >
+              {savingWhatAreWeCopy ? 'Publishing…' : 'Publish What Are We copy'}
+            </button>
+          </form>
         </div>
   );
 }

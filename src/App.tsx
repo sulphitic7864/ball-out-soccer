@@ -585,22 +585,27 @@ export default function App() {
       >
         {currentPath === '/what-are-we' && (
           <WhatAreWePage
+            db={db}
             onBrowseLeagues={() => navigateToLeagueType('All')}
             onHostSignUp={() => navigateToPage('/admin')}
             onStartOnCall={() => openRegistration('', 'on-call')}
+            onNavigateToPage={(path) => navigateToPage(path)}
           />
         )}
         {currentPath === '/' && (
           <WhatAreWePage
+            db={db}
             onBrowseLeagues={() => navigateToLeagueType('All')}
             onHostSignUp={() => navigateToPage('/admin')}
             onStartOnCall={() => openRegistration('', 'on-call')}
+            onNavigateToPage={(path) => navigateToPage(path)}
           />
         )}
         {currentPath === '/plans' && (
           <PlansPage
             plans={db.hostingPlans}
             hostingFeatures={db.hostingFeatures?.length ? db.hostingFeatures : undefined}
+            hostingAddons={db.hostingAddons}
             onHostSignUp={() => navigateToPage('/admin')}
           />
         )}

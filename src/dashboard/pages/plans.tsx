@@ -1,3 +1,4 @@
+import { useEffect, useState, type FormEvent } from 'react';
 import type {
   CompetitionStructure,
   League,
@@ -16,20 +17,117 @@ import type {
   TournamentEventFormat,
   Venue,
   HostingPlan,
+  HostingAddon,
+  HostingFeature,
 } from '../../types.ts';
+import { DEFAULT_HOSTING_ADDONS } from '../../utils/hostingPlanTiers.ts';
 
 import type { AdminDashboardPageScope } from '../useAdminDashboardState.tsx';
 
 export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
   const {
-    handleSaveHostingPlans,
+    account,
+    db,
+    onDatabaseUpdate,
+    setStatusMsg,
     hostingPlansDraft,
     hostingFeaturesDraft,
-    savingHostingPlans,
     updateHostingPlan,
-    updateHostingFeature,
   } = scope;
+  const [featureDrafts, setFeatureDrafts] = useState<HostingFeature[]>(hostingFeaturesDraft);
+  const [addonDrafts, setAddonDrafts] = useState<HostingAddon[]>(
+    db.hostingAddons?.length ? db.hostingAddons : DEFAULT_HOSTING_ADDONS
+  );
+  const [savingCatalog, setSavingCatalog] = useState(false);
+  const [promoCodeDraft, setPromoCodeDraft] = useState('');
+  const [promoDiscountDraft, setPromoDiscountDraft] = useState(10);
+  const [promoMonthsDraft, setPromoMonthsDraft] = useState(1);
+  const [promoBusy, setPromoBusy] = useState(false);
+  const [promoStatus, setPromoStatus] = useState('');
+  useEffect(() => {
+    setFeatureDrafts(hostingFeaturesDraft);
+    setAddonDrafts(db.hostingAddons?.length ? db.hostingAddons : DEFAULT_HOSTING_ADDONS);
+  }, [db.hostingAddons, hostingFeaturesDraft]);
+
+  const saveCatalog = async () => {
+    setSavingCatalog(true);
+    setStatusMsg('');
+    try {
+      const token = await account.getToken();
+      if (!token) throw new Error('Sign in with the platform-owner account to save organizer plans.');
+      const response = await fetch('/api/admin/hosting-plans', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          plans: hostingPlansDraft,
+          features: featureDrafts,
+          addons: addonDrafts,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not save organizer plans.');
+      onDatabaseUpdate(data);
+      setStatusMsg('Organizer plans, feature matrix, and add-ons saved.');
+    } catch (error) {
+      setStatusMsg(error instanceof Error ? error.message : 'Could not save organizer plans.');
+    } finally {
+      setSavingCatalog(false);
+    }
+  };
+
+  const createPromo = async (event: FormEvent) => {
+    event.preventDefault();
+    setPromoBusy(true);
+    setPromoStatus('');
+    try {
+      const token = await account.getToken();
+      if (!token) throw new Error('Sign in with the platform-owner account to issue promo codes.');
+      const response = await fetch('/api/admin/hosting-promos', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          code: promoCodeDraft,
+          discountPercent: promoDiscountDraft,
+          monthsGranted: promoMonthsDraft,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not create the organizer promo code.');
+      onDatabaseUpdate(data);
+      setPromoCodeDraft('');
+      setPromoStatus('Organizer promo code issued.');
+    } catch (error) {
+      setPromoStatus(error instanceof Error ? error.message : 'Could not create the organizer promo code.');
+    } finally {
+      setPromoBusy(false);
+    }
+  };
+
+  const togglePromo = async (promoId: string, active: boolean) => {
+    setPromoBusy(true);
+    setPromoStatus('');
+    try {
+      const token = await account.getToken();
+      if (!token) throw new Error('Sign in with the platform-owner account to manage promo codes.');
+      const response = await fetch(`/api/admin/hosting-promos/${promoId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ active }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not update the organizer promo code.');
+      onDatabaseUpdate(data);
+    } catch (error) {
+      setPromoStatus(error instanceof Error ? error.message : 'Could not update the organizer promo code.');
+    } finally {
+      setPromoBusy(false);
+    }
+  };
   return (
+    <div className="space-y-6">
         <section className="space-y-5 rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
     <div>
             <h2 className="font-display text-2xl font-bold text-white">Organizer Plans &amp; Pricing</h2>
@@ -152,7 +250,7 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
               </article>
             ))}
           </div>
-          {hostingFeaturesDraft.length > 0 && (
+          {featureDrafts.length > 0 && (
             <div className="overflow-x-auto rounded-xl border border-white/10">
               <table className="w-full min-w-[700px] text-left text-sm">
                 <thead className="bg-[#090D12] text-slate-300">
@@ -164,18 +262,56 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/5">
-                  {hostingFeaturesDraft.map((feature) => (
+                  {featureDrafts.map((feature) => (
                     <tr key={feature.id}>
-                      <td className="px-4 py-3">
-                        <strong className="block text-white">{feature.title}</strong>
-                        <span className="mt-1 block text-xs text-slate-400">{feature.description}</span>
+                      <td className="min-w-64 space-y-2 px-4 py-3">
+                        <input
+                          value={feature.title}
+                          maxLength={120}
+                          aria-label={`${feature.id} feature title`}
+                          onChange={(event) =>
+                            setFeatureDrafts((current) =>
+                              current.map((entry) =>
+                                entry.id === feature.id ? { ...entry, title: event.target.value } : entry
+                              )
+                            )
+                          }
+                          className="w-full rounded-lg border border-white/10 bg-[#111821] px-2 py-1.5 text-xs font-semibold text-white"
+                        />
+                        <textarea
+                          value={feature.description}
+                          maxLength={500}
+                          rows={2}
+                          aria-label={`${feature.id} feature description`}
+                          onChange={(event) =>
+                            setFeatureDrafts((current) =>
+                              current.map((entry) =>
+                                entry.id === feature.id ? { ...entry, description: event.target.value } : entry
+                              )
+                            )
+                          }
+                          className="w-full resize-y rounded-lg border border-white/10 bg-[#111821] px-2 py-1.5 text-xs text-slate-300"
+                        />
                       </td>
                       {hostingPlansDraft.map((plan) => (
                         <td key={plan.id} className="px-4 py-3 text-center">
                           <input
                             type="checkbox"
                             checked={feature.planIds.includes(plan.id)}
-                            onChange={(event) => updateHostingFeature(feature.id, plan.id, event.target.checked)}
+                            onChange={(event) =>
+                              setFeatureDrafts((current) =>
+                                current.map((entry) =>
+                                  entry.id === feature.id
+                                    ? {
+                                        ...entry,
+                                        planIds: event.target.checked
+                                          ? Array.from(new Set([...entry.planIds, plan.id]))
+                                          : entry.planIds.filter((id) => id !== plan.id),
+                                      }
+                                    : entry
+                                )
+                              )
+                            }
                             className="h-4 w-4 accent-emerald-500"
                             aria-label={`${feature.title} included in ${plan.name}`}
                           />
@@ -187,14 +323,189 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
               </table>
             </div>
           )}
+          <section className="space-y-4 rounded-xl border border-white/10 bg-[#090D12] p-4">
+            <div>
+              <h3 className="font-display text-lg font-bold text-white">Optional add-ons</h3>
+              <p className="mt-1 text-xs text-slate-400">Edit the public title, description, and price/quote label.</p>
+            </div>
+            <div className="grid gap-3 md:grid-cols-2">
+              {addonDrafts.map((addon) => (
+                <article key={addon.id} className="space-y-2 rounded-lg border border-white/10 bg-[#111821] p-3">
+                  <label className="block text-xs text-slate-400">
+                    Add-on title
+                    <input
+                      value={addon.title}
+                      maxLength={100}
+                      onChange={(event) =>
+                        setAddonDrafts((current) =>
+                          current.map((entry) => entry.id === addon.id ? { ...entry, title: event.target.value } : entry)
+                        )
+                      }
+                      className="mt-1 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 py-2 text-sm text-white"
+                    />
+                  </label>
+                  <label className="block text-xs text-slate-400">
+                    Add-on description
+                    <textarea
+                      value={addon.description}
+                      maxLength={300}
+                      rows={2}
+                      onChange={(event) =>
+                        setAddonDrafts((current) =>
+                          current.map((entry) => entry.id === addon.id ? { ...entry, description: event.target.value } : entry)
+                        )
+                      }
+                      className="mt-1 w-full resize-y rounded-lg border border-white/10 bg-[#090D12] px-3 py-2 text-sm text-white"
+                    />
+                  </label>
+                  <label className="block text-xs text-slate-400">
+                    Price or quote label
+                    <input
+                      value={addon.priceLabel}
+                      maxLength={80}
+                      onChange={(event) =>
+                        setAddonDrafts((current) =>
+                          current.map((entry) => entry.id === addon.id ? { ...entry, priceLabel: event.target.value } : entry)
+                        )
+                      }
+                      className="mt-1 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 py-2 text-sm text-white"
+                    />
+                  </label>
+                </article>
+              ))}
+            </div>
+          </section>
           <button
             type="button"
-            disabled={savingHostingPlans}
-            onClick={() => void handleSaveHostingPlans()}
+            disabled={savingCatalog}
+            onClick={() => void saveCatalog()}
             className="min-h-11 rounded-lg bg-emerald-500 px-5 py-2.5 text-sm font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
           >
-            {savingHostingPlans ? 'Saving…' : 'Save organizer plans'}
+            {savingCatalog ? 'Saving…' : 'Save plan catalog'}
           </button>
         </section>
+        <section className="space-y-4 rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
+          <div>
+            <h2 className="font-display text-2xl font-bold text-white">Organizer promo codes</h2>
+            <p className="mt-1 text-sm text-slate-400">
+              Codes apply to monthly subscriptions only, are redeemable once per host, and cannot stack with an existing host discount.
+            </p>
+          </div>
+          <form onSubmit={(event) => void createPromo(event)} className="grid gap-3 md:grid-cols-[1fr_10rem_10rem_auto]">
+            <label className="text-xs text-slate-400">
+              Promo code
+              <input
+                required
+                minLength={3}
+                maxLength={32}
+                pattern="[A-Za-z0-9_-]{3,32}"
+                value={promoCodeDraft}
+                onChange={(event) => setPromoCodeDraft(event.target.value.toUpperCase())}
+                className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 font-mono text-sm text-white"
+              />
+            </label>
+            <label className="text-xs text-slate-400">
+              Discount %
+              <input
+                type="number"
+                min="1"
+                max="100"
+                value={promoDiscountDraft}
+                onChange={(event) => setPromoDiscountDraft(Number(event.target.value))}
+                className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white"
+              />
+            </label>
+            <label className="text-xs text-slate-400">
+              Months
+              <input
+                type="number"
+                min="1"
+                max="24"
+                value={promoMonthsDraft}
+                onChange={(event) => setPromoMonthsDraft(Number(event.target.value))}
+                className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white"
+              />
+            </label>
+            <button type="submit" disabled={promoBusy} className="min-h-10 self-end rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50">
+              Issue code
+            </button>
+          </form>
+          {promoStatus && <p role="status" className="text-xs text-slate-300">{promoStatus}</p>}
+          <div className="divide-y divide-white/10">
+            {(db.hostingPromoCodes || []).map((promo) => (
+              <div key={promo.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
+                <div>
+                  <strong className="font-mono text-emerald-200">{promo.code}</strong>
+                  <span className="ml-2 text-xs text-slate-400">
+                    {promo.discountPercent}% for {promo.monthsGranted} months · {promo.redeemedByUserIds.length} redeemed
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={promoBusy}
+                  onClick={() => void togglePromo(promo.id, !promo.active)}
+                  className={`min-h-9 rounded-lg border px-3 py-1 text-xs font-semibold ${
+                    promo.active ? 'border-emerald-400/30 text-emerald-200' : 'border-white/15 text-slate-300'
+                  }`}
+                >
+                  {promo.active ? 'Active · pause' : 'Paused · activate'}
+                </button>
+              </div>
+            ))}
+            {(db.hostingPromoCodes || []).length === 0 && (
+              <p className="py-3 text-xs text-slate-400">No organizer promo codes have been issued.</p>
+            )}
+          </div>
+        </section>
+        <section className="space-y-4 rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
+          <div>
+            <h2 className="font-display text-2xl font-bold text-white">Hosting conversion activity</h2>
+            <p className="mt-1 text-sm text-slate-400">Internal plan-interest events; visitors are grouped by a session-only ID.</p>
+          </div>
+          {(() => {
+            const events = (db.hostingConversionEvents || []).slice().sort(
+              (a, b) => b.createdAt.localeCompare(a.createdAt)
+            );
+            const count = (type: string) => events.filter((event) => event.type === type).length;
+            return (
+              <>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  {[
+                    ['Plan selected', count('plan_selected')],
+                    ['Billing toggles', count('billing_cycle_changed')],
+                    ['Checkout starts', count('checkout_started')],
+                  ].map(([label, value]) => (
+                    <div key={label} className="rounded-lg border border-white/10 bg-[#090D12] p-3">
+                      <span className="block text-xs text-slate-400">{label}</span>
+                      <strong className="mt-1 block text-xl text-white">{value}</strong>
+                    </div>
+                  ))}
+                </div>
+                <div className="overflow-x-auto rounded-xl border border-white/10">
+                  <table className="w-full min-w-[600px] text-left text-xs">
+                    <thead className="bg-[#090D12] text-slate-300">
+                      <tr><th className="px-3 py-2">When</th><th className="px-3 py-2">Activity</th><th className="px-3 py-2">Plan</th><th className="px-3 py-2">Billing</th><th className="px-3 py-2">Visitor</th></tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/5">
+                      {events.slice(0, 25).map((event) => (
+                        <tr key={event.id}>
+                          <td className="px-3 py-2 text-slate-400">{new Date(event.createdAt).toLocaleString()}</td>
+                          <td className="px-3 py-2 text-white">{event.type.replaceAll('_', ' ')}</td>
+                          <td className="px-3 py-2 text-slate-300">{hostingPlansDraft.find((plan) => plan.id === event.planId)?.name || '—'}</td>
+                          <td className="px-3 py-2 text-slate-300">{event.billingCycle || '—'}</td>
+                          <td className="px-3 py-2 text-slate-400">{event.userId ? 'Host account' : 'Anonymous session'}</td>
+                        </tr>
+                      ))}
+                      {events.length === 0 && (
+                        <tr><td colSpan={5} className="px-3 py-5 text-center text-slate-400">No plan activity recorded yet.</td></tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            );
+          })()}
+        </section>
+    </div>
   );
 }

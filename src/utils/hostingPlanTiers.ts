@@ -1,4 +1,4 @@
-import type { HostingLayoutId, HostingPlan } from '../types.ts';
+import type { HostingAddon, HostingLayoutId, HostingPlan } from '../types.ts';
 import type { HostingFeature } from '../types.ts';
 
 export const HOSTING_LAYOUTS: { id: HostingLayoutId; name: string }[] = [
@@ -140,4 +140,11 @@ export const DEFAULT_HOSTING_FEATURES: HostingFeature[] = [
   { id: 'customization', title: 'Customization studio', description: 'Colors, layouts, branding, and sponsor slots.', planIds: ['league', 'club'] },
   { id: 'custom-slug', title: 'Custom event URL slug', description: 'Use a branded event address such as /o/your-league.', planIds: ['club'] },
   { id: 'open-network-sub', title: 'Open Network substitutes', description: 'Allow verified cross-league substitute requests.', planIds: ['league', 'club'] },
+];
+
+export const DEFAULT_HOSTING_ADDONS: HostingAddon[] = [
+  { id: 'sport-gear', title: 'Sport-specific gear', description: 'Physical gear bundles for hosts and teams.', priceLabel: 'Request a quote' },
+  { id: 'custom-url', title: 'Custom URL slug', description: 'A branded event address on eligible plans.', priceLabel: 'Request a quote' },
+  { id: 'sponsor-slots', title: 'Sponsor slots', description: 'Additional sponsor placements for host events.', priceLabel: 'Request a quote' },
+  { id: 'stat-cards', title: 'Player stat cards', description: 'Shareable, FC-style player performance cards.', priceLabel: 'Request a quote' },
 ];

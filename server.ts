@@ -22,6 +22,9 @@ import type {
   HostPerk,
   HostSetupProfile,
   HostingSubscription,
+  HostingAddon,
+  HostingPromoCode,
+  HostingConversionEvent,
   Match,
   MatchEvent,
   MatchScoreProposal,
@@ -55,7 +58,8 @@ import {
   MATCH_OF_NIGHT_HYPE_THRESHOLD,
 } from './src/utils/leagueHelpers.ts';
 import { HOSTING_LAYOUTS, HOSTING_PLAN_TIER_DETAILS } from './src/utils/hostingPlanTiers.ts';
-import { DEFAULT_HOSTING_FEATURES, DEFAULT_HOSTING_PLANS } from './src/utils/hostingPlanTiers.ts';
+import { DEFAULT_HOSTING_ADDONS, DEFAULT_HOSTING_FEATURES, DEFAULT_HOSTING_PLANS } from './src/utils/hostingPlanTiers.ts';
+import { DEFAULT_WHAT_ARE_WE_COPY } from './src/utils/whatAreWeCopy.ts';
 
 dotenv.config({ path: '.env.local' });
 dotenv.config();
@@ -248,6 +252,7 @@ function createEmptyDatabase(): LeagueDatabase {
     accentColor: '#F59E0B',
     bannerEnabled: true,
     bannerText: 'Your next season starts here — find a league, bring your team, and get ready to play.',
+    whatAreWeCopy: DEFAULT_WHAT_ARE_WE_COPY,
 
   };
 
@@ -301,6 +306,9 @@ function createEmptyDatabase(): LeagueDatabase {
     brand,
     hostingPlans: createDefaultHostingPlans(),
     hostingFeatures: createDefaultHostingFeatures(),
+    hostingAddons: DEFAULT_HOSTING_ADDONS,
+    hostingPromoCodes: [],
+    hostingConversionEvents: [],
     hostingSubscriptions: [],
     hostProfiles: [],
     hostPerks: [],
@@ -334,7 +342,7 @@ function createEmptyDatabase(): LeagueDatabase {
     pressConferences,
     matchReactions,
     teamAchievements,
-    schemaVersion: 4,
+    schemaVersion: 5,
     communityRetentionDays: 0,
     communityPostingMode: 'everyone',
   };
@@ -382,6 +390,7 @@ function normalizeLeagueDatabase(state: LeagueDatabase): LeagueDatabase {
     club: 'Club',
   };
   const hasLegacyUnpricedDefaults =
+    (state.schemaVersion || 0) < 5 &&
     savedPlans.length === 3 &&
     savedPlans.every(
       (plan) =>
@@ -399,9 +408,12 @@ function normalizeLeagueDatabase(state: LeagueDatabase): LeagueDatabase {
           return {
             ...plan,
             name: plan.name === legacyPlanNames[plan.id] ? defaults.name : plan.name,
-            monthlyPriceCad: plan.monthlyPriceCad ?? defaults.monthlyPriceCad,
-            perSeasonPriceCad: plan.perSeasonPriceCad ?? defaults.perSeasonPriceCad,
-            perEventPriceCad: plan.perEventPriceCad ?? defaults.perEventPriceCad,
+            monthlyPriceCad:
+              plan.monthlyPriceCad === undefined ? defaults.monthlyPriceCad : plan.monthlyPriceCad,
+            perSeasonPriceCad:
+              plan.perSeasonPriceCad === undefined ? defaults.perSeasonPriceCad : plan.perSeasonPriceCad,
+            perEventPriceCad:
+              plan.perEventPriceCad === undefined ? defaults.perEventPriceCad : plan.perEventPriceCad,
             featureIds: Array.isArray(plan.featureIds) ? plan.featureIds : defaults.featureIds,
             maxEvents: plan.maxEvents ?? defaults.maxEvents,
             maxTeams: plan.maxTeams ?? defaults.maxTeams,
@@ -414,6 +426,23 @@ function normalizeLeagueDatabase(state: LeagueDatabase): LeagueDatabase {
   if (!Array.isArray(state.hostingFeatures) || state.hostingFeatures.length === 0) {
     state.hostingFeatures = createDefaultHostingFeatures();
   }
+  const savedWhatAreWeCopy = state.brand.whatAreWeCopy || {};
+  state.brand.whatAreWeCopy = Object.fromEntries(
+    Object.entries(DEFAULT_WHAT_ARE_WE_COPY).map(([key, fallback]) => [
+      key,
+      typeof savedWhatAreWeCopy[key] === 'string' ? savedWhatAreWeCopy[key] : fallback,
+    ])
+  );
+  state.hostingAddons = Array.isArray(state.hostingAddons) ? state.hostingAddons : DEFAULT_HOSTING_ADDONS;
+  state.hostingPromoCodes = Array.isArray(state.hostingPromoCodes)
+    ? state.hostingPromoCodes.map((promo) => ({
+        ...promo,
+        redeemedByUserIds: Array.isArray(promo.redeemedByUserIds) ? promo.redeemedByUserIds : [],
+      }))
+    : [];
+  state.hostingConversionEvents = Array.isArray(state.hostingConversionEvents)
+    ? state.hostingConversionEvents
+    : [];
   state.hostingSubscriptions = Array.isArray(state.hostingSubscriptions)
     ? state.hostingSubscriptions
     : [];
@@ -831,6 +860,8 @@ function scopeLeagueDatabase(
     doneDeals: source.doneDeals.filter((entry) => visibleLeagueIds.has(entry.leagueId)),
     staff: [],
     promoCodes: [],
+    hostingPromoCodes: [],
+    hostingConversionEvents: [],
     waitlist: source.waitlist
       .filter((entry) => visibleLeagueIds.has(entry.leagueId))
       .map((entry) =>
@@ -3883,6 +3914,15 @@ export async function createApp() {
             pending.billingCycle === 'monthly'
               ? currentPeriodEnd
               : metadata.expiresAt || pending.expiresAt;
+          if (pending.hostingPromoCodeId) {
+            const hostingPromo = db.hostingPromoCodes?.find(
+              (promo) => promo.id === pending.hostingPromoCodeId
+            );
+            if (!hostingPromo) throw new Error('Organizer checkout promo code no longer exists.');
+            if (!hostingPromo.redeemedByUserIds.includes(pending.userId)) {
+              hostingPromo.redeemedByUserIds.push(pending.userId);
+            }
+          }
           const discountStartedAt = new Date().toISOString();
           for (const perkId of pending.hostPerkIds || []) {
             const perk = db.hostPerks.find(
@@ -5620,6 +5660,7 @@ export async function createApp() {
 
     const plans = req.body?.plans;
     const features = req.body?.features;
+    const addons = req.body?.addons;
     if (!Array.isArray(plans) || plans.length !== 3) {
       return res.status(400).json({ error: 'Submit all three organizer plans.' });
     }
@@ -5717,8 +5758,150 @@ export async function createApp() {
       }
       db.hostingFeatures = normalizedFeatures;
     }
+    if (addons !== undefined) {
+      if (!Array.isArray(addons) || addons.length !== DEFAULT_HOSTING_ADDONS.length) {
+        return res.status(400).json({ error: 'Submit all organizer add-ons.' });
+      }
+      const expectedAddonIds = new Set(DEFAULT_HOSTING_ADDONS.map((addon) => addon.id));
+      const normalizedAddons: HostingAddon[] = [];
+      for (const addon of addons) {
+        if (
+          !addon ||
+          typeof addon !== 'object' ||
+          typeof addon.id !== 'string' ||
+          !expectedAddonIds.delete(addon.id) ||
+          typeof addon.title !== 'string' ||
+          !addon.title.trim() ||
+          addon.title.trim().length > 100 ||
+          typeof addon.description !== 'string' ||
+          !addon.description.trim() ||
+          addon.description.trim().length > 300 ||
+          typeof addon.priceLabel !== 'string' ||
+          !addon.priceLabel.trim() ||
+          addon.priceLabel.trim().length > 80
+        ) {
+          return res.status(400).json({ error: 'One or more organizer add-on fields are invalid.' });
+        }
+        normalizedAddons.push({
+          id: addon.id,
+          title: addon.title.trim(),
+          description: addon.description.trim(),
+          priceLabel: addon.priceLabel.trim(),
+        });
+      }
+      if (expectedAddonIds.size > 0) {
+        return res.status(400).json({ error: 'Submit each organizer add-on exactly once.' });
+      }
+      db.hostingAddons = normalizedAddons;
+    }
     db.hostingPlans = normalizedPlans;
+    db.schemaVersion = Math.max(db.schemaVersion || 0, 5);
+    saveDatabase(db);
     res.json(db);
+  });
+
+  app.post('/api/admin/hosting-promos', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Only the platform owner can issue organizer promo codes.' });
+    }
+    const code = typeof req.body?.code === 'string' ? req.body.code.trim().toUpperCase() : '';
+    const discountPercent = Number(req.body?.discountPercent);
+    const monthsGranted = Number(req.body?.monthsGranted);
+    if (!/^[A-Z0-9_-]{3,32}$/.test(code)) {
+      return res.status(400).json({ error: 'Promo codes must be 3–32 letters, numbers, dashes, or underscores.' });
+    }
+    if (!Number.isInteger(discountPercent) || discountPercent < 1 || discountPercent > 100) {
+      return res.status(400).json({ error: 'Choose a discount from 1% to 100%.' });
+    }
+    if (!Number.isInteger(monthsGranted) || monthsGranted < 1 || monthsGranted > 24) {
+      return res.status(400).json({ error: 'Choose a discount duration from 1 to 24 months.' });
+    }
+    db.hostingPromoCodes = db.hostingPromoCodes || [];
+    if (db.hostingPromoCodes.some((promo) => promo.code === code)) {
+      return res.status(409).json({ error: 'That organizer promo code already exists.' });
+    }
+    const promo: HostingPromoCode = {
+      id: uid('hosting_promo'),
+      code,
+      discountPercent,
+      monthsGranted,
+      active: true,
+      redeemedByUserIds: [],
+      createdAt: new Date().toISOString(),
+    };
+    db.hostingPromoCodes.push(promo);
+    saveDatabase(db);
+    return res.json(db);
+  });
+
+  app.patch('/api/admin/hosting-promos/:id', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Only the platform owner can manage organizer promo codes.' });
+    }
+    const promo = db.hostingPromoCodes?.find((entry) => entry.id === req.params.id);
+    if (!promo) return res.status(404).json({ error: 'Organizer promo code not found.' });
+    if (typeof req.body?.active !== 'boolean') {
+      return res.status(400).json({ error: 'Choose whether the organizer promo code is active or paused.' });
+    }
+    promo.active = req.body.active;
+    saveDatabase(db);
+    return res.json(db);
+  });
+
+  app.delete('/api/admin/hosting-promos/:id', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Only the platform owner can delete organizer promo codes.' });
+    }
+    const promoIndex = db.hostingPromoCodes?.findIndex((entry) => entry.id === req.params.id) ?? -1;
+    if (promoIndex < 0) return res.status(404).json({ error: 'Organizer promo code not found.' });
+    if (
+      db.hostingSubscriptions.some(
+        (subscription) =>
+          subscription.hostingPromoCodeId === req.params.id && subscription.status === 'pending'
+      )
+    ) {
+      return res.status(409).json({
+        error: 'This code is attached to an open checkout. Pause it instead of deleting it until checkout completes.',
+      });
+    }
+    db.hostingPromoCodes?.splice(promoIndex, 1);
+    saveDatabase(db);
+    return res.json(db);
+  });
+
+  app.post('/api/hosting/analytics', async (req, res) => {
+    const identity = await optionalIdentity(req);
+    const hostIdentity = identity?.role === 'host-admin' ? identity : undefined;
+    const { type, planId, billingCycle, anonymousId } = req.body || {};
+    if (
+      !['plan_selected', 'billing_cycle_changed'].includes(type) ||
+      !['starter', 'league', 'club'].includes(planId) ||
+      (billingCycle !== undefined && !['monthly', 'season', 'event'].includes(billingCycle)) ||
+      (!hostIdentity && (typeof anonymousId !== 'string' || !/^[a-f0-9-]{16,64}$/i.test(anonymousId)))
+    ) {
+      return res.status(400).json({ error: 'Invalid organizer plan activity.' });
+    }
+    db.hostingConversionEvents = db.hostingConversionEvents || [];
+    const event: HostingConversionEvent = {
+      id: uid('hosting_analytics'),
+      type,
+      ...(hostIdentity ? { userId: hostIdentity.userId } : { anonymousId }),
+      planId,
+      billingCycle,
+      createdAt: new Date().toISOString(),
+    };
+    db.hostingConversionEvents.push(event);
+    if (db.hostingConversionEvents.length > 5000) {
+      db.hostingConversionEvents.splice(0, db.hostingConversionEvents.length - 5000);
+    }
+    saveDatabase(db);
+    return res.json({ recorded: true });
   });
 
   app.post('/api/hosting/checkout', async (req, res) => {
@@ -5727,6 +5910,16 @@ export async function createApp() {
     if (identity.role !== 'host-admin') {
       return res.status(403).json({ error: 'Only organizer accounts can purchase hosting plans.' });
     }
+    if (req.body?.safetyAcknowledged !== true) {
+      return res.status(400).json({ error: 'Acknowledge the safe-play notice before opening checkout.' });
+    }
+    const hostProfile = db.hostProfiles.find((profile) => profile.userId === identity.userId);
+    if (hostProfile?.status === 'paused') {
+      return res.status(403).json({ error: 'Hosting checkout is unavailable while your organizer account is paused.' });
+    }
+    if (!hostProfile?.setupCompletedAt) {
+      return res.status(409).json({ error: 'Complete your one-time host setup before purchasing a plan.' });
+    }
 
     const plan = db.hostingPlans.find(
       (entry) => entry.id === req.body?.planId && entry.active
@@ -5734,6 +5927,34 @@ export async function createApp() {
     const billingCycle = req.body?.billingCycle as HostingSubscription['billingCycle'] | undefined;
     if (!plan || !billingCycle || !['monthly', 'season', 'event'].includes(billingCycle)) {
       return res.status(400).json({ error: 'Choose an available organizer plan and billing cycle.' });
+    }
+    const submittedPromoCode =
+      typeof req.body?.promoCode === 'string' ? req.body.promoCode.trim().toUpperCase() : '';
+    let hostingPromo: HostingPromoCode | undefined;
+    if (submittedPromoCode) {
+      if (billingCycle !== 'monthly') {
+        return res.status(409).json({ error: 'Organizer promo codes apply to monthly subscriptions only.' });
+      }
+      hostingPromo = db.hostingPromoCodes?.find(
+        (promo) => promo.active && promo.code === submittedPromoCode
+      );
+      if (!hostingPromo) return res.status(404).json({ error: 'That organizer promo code is not active.' });
+      if (hostingPromo.redeemedByUserIds.includes(identity.userId)) {
+        return res.status(409).json({ error: 'This organizer promo code has already been used on your account.' });
+      }
+      const hasAssignedDiscount = db.hostPerks.some(
+        (perk) =>
+          perk.userId === identity.userId &&
+          perk.type === 'discount' &&
+          !perk.revokedAt &&
+          (!perk.startsAt || Date.parse(perk.startsAt) <= Date.now()) &&
+          (!perk.expiresAt || Date.parse(perk.expiresAt) > Date.now())
+      );
+      if (hasAssignedDiscount) {
+        return res.status(409).json({
+          error: 'Organizer promo codes cannot be combined with an existing Super-Admin discount.',
+        });
+      }
     }
     const price =
       billingCycle === 'monthly'
@@ -5782,6 +6003,26 @@ export async function createApp() {
 
     const paymentClient = requireStripe(res);
     if (!paymentClient) return;
+    if (hostingPromo) {
+      const pendingPromoCheckout = db.hostingSubscriptions.find(
+        (subscription) =>
+          subscription.userId === identity.userId &&
+          subscription.hostingPromoCodeId === hostingPromo?.id &&
+          subscription.status === 'pending' &&
+          subscription.stripeCheckoutSessionId
+      );
+      if (pendingPromoCheckout?.stripeCheckoutSessionId) {
+        const priorSession = await paymentClient.checkout.sessions.retrieve(
+          pendingPromoCheckout.stripeCheckoutSessionId
+        );
+        if (priorSession.status === 'open' && priorSession.url) {
+          return res.json({ checkoutUrl: priorSession.url });
+        }
+        if (priorSession.status === 'complete') {
+          return res.status(409).json({ error: 'Your payment is processing. Refresh the organizer portal shortly.' });
+        }
+      }
+    }
     const pending = db.hostingSubscriptions.find(
       (subscription) =>
         subscription.userId === identity.userId &&
@@ -5789,6 +6030,7 @@ export async function createApp() {
         subscription.billingCycle === billingCycle &&
         subscription.status === 'pending' &&
         subscription.expiresAt === expiresAt &&
+        subscription.hostingPromoCodeId === hostingPromo?.id &&
         subscription.stripeCheckoutSessionId
     );
     if (pending?.stripeCheckoutSessionId) {
@@ -5804,7 +6046,7 @@ export async function createApp() {
     }
 
     try {
-      const discountPerks = billingCycle === 'monthly' ? db.hostPerks.filter(
+      const discountPerks = !hostingPromo && billingCycle === 'monthly' ? db.hostPerks.filter(
         (perk) =>
           perk.userId === identity.userId &&
           perk.type === 'discount' &&
@@ -5826,12 +6068,25 @@ export async function createApp() {
         }
         couponDiscounts.push({ coupon: perk.stripeCouponId });
       }
+      if (hostingPromo) {
+        if (!hostingPromo.stripeCouponId) {
+          const coupon = await paymentClient.coupons.create({
+            percent_off: hostingPromo.discountPercent,
+            duration: 'repeating',
+            duration_in_months: hostingPromo.monthsGranted,
+            name: `Organizer promo ${hostingPromo.code}`,
+          });
+          hostingPromo.stripeCouponId = coupon.id;
+        }
+        couponDiscounts.push({ coupon: hostingPromo.stripeCouponId });
+      }
       const metadata = {
         purpose: 'hosting_subscription',
         userId: identity.userId,
         planId: plan.id,
         billingCycle,
         expiresAt: expiresAt || '',
+        hostingPromoCodeId: hostingPromo?.id || '',
       };
       const checkout = await paymentClient.checkout.sessions.create({
         mode: billingCycle === 'monthly' ? 'subscription' : 'payment',
@@ -5873,7 +6128,22 @@ export async function createApp() {
         stripeCheckoutSessionId: checkout.id,
         expiresAt,
         hostPerkIds: discountPerks.map((perk) => perk.id),
+        hostingPromoCodeId: hostingPromo?.id,
       });
+      hostProfile.hostingSafetyAcknowledgedAt = new Date().toISOString();
+      db.hostingConversionEvents = db.hostingConversionEvents || [];
+      const conversionEvent: HostingConversionEvent = {
+        id: uid('hosting_analytics'),
+        type: 'checkout_started',
+        userId: identity.userId,
+        planId: plan.id,
+        billingCycle,
+        createdAt: new Date().toISOString(),
+      };
+      db.hostingConversionEvents.push(conversionEvent);
+      if (db.hostingConversionEvents.length > 5000) {
+        db.hostingConversionEvents.splice(0, db.hostingConversionEvents.length - 5000);
+      }
       saveDatabase(db);
       return res.json({ checkoutUrl: checkout.url });
     } catch (error) {
@@ -6609,7 +6879,32 @@ export async function createApp() {
       return res.status(400).json({ error: 'Waiver document name must be 120 characters or fewer.' });
     }
 
-    Object.assign(db.brand, req.body);
+    const { whatAreWeCopy } = req.body || {};
+    if (whatAreWeCopy !== undefined) {
+      if (
+        !whatAreWeCopy ||
+        typeof whatAreWeCopy !== 'object' ||
+        Array.isArray(whatAreWeCopy) ||
+        Object.keys(whatAreWeCopy).some((key) => !(key in DEFAULT_WHAT_ARE_WE_COPY)) ||
+        Object.entries(whatAreWeCopy).some(
+          ([key, value]) =>
+            !(key in DEFAULT_WHAT_ARE_WE_COPY) ||
+            typeof value !== 'string' ||
+            value.length > 2000
+        )
+      ) {
+        return res.status(400).json({ error: 'What Are We copy must contain only known text fields up to 2,000 characters.' });
+      }
+      db.brand.whatAreWeCopy = Object.fromEntries(
+        Object.entries(DEFAULT_WHAT_ARE_WE_COPY).map(([key, fallback]) => [
+          key,
+          typeof whatAreWeCopy[key] === 'string' ? whatAreWeCopy[key].trim() : fallback,
+        ])
+      );
+    }
+    const brandUpdates = { ...req.body };
+    delete brandUpdates.whatAreWeCopy;
+    Object.assign(db.brand, brandUpdates);
     saveDatabase(db);
     res.json(db);
   });
