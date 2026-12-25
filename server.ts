@@ -50,6 +50,7 @@ import type {
   WaitlistEntry,
   HostingFeature,
   SuperAdminAuditEntry,
+  HostSport,
 } from './src/types.ts';
 import {
   checkDivisionGenderEligibility,
@@ -335,6 +336,7 @@ function createEmptyDatabase(): LeagueDatabase {
     rsvps,
     polls,
     newsPosts,
+    communityFollows: [],
     opponentMessages,
     mutedPlayerIds: [],
     subRequests,
@@ -488,6 +490,7 @@ function normalizeLeagueDatabase(state: LeagueDatabase): LeagueDatabase {
   });
   state.stripeProcessedEventIds = state.stripeProcessedEventIds || [];
   state.newsPosts = state.newsPosts || [];
+  state.communityFollows = Array.isArray(state.communityFollows) ? state.communityFollows : [];
   if (state.communityRetentionDays !== 7 && state.communityRetentionDays !== 14) {
     state.communityRetentionDays = 0;
   }
@@ -778,7 +781,13 @@ function scopeLeagueDatabase(
     };
   };
   if (identity?.role === 'admin') {
-    return { ...source, leagues: source.leagues.map(withOrganizationLabel) };
+    return {
+      ...source,
+      leagues: source.leagues.map(withOrganizationLabel),
+      communityFollows: (source.communityFollows || []).filter(
+        (follow) => follow.userId === identity.userId
+      ),
+    };
   }
   const leagues = source.leagues
     .filter((league) => visibleLeagueIds.has(league.id))
@@ -932,6 +941,9 @@ function scopeLeagueDatabase(
     ),
     newsPosts: source.newsPosts.filter(
       (entry) => entry.isGlobal === true || visibleLeagueIds.has(entry.leagueId)
+    ),
+    communityFollows: (source.communityFollows || []).filter(
+      (follow) => follow.userId === identity?.userId
     ),
     opponentMessages: source.opponentMessages.filter((entry) => matchIds.has(entry.matchId)),
     mutedPlayerIds: source.mutedPlayerIds.filter((playerId) => playerIds.has(playerId)),
@@ -1605,7 +1617,7 @@ export async function createApp() {
     const sub = db.subRequests.find((entry) => entry.id === subId);
     return Boolean(
       sub?.visibility === 'open-network' &&
-      sub.status === 'Claimed' &&
+      (sub.status === 'Claimed' || sub.status === 'Filled') &&
       sub.claimedByAccountHash === hashAuthValue(identity.userId)
     );
   };
@@ -13168,7 +13180,7 @@ export async function createApp() {
     );
     if (
       !approvedApplication ||
-      sub.status !== 'Claimed' ||
+      (sub.status !== 'Claimed' && sub.status !== 'Filled') ||
       sub.claimedByAccountHash !== accountHash
     ) {
       return res.status(403).json({ error: 'The captain must approve your sub request before match details are available.' });
@@ -13408,7 +13420,7 @@ export async function createApp() {
         (entry) =>
           entry.id !== sub.id &&
           entry.matchId === match.id &&
-          entry.status === 'Claimed' &&
+          (entry.status === 'Claimed' || entry.status === 'Filled') &&
           (entry.claimedByAccountHash === hashAuthValue(identity.userId) ||
             (player && entry.claimedByPlayerId === player.id))
       )
@@ -13438,6 +13450,44 @@ export async function createApp() {
       details: `${sub.matchDate} ${sub.matchTime} · ${sub.positionNeeded} · ${sub.subFee}`,
       timestamp: new Date().toISOString(),
     });
+    saveDatabase(db);
+    res.json(db);
+  });
+
+  app.post('/api/subs/:id/mark-filled', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const sub = db.subRequests.find((entry) => entry.id === req.params.id);
+    if (!sub) return res.status(404).json({ error: 'Sub request not found.' });
+    if (sub.status === 'Filled' || sub.filledAt) {
+      return res.status(409).json({ error: 'This sub request is already marked filled.' });
+    }
+    if (sub.status !== 'Claimed') {
+      return res.status(409).json({ error: 'A substitute must accept the request before it can be marked filled.' });
+    }
+    const league = db.leagues.find((entry) => entry.id === sub.leagueId);
+    const team = db.teams.find((entry) => entry.id === sub.teamId && entry.leagueId === sub.leagueId);
+    const accountPlayerIds = new Set(
+      db.players
+        .filter(
+          (player) =>
+            player.email.trim().toLowerCase() === identity.email.trim().toLowerCase() ||
+            player.onCallPartner?.partnerEmail.trim().toLowerCase() ===
+              identity.email.trim().toLowerCase()
+        )
+        .map((player) => player.id)
+    );
+    const isCaptain = Boolean(
+      team &&
+        (team.captainAccountId === identity.userId || accountPlayerIds.has(team.captainId))
+    );
+    const isHost = league?.ownerUserId === identity.userId;
+    if (!isCaptain && !isHost && identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Only this team’s captain or league host can mark the request filled.' });
+    }
+    sub.filledAt = new Date().toISOString();
+    sub.filledByUserId = identity.userId;
+    sub.status = 'Filled';
     saveDatabase(db);
     res.json(db);
   });
@@ -13587,7 +13637,7 @@ export async function createApp() {
         (entry) =>
           entry.id !== sub.id &&
           entry.matchId === match.id &&
-          entry.status === 'Claimed' &&
+          (entry.status === 'Claimed' || entry.status === 'Filled') &&
           (entry.claimedByPlayerId === applicant.id ||
             (application.accountHash && entry.claimedByAccountHash === application.accountHash))
       )
@@ -14316,6 +14366,7 @@ export async function createApp() {
     db.newsPosts.unshift({
       id: uid('news'),
       leagueId: league.id,
+      sport: league.sport,
       week: league.currentWeek,
       teamId: team?.id || '',
       teamName: team?.name || 'Community',
@@ -14346,12 +14397,13 @@ export async function createApp() {
     if (db.communityPostingMode === 'admin-only' && identity.role !== 'admin') {
       return res.status(403).json({ error: 'Only an administrator can post to the Community right now.' });
     }
-    const { authorName, kind, text, options, imageUrl } = req.body as {
+    const { authorName, kind, text, options, imageUrl, sport } = req.body as {
       authorName?: string;
       kind: 'message' | 'poll';
       text?: unknown;
       options?: string[];
       imageUrl?: unknown;
+      sport?: HostSport;
     };
     const cleanText = typeof text === 'string' ? text.trim() : '';
     const communityImageUrl = typeof imageUrl === 'string' ? imageUrl.trim() : '';
@@ -14389,6 +14441,9 @@ export async function createApp() {
       id: uid('news'),
       leagueId: 'community',
       isGlobal: true,
+      sport: ['soccer', 'basketball', 'volleyball'].includes(String(sport))
+        ? sport
+        : undefined,
       week: 0,
       teamId: '',
       teamName: 'Community',
@@ -14409,6 +14464,51 @@ export async function createApp() {
       reactions: [],
       createdAt: new Date().toISOString(),
     });
+    saveDatabase(db);
+    res.json(db);
+  });
+
+  app.post('/api/community/follows', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const { action, leagueId, lastNotifiedAt } = req.body as {
+      action?: 'follow' | 'unfollow' | 'acknowledge';
+      leagueId?: string;
+      lastNotifiedAt?: string;
+    };
+    const league = db.leagues.find((entry) => entry.id === leagueId);
+    if (!league || league.visibility === 'private' || league.unpublishedAt || league.status === 'DRAFT') {
+      return res.status(404).json({ error: 'This public league is not available to follow.' });
+    }
+    db.communityFollows = db.communityFollows || [];
+    const followIndex = db.communityFollows.findIndex(
+      (entry) => entry.userId === identity.userId && entry.leagueId === league.id
+    );
+    if (action === 'follow') {
+      if (followIndex < 0) {
+        const now = new Date().toISOString();
+        db.communityFollows.push({
+          userId: identity.userId,
+          leagueId: league.id,
+          followedAt: now,
+          lastNotifiedAt: now,
+        });
+      }
+    } else if (action === 'unfollow') {
+      if (followIndex >= 0) db.communityFollows.splice(followIndex, 1);
+    } else if (action === 'acknowledge') {
+      const timestamp = typeof lastNotifiedAt === 'string' ? Date.parse(lastNotifiedAt) : NaN;
+      if (!Number.isFinite(timestamp) || timestamp > Date.now()) {
+        return res.status(400).json({ error: 'Provide a valid community update timestamp.' });
+      }
+      if (followIndex < 0) return res.status(404).json({ error: 'You are not following this league.' });
+      const follow = db.communityFollows[followIndex];
+      if (timestamp > Date.parse(follow.lastNotifiedAt)) {
+        follow.lastNotifiedAt = new Date(timestamp).toISOString();
+      }
+    } else {
+      return res.status(400).json({ error: 'Choose follow, unfollow, or acknowledge.' });
+    }
     saveDatabase(db);
     res.json(db);
   });

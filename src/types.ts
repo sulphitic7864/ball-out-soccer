@@ -800,6 +800,7 @@ export interface LeagueNewsPost {
   id: string;
   leagueId: string;
   isGlobal?: boolean;
+  sport?: HostSport;
   week: number;
   teamId: string;
   teamName: string;
@@ -812,6 +813,13 @@ export interface LeagueNewsPost {
   comments: { id: string; playerId: string; playerName: string; text: string; createdAt: string }[];
   reactions: { emoji: string; playerIds: string[] }[];
   createdAt: string;
+}
+
+export interface CommunityFollow {
+  userId: string;
+  leagueId: string;
+  followedAt: string;
+  lastNotifiedAt: string;
 }
 
 export interface OpponentChatMessage {
@@ -842,12 +850,14 @@ export interface SubRequest {
   visibility?: 'league-only' | 'open-network';
   skillLevel: SkillLevel;
   subFee: string;
-  status: 'Open' | 'Claimed';
+  status: 'Open' | 'Claimed' | 'Filled';
   applications?: SubRequestApplication[];
   claimedByPlayerId?: string;
   claimedByName?: string;
   claimedByPosition?: PlayerPosition;
   claimedByAccountHash?: string;
+  filledAt?: string;
+  filledByUserId?: string;
   myApplicationStatus?: SubRequestApplication['status'];
   matchdayPassAvailable?: boolean;
   isCaptain?: boolean;
@@ -1011,6 +1021,7 @@ export interface LeagueDatabase {
   rsvps: MatchRsvp[];
   polls: TeamPoll[];
   newsPosts: LeagueNewsPost[];
+  communityFollows?: CommunityFollow[];
   opponentMessages: OpponentChatMessage[];
   mutedPlayerIds: string[];
   subRequests: SubRequest[];

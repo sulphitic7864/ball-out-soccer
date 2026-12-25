@@ -1064,7 +1064,10 @@ export const LiveLeagueHub: React.FC<LiveLeagueHubProps> = ({
                   m.secondHalfMins ?? 25
                 );
                 const acceptedSubs = db.subRequests.filter(
-                  (request) => request.matchId === m.id && request.status === 'Claimed' && request.claimedByName
+                  (request) =>
+                    request.matchId === m.id &&
+                    (request.status === 'Claimed' || request.status === 'Filled') &&
+                    request.claimedByName
                 );
                 const openSubs = db.subRequests.filter(
                   (request) => request.matchId === m.id && request.status === 'Open'

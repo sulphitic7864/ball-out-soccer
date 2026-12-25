@@ -532,6 +532,82 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const hasFollowedLeagues = Boolean(
+      db?.communityFollows?.some((follow) => follow.userId === auth.userId)
+    );
+    if (!auth.isSignedIn || !auth.emailVerified || !auth.userId || !hasFollowedLeagues) return;
+    let active = true;
+    let checking = false;
+    const checkFollowedUpdates = async () => {
+      if (checking) return;
+      checking = true;
+      try {
+        const token = await auth.getToken();
+        if (!token) return;
+        const response = await fetch('/api/state', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const state = (await response.json()) as LeagueDatabase & { error?: string };
+        if (!response.ok) throw new Error(state.error || 'Could not check followed league updates.');
+        if (!active) return;
+        for (const follow of state.communityFollows || []) {
+          if (follow.userId !== auth.userId) continue;
+          const newPosts = (state.newsPosts || []).filter(
+            (post) =>
+              post.leagueId === follow.leagueId &&
+              post.createdAt > follow.lastNotifiedAt
+          );
+          if (newPosts.length === 0) continue;
+          newPosts.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+          const newestPost = newPosts[newPosts.length - 1];
+          const acknowledgeResponse = await fetch('/api/community/follows', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify({
+              action: 'acknowledge',
+              leagueId: follow.leagueId,
+              lastNotifiedAt: newestPost.createdAt,
+            }),
+          });
+          const acknowledged = (await acknowledgeResponse.json()) as LeagueDatabase & { error?: string };
+          if (!acknowledgeResponse.ok) {
+            throw new Error(acknowledged.error || 'Could not update followed league notifications.');
+          }
+          if (!active) return;
+          setDb(acknowledged);
+          const league = state.leagues.find((entry) => entry.id === follow.leagueId);
+          if (newPosts.some((post) => post.authorPlayerId !== auth.userId)) {
+            const sport = newestPost.sport || league?.sport || 'league';
+            notifyToastFromMessage(
+              `New ${sport.charAt(0).toUpperCase()}${sport.slice(1)} update in ${league?.name || 'a followed league'}.`
+            );
+          }
+        }
+      } catch (error) {
+        if (active) {
+          notifyToastFromMessage(
+            error instanceof Error ? error.message : 'Could not check followed league updates.'
+          );
+        }
+      } finally {
+        checking = false;
+      }
+    };
+    void checkFollowedUpdates();
+    const timer = window.setInterval(() => void checkFollowedUpdates(), 15000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [
+    auth.emailVerified,
+    auth.getToken,
+    auth.isSignedIn,
+    auth.userId,
+    Boolean(db?.communityFollows?.some((follow) => follow.userId === auth.userId)),
+  ]);
+
+  useEffect(() => {
     if (!auth.isLoaded) return;
     if (!auth.isSignedIn || !auth.emailVerified || !auth.userId) {
       loadedPlayerContextUserRef.current = '';

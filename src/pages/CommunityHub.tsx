@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowLeftRight, Car, MessageCircle, Users } from 'lucide-react';
+import { ArrowLeftRight, Bell, Car, MessageCircle, Star, Users } from 'lucide-react';
 import type {
   LeagueDatabase,
   LeagueDivision,
@@ -15,7 +15,7 @@ import { LeagueNewsBoard } from '../components/LeagueNewsBoard.tsx';
 import { TeamRegistrationInvites } from '../components/TeamRegistrationInvites.tsx';
 import { getPrivateAccessHeaders } from '../utils/privateLeagueAccess.ts';
 
-export type CommunitySection = 'my-leagues' | 'rosters' | 'subs' | 'chat' | 'messages' | 'rides' | 'ticker';
+export type CommunitySection = 'my-leagues' | 'scout' | 'rosters' | 'subs' | 'chat' | 'messages' | 'rides' | 'ticker';
 
 interface CommunityHubProps {
   db: LeagueDatabase;
@@ -31,6 +31,7 @@ interface CommunityHubProps {
 
 const sections: { id: CommunitySection; label: string; description: string }[] = [
   { id: 'my-leagues', label: 'My Leagues', description: 'Switch between leagues where you are registered.' },
+  { id: 'scout', label: 'Scout Your League', description: 'Follow public leagues and get alerts when they post updates.' },
   { id: 'rosters', label: 'Open Roster Spots', description: 'Find available permanent roster spots and respond to team invitations.' },
   { id: 'subs', label: 'Sub Requests', description: 'Browse in-league and open-network matchday substitute requests.' },
   { id: 'chat', label: 'Community Chat & Polls', description: 'Post, vote, react, and reply without registering for a league.' },
@@ -179,6 +180,31 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   const rides = db.rides.filter((ride) => ride.leagueId === league?.id);
   const accountOwnedPlayer = accountPlayers[0];
   const myLeagueIds = new Set(accountPlayers.map((entry) => entry.leagueId));
+  const accountPlayerIds = new Set(accountPlayers.map((entry) => entry.id));
+  const captainTeamLeagueIds = db.teams
+    .filter(
+      (entry) =>
+        entry.captainAccountId === auth.userId ||
+        accountPlayerIds.has(entry.captainId)
+    )
+    .map((entry) => entry.leagueId);
+  const subLeagueIds = new Set([
+    ...myLeagueIds,
+    ...captainTeamLeagueIds,
+    ...db.leagues
+      .filter((entry) => entry.ownerUserId === auth.userId)
+      .map((entry) => entry.id),
+  ]);
+  const communityFollows = (db.communityFollows || []).filter(
+    (follow) => follow.userId === auth.userId
+  );
+  const followedLeagueIds = new Set(communityFollows.map((follow) => follow.leagueId));
+  const scoutLeagues = db.leagues.filter(
+    (entry) =>
+      entry.status !== 'DRAFT' &&
+      entry.visibility !== 'private' &&
+      !entry.unpublishedAt
+  );
   const myLeagues = db.leagues.filter(
     (entry) =>
       myLeagueIds.has(entry.id) &&
@@ -190,7 +216,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   weekEnd.setDate(weekEnd.getDate() + 7);
   const weekEndIso = `${weekEnd.getFullYear()}-${String(weekEnd.getMonth() + 1).padStart(2, '0')}-${String(weekEnd.getDate()).padStart(2, '0')}`;
   const subRequestById = new Map<string, SubBoardEntry>();
-  for (const request of db.subRequests.filter((entry) => myLeagueIds.has(entry.leagueId))) {
+  for (const request of db.subRequests.filter((entry) => subLeagueIds.has(entry.leagueId))) {
     const requestLeague = db.leagues.find((entry) => entry.id === request.leagueId);
     subRequestById.set(request.id, { ...request, leagueName: requestLeague?.name || '' });
   }
@@ -198,9 +224,20 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     if (!subRequestById.has(request.id)) subRequestById.set(request.id, request);
   }
   const allSubRequests = Array.from(subRequestById.values());
+  const captainClaimedSubs = allSubRequests.filter((request) => {
+    const requestLeague = db.leagues.find((entry) => entry.id === request.leagueId);
+    return (
+      request.status === 'Claimed' &&
+      !request.filledAt &&
+      (request.isCaptain ||
+        db.teams.find((teamEntry) => teamEntry.id === request.teamId)?.captainAccountId === auth.userId ||
+        requestLeague?.ownerUserId === auth.userId)
+    );
+  });
   const subRequests = allSubRequests.filter((request) => {
     const hasMatchdayPass = Boolean(request.matchdayPassAvailable);
     if (
+      (request.filledAt && !hasMatchdayPass) ||
       (request.status !== 'Open' && !hasMatchdayPass) ||
       (request.matchDate < todayIso && !hasMatchdayPass)
     ) return false;
@@ -447,6 +484,11 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     );
   };
 
+  const markSubFilled = async (sub: SubRequest) => {
+    const filled = await request(`/api/subs/${sub.id}/mark-filled`, {}, true);
+    if (filled) setFeedback('Sub request marked Filled.');
+  };
+
   const viewMatchdayPass = async (sub: SubRequest) => {
     try {
       const token = await auth.getToken();
@@ -630,10 +672,10 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-emerald-400">Community</p>
             <h1 className="mt-1 font-display text-3xl font-bold text-white">
-              {league ? 'Your league community' : 'Ball Out Soccer Community'}
+              {league ? 'Your league community' : 'Ball Out Multi-Sport Community'}
             </h1>
             <p className="mt-2 max-w-2xl text-sm text-slate-400">
-              League conversations, {hasLiveEvent ? 'custom polls,' : 'polls while events are live,'} private messages, rides, sub requests, and open roster spots live here.
+              Soccer, Basketball, and Volleyball share the Players Community; each league keeps its own separate conversation, alongside polls, private messages, rides, sub requests, and open roster spots.
             </p>
           </div>
           {lockToActiveLeague ? (
@@ -746,7 +788,60 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
         </section>
       )}
 
-      {!league && section === 'chat' ? (
+      {section === 'scout' && (
+        <section className="space-y-3 rounded-2xl border border-white/10 bg-[#111821] p-5">
+          <div className="flex items-start gap-3">
+            <Bell className="mt-1 h-5 w-5 shrink-0 text-emerald-400" />
+            <div>
+              <h2 className="font-display text-xl font-bold text-white">Scout Your League</h2>
+              <p className="mt-1 text-sm text-slate-400">
+                Follow public leagues to get an in-app alert when they publish a new community update. Alerts are checked every 15 seconds while you are signed in.
+              </p>
+            </div>
+          </div>
+          {!auth.isSignedIn || !auth.emailVerified ? (
+            <button type="button" onClick={auth.openSignIn} className="rounded-lg border border-emerald-400/30 px-4 py-2 text-xs font-semibold text-emerald-200">
+              Sign in to follow leagues
+            </button>
+          ) : scoutLeagues.length === 0 ? (
+            <p className="rounded-xl border border-white/10 bg-[#090D12] p-4 text-sm text-slate-400">No public leagues are available to follow yet.</p>
+          ) : (
+            <div className="divide-y divide-white/10 rounded-xl border border-white/10 bg-[#090D12]">
+              {scoutLeagues.map((scoutLeague) => {
+                const isFollowed = followedLeagueIds.has(scoutLeague.id);
+                return (
+                  <article key={scoutLeague.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
+                    <div>
+                      <h3 className="font-semibold text-white">{scoutLeague.name}</h3>
+                      <p className="mt-1 text-xs text-slate-400">
+                        {scoutLeague.sport || 'soccer'} · {scoutLeague.city} · {scoutLeague.status}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void request('/api/community/follows', {
+                        action: isFollowed ? 'unfollow' : 'follow',
+                        leagueId: scoutLeague.id,
+                      }, true)}
+                      className={`inline-flex min-h-9 items-center gap-2 rounded-lg px-3 py-2 text-xs font-bold disabled:opacity-50 ${
+                        isFollowed
+                          ? 'border border-white/15 text-slate-300'
+                          : 'bg-emerald-500 text-slate-950'
+                      }`}
+                    >
+                      <Star className="h-3.5 w-3.5" />
+                      {isFollowed ? 'Following' : 'Follow league'}
+                    </button>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {section === 'scout' ? null : !league && section === 'chat' ? (
         <LeagueNewsBoard
           db={db}
           leagueId=""
@@ -983,6 +1078,34 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                   </div>
                 </section>
               )}
+              {captainClaimedSubs.length > 0 && (
+                <section className="space-y-3 rounded-2xl border border-amber-400/20 bg-amber-400/5 p-5">
+                  <div>
+                    <h3 className="font-display text-lg font-bold text-white">Confirm filled sub requests</h3>
+                    <p className="mt-1 text-xs text-slate-400">
+                      Mark the opening filled after confirming with the substitute so it is clearly closed to your team.
+                    </p>
+                  </div>
+                  {captainClaimedSubs.map((sub) => (
+                    <article key={sub.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#090D12] p-3">
+                      <div>
+                        <p className="text-sm font-semibold text-white">{sub.teamName} · {sub.claimedByName || 'Substitute confirmed'}</p>
+                        <p className="mt-1 text-xs text-slate-400">
+                          {db.leagues.find((entry) => entry.id === sub.leagueId)?.name || sub.leagueName} · {sub.matchDate} · {sub.matchTime}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void markSubFilled(sub)}
+                        className="min-h-9 rounded-lg bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950 disabled:opacity-50"
+                      >
+                        Mark Filled
+                      </button>
+                    </article>
+                  ))}
+                </section>
+              )}
               {subRequests.length ? subRequests.map((sub) => {
                 const captainForRequest = sub.isCaptain ||
                   (sub.teamId === team?.id && player?.id === db.teams.find((entry) => entry.id === sub.teamId)?.captainId);
@@ -1009,7 +1132,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                     (entry) =>
                       entry.id !== sub.id &&
                       entry.matchId === sub.matchId &&
-                      entry.status === 'Claimed' &&
+                      (entry.status === 'Claimed' || entry.status === 'Filled') &&
                       (entry.claimedByPlayerId === subPlayer.id || entry.matchdayPassAvailable)
                   )
                 );
@@ -1036,8 +1159,8 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                         <p className="mt-1 text-xs text-emerald-200">{requestLeague?.name || sub.leagueName} · {sub.city || requestLeague?.city} · {sub.division || requestLeague?.division}</p>
                         <p className="mt-1 text-xs text-slate-300">{sub.matchDate} · {sub.matchTime} · {sub.venue || (sub.fieldLocation || 'Venue shared after approval')}</p>
                         <p className="text-xs text-slate-400">
-                          {sub.skillLevel} · {sub.subFee} · {sub.status}
-                          {sub.status === 'Claimed' && sub.claimedByName ? ` by ${sub.claimedByName}` : ''}
+                          {sub.skillLevel} · {sub.subFee} · {sub.filledAt ? 'Filled' : sub.status}
+                          {(sub.status === 'Claimed' || sub.status === 'Filled') && sub.claimedByName ? ` by ${sub.claimedByName}` : ''}
                           {(sub.applications || []).length ? ` · ${(sub.applications || []).length} applicant(s)` : ''}
                         </p>
                       </div>

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ImagePlus, MessageSquare, Newspaper, Plus, Send, Vote, X } from 'lucide-react';
-import type { LeagueDatabase, LeagueNewsPost } from '../types.ts';
+import type { HostSport, LeagueDatabase, LeagueNewsPost } from '../types.ts';
 import { useAppAuth } from '../auth/AuthProvider.tsx';
 import { notifyToastFromMessage } from '../utils/toastNotifications.ts';
 
@@ -24,6 +24,7 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
 }) => {
   const auth = useAppAuth();
   const [kind, setKind] = useState<'message' | 'poll'>('message');
+  const [globalSport, setGlobalSport] = useState<HostSport>('soccer');
   const [text, setText] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [imageFile, setImageFile] = useState<File | null>(null);
@@ -53,8 +54,9 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
           (post.kind !== 'poll' || pollsEnabled) &&
           (globalBoard
             ? isGlobalPost(post)
-            : isGlobalPost(post) ||
-              (post.leagueId === leagueId && post.week === (league?.currentWeek ?? 1)))
+            : !isGlobalPost(post) &&
+              post.leagueId === leagueId &&
+              post.week === (league?.currentWeek ?? 1))
         )
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     [db.newsPosts, db.leagues, globalBoard, leagueId, league?.currentWeek, pollsEnabled]
@@ -162,6 +164,7 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
         authorName: participantName,
         kind,
         text,
+        sport: globalBoard ? globalSport : undefined,
         imageUrl,
         options: kind === 'poll' ? options : undefined,
       });
@@ -194,10 +197,12 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
             <Newspaper className="h-5 w-5 text-emerald-400" />
             <div>
               <h2 className="font-display text-xl font-bold text-white">
-                {globalBoard ? 'Ball Out Soccer Community' : `${league?.name} News & Community`}
+                {globalBoard ? 'Ball Out Community' : `${league?.name} News & Community`}
               </h2>
               <p className="text-xs text-slate-400">
-                Share posts with the community. Polls are available while an event is live; no team or paid league registration is required to participate.
+                {globalBoard
+                  ? 'A shared space for Soccer, Basketball, and Volleyball players. Polls are available while an event is live.'
+                  : 'Share posts with this league only. Polls are available while an event is live; no paid registration is required.'}
               </p>
             </div>
           </div>
@@ -252,6 +257,20 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
               </button>
               ))}
           </div>
+          {globalBoard && (
+            <label className="block text-xs font-semibold text-slate-300">
+              Sport tag
+              <select
+                value={globalSport}
+                onChange={(event) => setGlobalSport(event.target.value as HostSport)}
+                className="mt-1 block min-h-10 w-full rounded-lg border border-white/15 bg-[#111821] px-3 text-sm text-white"
+              >
+                <option value="soccer">Soccer</option>
+                <option value="basketball">Basketball</option>
+                <option value="volleyball">Volleyball</option>
+              </select>
+            </label>
+          )}
           <textarea
             required={kind === 'poll' || !imageFile}
             maxLength={1000}
@@ -260,7 +279,7 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
             placeholder={
               kind === 'poll'
                 ? globalBoard ? 'Ask the community a question…' : 'Ask your division a question…'
-                : globalBoard ? 'Share something with the soccer community…' : 'Share league news, a shout-out, or a matchday update…'
+                : globalBoard ? 'Share something with the multi-sport community…' : 'Share league news, a shout-out, or a matchday update…'
             }
             className="min-h-20 w-full rounded-lg border border-white/15 bg-[#111821] p-3 text-sm text-white"
           />
@@ -395,6 +414,11 @@ export const LeagueNewsBoard: React.FC<LeagueNewsBoardProps> = ({
                       {isCommunityPoll ? '' : `${isGlobalPost(post) ? 'Community' : `Week ${post.week}`} · `}
                       {new Date(post.createdAt).toLocaleString()}
                     </div>
+                    {isGlobalPost(post) && (
+                      <span className="mt-1 inline-flex rounded-full border border-emerald-400/20 bg-emerald-400/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-300">
+                        {post.sport || 'soccer'}
+                      </span>
+                    )}
                   </div>
                   {post.kind === 'poll' && (
                     <span className="rounded bg-amber-400/10 px-2 py-1 text-[10px] font-semibold text-amber-300">
