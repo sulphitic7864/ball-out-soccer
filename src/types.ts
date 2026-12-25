@@ -26,6 +26,7 @@ export interface BrandConfig {
   accentColor: string;
   bannerEnabled: boolean;
   bannerText: string;
+  bannerAudience?: 'everyone' | 'hosts' | 'players';
   whatAreWeCopy?: Record<string, string>;
 }
 
@@ -156,6 +157,9 @@ export interface HostPerk {
   startsAt?: string;
   expiresAt?: string;
   revokedAt?: string;
+  grantedByUserId?: string;
+  revokedByUserId?: string;
+  revocationReason?: string;
   stripeCouponId?: string;
   monthsRemaining?: number;
 }
@@ -187,6 +191,7 @@ export interface League {
   hostOrganizationType?: HostOrganizationType;
   hostOrganizationName?: string;
   visibility?: 'public' | 'private';
+  featured?: boolean;
   allowPublicFreeAgentApplications?: boolean;
   allowCrossLeagueSubs?: boolean;
   blockSubRequestsDuringPlayoffs?: boolean;
@@ -207,6 +212,8 @@ export interface League {
   description?: string;
   rulesSummary?: string;
   managedByBallOut?: boolean;
+  unpublishedAt?: string;
+  unpublishedReason?: string;
   hostEmail?: string;
   hostSocialUrl?: string;
   leagueType: LeagueType;
@@ -982,6 +989,7 @@ export interface LeagueDatabase {
   hostingSubscriptions: HostingSubscription[];
   hostProfiles: HostSetupProfile[];
   hostPerks: HostPerk[];
+  superAdminAuditLog?: SuperAdminAuditEntry[];
   cities: string[];
   venues: Venue[];
   leagues: League[];
@@ -1018,4 +1026,13 @@ export interface LeagueDatabase {
   stripeProcessedEventIds?: string[];
   communityRetentionDays?: 0 | 7 | 14;
   communityPostingMode?: 'everyone' | 'admin-only';
+}
+
+export interface SuperAdminAuditEntry {
+  id: string;
+  adminUserId: string;
+  adminEmail: string;
+  action: string;
+  target: string;
+  createdAt: string;
 }

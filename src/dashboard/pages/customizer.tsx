@@ -30,9 +30,33 @@ export function CustomizerPage({ scope }: { scope: AdminDashboardPageScope }) {
   });
   const [savingWhatAreWeCopy, setSavingWhatAreWeCopy] = useState(false);
   const [whatAreWeCopyStatus, setWhatAreWeCopyStatus] = useState('');
+  const [previewingCopy, setPreviewingCopy] = useState(false);
+  const [bannerAudience, setBannerAudience] = useState(db.brand.bannerAudience || 'everyone');
+  const [bannerAudienceStatus, setBannerAudienceStatus] = useState('');
   useEffect(() => {
     setWhatAreWeCopy({ ...DEFAULT_WHAT_ARE_WE_COPY, ...db.brand.whatAreWeCopy });
   }, [db.brand.whatAreWeCopy]);
+  useEffect(() => {
+    setBannerAudience(db.brand.bannerAudience || 'everyone');
+  }, [db.brand.bannerAudience]);
+  const saveBannerAudience = async () => {
+    setBannerAudienceStatus('');
+    try {
+      const token = await scope.account.getToken();
+      if (!token) throw new Error('Sign in with the platform-owner account to edit announcements.');
+      const response = await fetch('/api/brand', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ bannerAudience }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not save announcement audience.');
+      scope.onDatabaseUpdate(data as LeagueDatabase);
+      setBannerAudienceStatus('Announcement audience saved.');
+    } catch (error) {
+      setBannerAudienceStatus(error instanceof Error ? error.message : 'Could not save announcement audience.');
+    }
+  };
   const saveWhatAreWeCopy = async (event: FormEvent) => {
     event.preventDefault();
     setSavingWhatAreWeCopy(true);
@@ -169,6 +193,22 @@ export function CustomizerPage({ scope }: { scope: AdminDashboardPageScope }) {
                 onChange={(e) => setBrandBannerText(e.target.value)}
                 className="w-full rounded-lg border border-white/15 bg-[#111821] px-3 py-2 text-xs text-amber-200"
               />
+              <div className="flex flex-wrap items-end gap-3">
+                <label className="min-w-48 flex-1 text-xs text-slate-300">Announcement audience
+                  <select value={bannerAudience} onChange={(event) => setBannerAudience(event.target.value as typeof bannerAudience)} className="mt-1.5 min-h-10 w-full rounded-lg border border-white/15 bg-[#111821] px-3 text-xs text-white">
+                    <option value="everyone">Everyone</option>
+                    <option value="hosts">Hosts</option>
+                    <option value="players">Players</option>
+                  </select>
+                </label>
+                <button type="button" onClick={() => void saveBannerAudience()} className="min-h-10 rounded-lg border border-white/15 px-3 text-xs font-semibold text-white">Save audience</button>
+              </div>
+              {bannerAudienceStatus && <p role="status" className="text-xs text-slate-300">{bannerAudienceStatus}</p>}
+              {brandBannerEnabled && brandBannerText.trim() && (
+                <div className="rounded-lg border border-amber-300/20 bg-amber-300/10 px-3 py-2 text-xs text-amber-100">
+                  Announcement preview ({bannerAudience}): {brandBannerText}
+                </div>
+              )}
             </div>
 
             <button
@@ -249,6 +289,20 @@ export function CustomizerPage({ scope }: { scope: AdminDashboardPageScope }) {
                 </details>
               ))}
             </div>
+            <button type="button" onClick={() => setPreviewingCopy((current) => !current)} className="min-h-10 rounded-lg border border-white/15 px-4 text-sm font-semibold text-white">
+              {previewingCopy ? 'Hide copy preview' : 'Preview before publishing'}
+            </button>
+            {previewingCopy && (
+              <section aria-label="Unpublished copy preview" className="space-y-3 rounded-xl border border-emerald-400/20 bg-[#090D12] p-4">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">Unpublished preview · visible only in this editor</p>
+                {Object.entries(whatAreWeCopy).map(([key, value]) => (
+                  <div key={key} className="border-b border-white/5 pb-2 last:border-0">
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">{key}</p>
+                    <p className="mt-1 whitespace-pre-wrap text-sm text-white">{value || '—'}</p>
+                  </div>
+                ))}
+              </section>
+            )}
             {whatAreWeCopyStatus && <p role="status" className="text-sm text-slate-300">{whatAreWeCopyStatus}</p>}
             <button
               type="submit"

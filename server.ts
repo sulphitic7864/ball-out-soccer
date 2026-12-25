@@ -49,6 +49,7 @@ import type {
   Venue,
   WaitlistEntry,
   HostingFeature,
+  SuperAdminAuditEntry,
 } from './src/types.ts';
 import {
   checkDivisionGenderEligibility,
@@ -253,6 +254,7 @@ function createEmptyDatabase(): LeagueDatabase {
     accentColor: '#F59E0B',
     bannerEnabled: true,
     bannerText: 'Your next season starts here — find a league, bring your team, and get ready to play.',
+    bannerAudience: 'everyone',
     whatAreWeCopy: DEFAULT_WHAT_ARE_WE_COPY,
 
   };
@@ -313,6 +315,7 @@ function createEmptyDatabase(): LeagueDatabase {
     hostingSubscriptions: [],
     hostProfiles: [],
     hostPerks: [],
+    superAdminAuditLog: [],
     cities,
     venues,
     leagues,
@@ -448,6 +451,14 @@ function normalizeLeagueDatabase(state: LeagueDatabase): LeagueDatabase {
     ? state.hostingSubscriptions
     : [];
   state.hostProfiles = Array.isArray(state.hostProfiles) ? state.hostProfiles : [];
+  state.superAdminAuditLog = Array.isArray(state.superAdminAuditLog)
+    ? state.superAdminAuditLog
+    : [];
+  state.hostPerks = Array.isArray(state.hostPerks) ? state.hostPerks : [];
+  state.brand.bannerAudience =
+    state.brand.bannerAudience === 'hosts' || state.brand.bannerAudience === 'players'
+      ? state.brand.bannerAudience
+      : 'everyone';
   state.hostPerks = Array.isArray(state.hostPerks) ? state.hostPerks : [];
   state.supportTickets = Array.isArray(state.supportTickets) ? state.supportTickets : [];
   delete (state.brand as BrandConfig & { adminPin?: string }).adminPin;
@@ -523,6 +534,18 @@ async function ensureMariaDbSchema(pool: Pool): Promise<void> {
       INDEX idx_auth_sessions_user_id (user_id),
       INDEX idx_auth_sessions_expires_at (expires_at),
       CONSTRAINT fk_ball_out_auth_sessions_user
+        FOREIGN KEY (user_id) REFERENCES ball_out_users(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
+  );
+  await pool.query(
+    `CREATE TABLE IF NOT EXISTS ball_out_admin_auth_sessions (
+      token_hash CHAR(64) NOT NULL PRIMARY KEY,
+      user_id CHAR(36) NOT NULL,
+      expires_at DATETIME NOT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_admin_auth_sessions_user_id (user_id),
+      INDEX idx_admin_auth_sessions_expires_at (expires_at),
+      CONSTRAINT fk_ball_out_admin_auth_sessions_user
         FOREIGN KEY (user_id) REFERENCES ball_out_users(id) ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
   );
@@ -605,6 +628,7 @@ async function ensureMariaDbSchema(pool: Pool): Promise<void> {
     await pool.query('ALTER TABLE ball_out_password_resets ADD COLUMN reset_token_expires_at DATETIME NULL');
   }
   await pool.query('DELETE FROM ball_out_auth_sessions WHERE expires_at <= UTC_TIMESTAMP()');
+  await pool.query('DELETE FROM ball_out_admin_auth_sessions WHERE expires_at <= UTC_TIMESTAMP()');
   await pool.query('DELETE FROM ball_out_league_manager_sessions WHERE expires_at <= UTC_TIMESTAMP()');
 }
 
@@ -984,6 +1008,35 @@ function verifyPassword(password: string, storedHash: string): Promise<boolean> 
       resolve(expected.length === derivedKey.length && timingSafeEqual(expected, derivedKey));
     });
   });
+}
+
+const ADMIN_AUTH_COOKIE_NAME = 'ball_out_admin_session';
+const ADMIN_AUTH_SESSION_DURATION_MS = 8 * 60 * 60 * 1000;
+
+function getAdminSessionToken(req: express.Request): string | null {
+  const cookie = req.header('cookie')
+    ?.split(';')
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(`${ADMIN_AUTH_COOKIE_NAME}=`));
+  return cookie ? decodeURIComponent(cookie.slice(ADMIN_AUTH_COOKIE_NAME.length + 1)) : null;
+}
+
+function setAdminSessionCookie(res: express.Response, token: string): void {
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  res.setHeader(
+    'Set-Cookie',
+    `${ADMIN_AUTH_COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; Path=/api; SameSite=Strict; Max-Age=${ADMIN_AUTH_SESSION_DURATION_MS / 1000}${secure}`
+  );
+}
+
+function clearAdminSessionCookie(res: express.Response): void {
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  const existing = res.getHeader('Set-Cookie');
+  const cookies = Array.isArray(existing) ? existing : existing ? [String(existing)] : [];
+  res.setHeader('Set-Cookie', [
+    ...cookies,
+    `${ADMIN_AUTH_COOKIE_NAME}=; HttpOnly; Path=/api; SameSite=Strict; Max-Age=0${secure}`,
+  ]);
 }
 
 function getSessionTokenFromRequest(req: express.Request, allowCookie = false): string | null {
@@ -1420,7 +1473,7 @@ export async function createApp() {
     if (identity?.role === 'admin') return new Set(db.leagues.map((league) => league.id));
     const visible = new Set(
       db.leagues
-        .filter((league) => league.visibility !== 'private')
+        .filter((league) => league.visibility !== 'private' && !league.unpublishedAt)
         .map((league) => league.id)
     );
     if (identity) {
@@ -2972,7 +3025,13 @@ export async function createApp() {
       if (MARIADB_CONFIGURED && token) {
         await getMariaDbPool().execute('DELETE FROM ball_out_auth_sessions WHERE token_hash = ?', [hashAuthValue(token)]);
       }
+      const adminToken = getAdminSessionToken(req);
+      if (MARIADB_CONFIGURED && adminToken) {
+        const tokenHash = createHash('sha256').update(adminToken).digest('hex');
+        await getMariaDbPool().execute('DELETE FROM ball_out_admin_auth_sessions WHERE token_hash = ?', [tokenHash]);
+      }
       clearSessionCookie(res);
+      clearAdminSessionCookie(res);
       return res.json({ ok: true });
     } catch (error) {
       console.error('Unable to sign out of the database account.', error);
@@ -3100,6 +3159,110 @@ export async function createApp() {
     return res.json({ ok: true });
   });
 
+  const requireSuperAdminSession: express.RequestHandler = async (req, res, next) => {
+    const setupRoutes = new Set([
+      '/account/password-status',
+      '/account/verify-password',
+      '/account/change-password',
+      '/account/access-status',
+      '/account/logout',
+    ]);
+    if (req.baseUrl === '/api/admin' && setupRoutes.has(req.path)) {
+      next();
+      return;
+    }
+
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Platform-owner access is required.' });
+    }
+    if (!MARIADB_CONFIGURED || !pool) {
+      return res.status(503).json({ error: 'Administrator authentication is unavailable.' });
+    }
+
+    const token = getAdminSessionToken(req);
+    if (!token) {
+      return res.status(401).json({ error: 'A dedicated administrator password is required.' });
+    }
+
+    try {
+      const tokenHash = createHash('sha256').update(token).digest('hex');
+      const [sessions] = await pool.execute<RowDataPacket[]>(
+        `SELECT user_id FROM ball_out_admin_auth_sessions
+         WHERE token_hash = ? AND user_id = ? AND expires_at > UTC_TIMESTAMP()
+         LIMIT 1`,
+        [tokenHash, identity.userId]
+      );
+      if (sessions.length === 0) {
+        clearAdminSessionCookie(res);
+        return res.status(401).json({ error: 'Administrator session expired. Verify your dedicated password again.' });
+      }
+
+      if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+        const requestPath = req.originalUrl.split('?')[0];
+        const pathSegments = requestPath.split('/').filter(Boolean);
+        res.locals.superAdminAuditEntry = {
+          id: randomBytes(16).toString('hex'),
+          adminUserId: identity.userId,
+          adminEmail: identity.email,
+          action: `${req.method} ${requestPath}`,
+          target: req.params.userId || req.params.leagueId || req.params.id ||
+            (pathSegments[2] === 'hosts' && pathSegments[3] !== 'export.csv'
+              ? pathSegments[3]
+              : requestPath),
+          createdAt: new Date().toISOString(),
+        } satisfies SuperAdminAuditEntry;
+      }
+      next();
+    } catch (error) {
+      console.error('Failed to verify administrator session:', error);
+      return res.status(503).json({ error: 'Could not verify administrator access.' });
+    }
+  };
+  app.use('/api/admin', requireSuperAdminSession);
+
+  app.get('/api/admin/account/access-status', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin' && identity.role !== 'host-admin') {
+      return res.status(403).json({ error: 'Administrator access is required.' });
+    }
+    if (!MARIADB_CONFIGURED || !pool) {
+      return res.status(503).json({ error: 'Administrator authentication is unavailable.' });
+    }
+    const token = getAdminSessionToken(req);
+    if (!token) return res.json({ authenticated: false });
+    try {
+      const tokenHash = createHash('sha256').update(token).digest('hex');
+      const [sessions] = await pool.execute<RowDataPacket[]>(
+        `SELECT user_id FROM ball_out_admin_auth_sessions
+         WHERE token_hash = ? AND user_id = ? AND expires_at > UTC_TIMESTAMP()
+         LIMIT 1`,
+        [tokenHash, identity.userId]
+      );
+      res.json({ authenticated: sessions.length > 0 });
+    } catch (error) {
+      console.error('Failed to restore administrator session:', error);
+      res.status(503).json({ error: 'Could not restore administrator access.' });
+    }
+  });
+
+  app.post('/api/admin/account/logout', async (req, res) => {
+    try {
+      const token = getAdminSessionToken(req);
+      if (token && MARIADB_CONFIGURED && pool) {
+        const tokenHash = createHash('sha256').update(token).digest('hex');
+        await pool.execute('DELETE FROM ball_out_admin_auth_sessions WHERE token_hash = ?', [tokenHash]);
+      }
+      clearAdminSessionCookie(res);
+      res.json({ ok: true });
+    } catch (error) {
+      console.error('Failed to revoke administrator session:', error);
+      return res.status(503).json({ error: 'Could not close administrator access.' });
+    }
+  });
+
   app.get('/api/admin/account/password-status', async (req, res) => {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
@@ -3135,7 +3298,15 @@ export async function createApp() {
     if (!(await verifyPassword(adminPassword, account.admin_password_hash))) {
       return res.status(401).json({ error: 'Dedicated admin password is incorrect.' });
     }
-    res.json({ ok: true, verified: true });
+    const token = randomBytes(32).toString('base64url');
+    const tokenHash = createHash('sha256').update(token).digest('hex');
+    await getMariaDbPool().execute(
+      `INSERT INTO ball_out_admin_auth_sessions (token_hash, user_id, expires_at)
+       VALUES (?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 8 HOUR))`,
+      [tokenHash, identity.userId]
+    );
+    setAdminSessionCookie(res, token);
+    res.json({ ok: true, verified: true, expiresInSeconds: ADMIN_AUTH_SESSION_DURATION_MS / 1000 });
   });
 
   app.post('/api/admin/account/change-password', async (req, res) => {
@@ -3166,13 +3337,25 @@ export async function createApp() {
       connection = await getMariaDbPool().getConnection();
       await connection.beginTransaction();
       const [rows] = await connection.execute<RowDataPacket[]>(
-        'SELECT password_hash FROM ball_out_users WHERE id = ? LIMIT 1',
+        'SELECT password_hash, admin_password_hash FROM ball_out_users WHERE id = ? LIMIT 1',
         [identity.userId]
       );
-      const account = rows[0] as (RowDataPacket & { password_hash: string }) | undefined;
-      if (!account || !(await verifyPassword(currentPassword, account.password_hash))) {
+      const account = rows[0] as (RowDataPacket & {
+        password_hash: string;
+        admin_password_hash: string | null;
+      }) | undefined;
+      const currentCredentialHash = account?.admin_password_hash || account?.password_hash;
+      if (!currentCredentialHash || !(await verifyPassword(currentPassword, currentCredentialHash))) {
         await connection.rollback();
-        return res.status(400).json({ error: 'Your current password is incorrect.' });
+        return res.status(400).json({
+          error: account?.admin_password_hash
+            ? 'Your current dedicated admin password is incorrect.'
+            : 'Your current account password is incorrect.',
+        });
+      }
+      if (account?.admin_password_hash && await verifyPassword(newPassword, account.password_hash)) {
+        await connection.rollback();
+        return res.status(400).json({ error: 'Choose a dedicated admin password different from your account password.' });
       }
 
       const passwordHash = await hashPassword(newPassword);
@@ -3181,6 +3364,10 @@ export async function createApp() {
          SET admin_password_hash = ?
          WHERE id = ?`,
         [passwordHash, identity.userId]
+      );
+      await connection.execute(
+        'DELETE FROM ball_out_admin_auth_sessions WHERE user_id = ?',
+        [identity.userId]
       );
       await connection.commit();
       return res.json({ ok: true, message: 'Your dedicated admin password has been updated.' });
@@ -3236,21 +3423,22 @@ export async function createApp() {
         userId = existingUser.id;
         await connection.execute(
           `UPDATE ball_out_users
-           SET admin_password_hash = ?, email_verified_at = COALESCE(email_verified_at, UTC_TIMESTAMP()),
+           SET admin_password_hash = NULL, email_verified_at = COALESCE(email_verified_at, UTC_TIMESTAMP()),
                role = 'admin', login_failed_attempts = 0, login_locked_until = NULL
            WHERE id = ?`,
-          [passwordHash, userId]
+          [userId]
         );
       } else {
         userId = randomBytes(16).toString('hex');
         await connection.execute(
           `INSERT INTO ball_out_users
             (id, email, password_hash, admin_password_hash, email_verified_at, role)
-           VALUES (?, ?, ?, ?, UTC_TIMESTAMP(), 'admin')`,
-          [userId, email, passwordHash, passwordHash]
+           VALUES (?, ?, ?, NULL, UTC_TIMESTAMP(), 'admin')`,
+          [userId, email, passwordHash]
         );
       }
       await connection.execute('DELETE FROM ball_out_auth_sessions WHERE user_id = ?', [userId]);
+      await connection.execute('DELETE FROM ball_out_admin_auth_sessions WHERE user_id = ?', [userId]);
       await connection.execute('DELETE FROM ball_out_password_resets WHERE user_id = ?', [userId]);
       await connection.commit();
       return res.status(existingUser ? 200 : 201).json({
@@ -3479,6 +3667,11 @@ export async function createApp() {
               }
               return value;
             };
+            const auditEntry = res.locals.superAdminAuditEntry as SuperAdminAuditEntry | undefined;
+            if (auditEntry && res.statusCode >= 200 && res.statusCode < 300) {
+              db.superAdminAuditLog = [...(db.superAdminAuditLog || []), auditEntry].slice(-5000);
+              saveDatabase(db);
+            }
             const scopedBody = scopeValue(body);
             await finishTransaction(true);
             mariaDbWritePending = false;
@@ -3511,6 +3704,42 @@ export async function createApp() {
       }
     });
   }
+
+  app.patch('/api/admin/leagues/:id/moderation', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Platform-owner access is required.' });
+    }
+    const league = db.leagues.find((entry) => entry.id === req.params.id);
+    if (!league) return res.status(404).json({ error: 'Event not found.' });
+    if (req.body?.featured !== undefined && typeof req.body.featured !== 'boolean') {
+      return res.status(400).json({ error: 'Choose whether the event should be featured.' });
+    }
+    if (req.body?.unpublished !== undefined && typeof req.body.unpublished !== 'boolean') {
+      return res.status(400).json({ error: 'Choose whether the event should be unpublished.' });
+    }
+    if (
+      req.body?.featured === true &&
+      (league.visibility === 'private' || league.unpublishedAt || league.status === 'DRAFT')
+    ) {
+      return res.status(409).json({ error: 'Only published public events can be featured.' });
+    }
+    if (req.body?.featured !== undefined) league.featured = req.body.featured;
+    if (req.body?.unpublished === true) {
+      const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+      if (!reason || reason.length > 500) {
+        return res.status(400).json({ error: 'Add a moderation reason of 1 to 500 characters.' });
+      }
+      league.unpublishedAt = new Date().toISOString();
+      league.unpublishedReason = reason;
+    } else if (req.body?.unpublished === false) {
+      delete league.unpublishedAt;
+      delete league.unpublishedReason;
+    }
+    saveDatabase(db);
+    res.json({ league, db });
+  });
 
   app.get('/api/admin/leagues/:id/managers', async (req, res) => {
     const identity = await verifiedIdentity(req, res);
@@ -6589,6 +6818,10 @@ export async function createApp() {
           createdAt: row.createdAt,
           profile,
           perks,
+          auditHistory: (db.superAdminAuditLog || [])
+            .filter((entry) => entry.target === userId)
+            .slice(-25)
+            .reverse(),
           planTier: activeSubscription?.planId || (hasActivePass || hasGracePeriod ? hostingPlanForUser(userId) : 'none'),
           stripeStatus: latestSubscription?.status || 'not connected',
           paymentStatus,
@@ -6601,10 +6834,73 @@ export async function createApp() {
           lastActivityAt: profile?.lastActivityAt,
         };
       });
-      res.json({ hosts });
+      const organizationBreakdown = {
+        business: hosts.filter((host) => host.profile?.organizationType === 'business').length,
+        personal: hosts.filter((host) => host.profile?.organizationType === 'personal').length,
+        school: hosts.filter((host) => host.profile?.organizationType === 'school').length,
+      };
+      res.json({
+        hosts,
+        metrics: {
+          totalHosts: hosts.length,
+          organizationBreakdown,
+          activeEvents: db.leagues.filter((league) => league.status !== 'DRAFT' && league.status !== 'COMPLETED').length,
+          onCallUsage: db.players.filter((player) => Boolean(player.onCallPartner) && !player.registrationCancelledAt).length,
+        },
+      });
     } catch (error) {
       console.error('Unable to load platform host accounts.', error);
       res.status(503).json({ error: 'Could not load host accounts right now.' });
+    }
+  });
+
+  app.get('/api/admin/hosts/export.csv', async (_req, res) => {
+    try {
+      const csvValue = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+      const rows: unknown[][] = [[
+      'record_type', 'user_id', 'email', 'admin_name', 'league_name', 'organization_type',
+      'invite_code', 'tier', 'payment_status', 'status', 'perk_type', 'months_granted',
+      'discount_percent', 'reason', 'granted_at', 'starts_at', 'expires_at',
+      'revoked_at', 'granted_by_user_id', 'revoked_by_user_id', 'revocation_reason',
+      ]];
+      const [hostRows] = await getMariaDbPool().execute<RowDataPacket[]>(
+      `SELECT id, email FROM ball_out_users
+       WHERE role = 'host-admin' AND email_verified_at IS NOT NULL
+       ORDER BY created_at DESC`
+      );
+      for (const hostRow of hostRows) {
+      const userId = String(hostRow.id);
+      const profile = db.hostProfiles.find((entry) => entry.userId === userId);
+      const activeSubscription = db.hostingSubscriptions.find((entry) =>
+        entry.userId === userId && entry.status === 'active' &&
+        (!(entry.expiresAt || entry.currentPeriodEnd) ||
+          Date.parse(entry.expiresAt || entry.currentPeriodEnd || '') > Date.now())
+      );
+      const hasActivePass = db.hostPerks.some((perk) =>
+        perk.userId === userId && perk.type === 'tier-pass' && !perk.revokedAt &&
+        Boolean(perk.expiresAt && Date.parse(perk.expiresAt) > Date.now())
+      );
+      const tier = activeSubscription?.planId || (hasActivePass ? hostingPlanForUser(userId) : 'none');
+      const hostBase = [
+        userId, hostRow.email, profile?.adminName, profile?.leagueName, profile?.organizationType,
+        profile?.setupCode, tier, activeSubscription ? 'paid' : hasActivePass ? 'complimentary' : 'unpaid',
+        profile?.status || 'active',
+      ];
+      rows.push(['host', ...hostBase, ...Array(11).fill('')]);
+      for (const perk of db.hostPerks.filter((entry) => entry.userId === userId)) {
+        rows.push([
+          'perk', ...hostBase, perk.type, perk.monthsGranted, perk.discountPercent, perk.reason,
+          perk.createdAt, perk.startsAt, perk.expiresAt, perk.revokedAt, perk.grantedByUserId,
+          perk.revokedByUserId, perk.revocationReason,
+        ]);
+      }
+      }
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="ball-out-host-directory-and-perks.csv"');
+      res.send(rows.map((row) => row.map(csvValue).join(',')).join('\r\n'));
+    } catch (error) {
+      console.error('Unable to export host directory and perk history.', error);
+      res.status(503).json({ error: 'Could not export host records right now.' });
     }
   });
 
@@ -6712,6 +7008,7 @@ export async function createApp() {
         monthsGranted: months,
         reason,
         createdAt: now.toISOString(),
+        grantedByUserId: identity.userId,
         startsAt: startsAt.toISOString(),
         expiresAt: endsAt.toISOString(),
       };
@@ -6719,9 +7016,9 @@ export async function createApp() {
       saveDatabase(db);
       return res.status(201).json({ perk });
     }
-    if (type !== 'discount' || !Number.isInteger(months) || months < 1 || months > 24 ||
+    if (type !== 'discount' || !Number.isInteger(months) || months < 1 || months > 120 ||
       !Number.isFinite(discountPercent) || discountPercent <= 0 || discountPercent > 100) {
-      return res.status(400).json({ error: 'Discounts require a 1–100% reduction for 1–24 months.' });
+      return res.status(400).json({ error: 'Discounts require a 1–100% reduction for 1–120 months.' });
     }
     const perk: HostPerk = {
       id: uid('host_perk'),
@@ -6731,6 +7028,7 @@ export async function createApp() {
       discountPercent,
       reason,
       createdAt: new Date().toISOString(),
+      grantedByUserId: identity.userId,
     };
     db.hostPerks.push(perk);
     saveDatabase(db);
@@ -6747,12 +7045,26 @@ export async function createApp() {
       (entry) => entry.userId === req.params.userId && entry.id === req.params.perkId
     );
     if (!perk) return res.status(404).json({ error: 'Host perk not found.' });
-    if (!perk.revokedAt) perk.revokedAt = new Date().toISOString();
+    if (!perk.revokedAt) {
+      perk.revokedAt = new Date().toISOString();
+      perk.revokedByUserId = identity.userId;
+      perk.revocationReason = 'Revoked by Super-Admin';
+    }
     saveDatabase(db);
     res.json({ perk });
   });
 
-  app.post('/api/leagues/:id/invite-code', async (req, res) => {
+  app.post(
+    '/api/leagues/:id/invite-code',
+    async (req, res, next) => {
+      const identity = await verifiedIdentity(req, res);
+      if (!identity) return;
+      if (identity.role === 'admin') {
+        return requireSuperAdminSession(req, res, next);
+      }
+      next();
+    },
+    async (req, res) => {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
     const league = db.leagues.find((entry) => entry.id === req.params.id);
@@ -6770,7 +7082,8 @@ export async function createApp() {
     league.inviteCodeHash = hashAuthValue(code);
     saveDatabase(db);
     res.json({ code, leagueId: league.id });
-  });
+    }
+  );
 
   app.post('/api/leagues/:id/invite-access', async (req, res) => {
     const retryAfter = consumePrivateInviteAttempt(req);
@@ -7130,7 +7443,7 @@ export async function createApp() {
   });
 
   // Update Visual Site & Brand Customizer
-  app.patch('/api/brand', async (req, res) => {
+  app.patch('/api/brand', requireSuperAdminSession, async (req, res) => {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
     if (identity.role !== 'admin') {
@@ -7153,6 +7466,12 @@ export async function createApp() {
       (typeof waiverDocumentName !== 'string' || waiverDocumentName.length > 120)
     ) {
       return res.status(400).json({ error: 'Waiver document name must be 120 characters or fewer.' });
+    }
+    if (
+      req.body?.bannerAudience !== undefined &&
+      !['everyone', 'hosts', 'players'].includes(req.body.bannerAudience)
+    ) {
+      return res.status(400).json({ error: 'Choose a valid announcement audience.' });
     }
 
     const { whatAreWeCopy } = req.body || {};
@@ -12187,7 +12506,7 @@ export async function createApp() {
   });
 
   // Promo Codes
-  app.post('/api/promos', async (req, res) => {
+  app.post('/api/promos', requireSuperAdminSession, async (req, res) => {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
     if (identity.role !== 'admin') {
@@ -12231,7 +12550,7 @@ export async function createApp() {
     res.json(db);
   });
 
-  app.patch('/api/promos/:id', async (req, res) => {
+  app.patch('/api/promos/:id', requireSuperAdminSession, async (req, res) => {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
     if (identity.role !== 'admin') {
@@ -12248,7 +12567,7 @@ export async function createApp() {
     res.json(db);
   });
 
-  app.delete('/api/promos/:id', async (req, res) => {
+  app.delete('/api/promos/:id', requireSuperAdminSession, async (req, res) => {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
     if (identity.role !== 'admin') {

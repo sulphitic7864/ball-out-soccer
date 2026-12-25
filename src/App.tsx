@@ -659,6 +659,39 @@ export default function App() {
     }
   }, [currentPath, loading]);
 
+  useEffect(() => {
+    setAdminPasswordGateUnlocked(false);
+    setAdminPasswordGateConfigured(null);
+  }, [auth.isSignedIn, auth.userId]);
+
+  useEffect(() => {
+    if (activeTab !== 'admin' || !auth.isSignedIn) return;
+    let active = true;
+    void (async () => {
+      try {
+        const token = await auth.getToken();
+        if (!token) return;
+        const response = await fetch('/api/admin/account/password-status', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const result = await response.json();
+        if (active && response.ok) {
+          setAdminPasswordGateConfigured(Boolean(result.hasDedicatedPassword));
+          if (result.hasDedicatedPassword) {
+            const accessResponse = await fetch('/api/admin/account/access-status', {
+              headers: { Authorization: `Bearer ${token}` },
+            });
+            const access = await accessResponse.json();
+            if (active && accessResponse.ok) setAdminPasswordGateUnlocked(Boolean(access.authenticated));
+          }
+        }
+      } catch {
+        if (active) setAdminPasswordGateConfigured(null);
+      }
+    })();
+    return () => { active = false; };
+  }, [activeTab, auth.isSignedIn, auth.getToken]);
+
   if (loading) {
     return (
       <div className="min-h-screen bg-[#090D12] text-slate-100">
@@ -742,27 +775,6 @@ export default function App() {
   const hostAdminAccessActive =
     hostProfile?.status !== 'paused' &&
     (hostHasActiveSubscription || hostHasActivePass || hostHasGraceAccess);
-
-  useEffect(() => {
-    if (activeTab !== 'admin' || !auth.isSignedIn) return;
-    let active = true;
-    void (async () => {
-      try {
-        const token = await auth.getToken();
-        if (!token) return;
-        const response = await fetch('/api/admin/account/password-status', {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        const result = await response.json();
-        if (active && response.ok) {
-          setAdminPasswordGateConfigured(Boolean(result.hasDedicatedPassword));
-        }
-      } catch {
-        if (active) setAdminPasswordGateConfigured(null);
-      }
-    })();
-    return () => { active = false; };
-  }, [activeTab, auth.isSignedIn, auth.getToken]);
 
   return (
     <div className="min-h-screen bg-[#090D12] text-slate-100 flex flex-col">
@@ -894,6 +906,13 @@ export default function App() {
                     });
                     const result = await response.json();
                     if (!response.ok) throw new Error(result.error || 'Could not set the dedicated admin password.');
+                    const verifyResponse = await fetch('/api/admin/account/verify-password', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                      body: JSON.stringify({ adminPassword: adminPasswordGateInput }),
+                    });
+                    const verifyResult = await verifyResponse.json();
+                    if (!verifyResponse.ok) throw new Error(verifyResult.error || 'Could not open Admin with the new password.');
                     setAdminPasswordGateConfigured(true);
                     setAdminPasswordGateUnlocked(true);
                     setAdminPasswordGateInput('');
@@ -1020,6 +1039,7 @@ export default function App() {
             onOpenAccount={() => navigateToTab('account')}
             onDatabaseUpdate={handleDatabaseUpdate}
             onUnlockPrivateLeague={unlockPrivateLeague}
+            currentUserRole={auth.role}
             organizerSlug={organizerSlug}
           />
         )}

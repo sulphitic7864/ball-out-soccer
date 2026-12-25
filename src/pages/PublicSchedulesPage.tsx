@@ -13,7 +13,7 @@ export const PublicSchedulesPage: React.FC<PublicSchedulesPageProps> = ({ db, on
     () =>
       new Set(
         db.leagues
-          .filter((league) => league.visibility !== 'private' && league.status !== 'DRAFT')
+          .filter((league) => league.visibility !== 'private' && league.status !== 'DRAFT' && !league.unpublishedAt)
           .map((league) => league.id)
       ),
     [db.leagues]

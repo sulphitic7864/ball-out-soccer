@@ -43,8 +43,8 @@ export function StaffPage({ scope }: { scope: AdminDashboardPageScope }) {
                   required
                   maxLength={128}
                   autoComplete="current-password"
-                  placeholder="Current password"
-                  aria-label="Current admin password"
+                  placeholder="Current dedicated admin password"
+                  aria-label="Current dedicated admin password"
                   value={currentAdminPassword}
                   onChange={(event) => setCurrentAdminPassword(event.target.value)}
                   className="w-full rounded-lg border border-white/15 bg-[#111821] px-3 py-2.5 text-sm text-white"

@@ -19,10 +19,22 @@ interface HostRow {
   activeSports: string[];
   lastLoginAt?: string;
   lastActivityAt?: string;
+  auditHistory?: Array<{
+    id: string;
+    adminEmail: string;
+    action: string;
+    createdAt: string;
+  }>;
 }
 
 interface HostsResult {
   hosts?: HostRow[];
+  metrics?: {
+    totalHosts: number;
+    organizationBreakdown: { business: number; personal: number; school: number };
+    activeEvents: number;
+    onCallUsage: number;
+  };
   error?: string;
 }
 
@@ -59,6 +71,7 @@ export const PlatformHostManagement: React.FC = () => {
   const [organizationFilter, setOrganizationFilter] = useState('all');
   const [tierFilter, setTierFilter] = useState('all');
   const [paymentFilter, setPaymentFilter] = useState('all');
+  const [metrics, setMetrics] = useState<HostsResult['metrics']>();
 
   const selectedHost = useMemo(
     () => hosts.find((host) => host.userId === selectedUserId),
@@ -93,6 +106,7 @@ export const PlatformHostManagement: React.FC = () => {
     const result = await responseJson<HostsResult>(response);
     const nextHosts = result.hosts || [];
     setHosts(nextHosts);
+    setMetrics(result.metrics);
     setSelectedUserId((current) =>
       nextHosts.some((host) => host.userId === current) ? current : nextHosts[0]?.userId || ''
     );
@@ -131,6 +145,32 @@ export const PlatformHostManagement: React.FC = () => {
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
     return responseJson<{ perk?: HostPerk }>(response);
+  };
+
+  const exportDirectory = async () => {
+    setBusy('export');
+    try {
+      const token = await auth.getToken();
+      if (!token) throw new Error('Sign in with the platform-owner account to export host records.');
+      const response = await fetch('/api/admin/hosts/export.csv', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!response.ok) {
+        const result = await response.json() as { error?: string };
+        throw new Error(result.error || 'Could not export host records.');
+      }
+      const downloadUrl = URL.createObjectURL(await response.blob());
+      const anchor = document.createElement('a');
+      anchor.href = downloadUrl;
+      anchor.download = 'ball-out-host-directory-and-perks.csv';
+      anchor.click();
+      URL.revokeObjectURL(downloadUrl);
+      setStatus('Host directory and perk history exported.');
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : 'Could not export host records.');
+    } finally {
+      setBusy('');
+    }
   };
 
   const saveControls = async (host: HostRow, changes: Record<string, unknown>, action: string) => {
@@ -218,10 +258,33 @@ export const PlatformHostManagement: React.FC = () => {
         <div className="rounded-xl border border-white/10 bg-[#111821] p-5 text-sm text-slate-400">No verified organizer accounts yet.</div>
       ) : (
         <>
+        {metrics && (
+          <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+            {[
+              ['Total hosts', metrics.totalHosts],
+              ['Business / Personal / School', `${metrics.organizationBreakdown.business} / ${metrics.organizationBreakdown.personal} / ${metrics.organizationBreakdown.school}`],
+              ['Active events', metrics.activeEvents],
+              ['On-Call participants', metrics.onCallUsage],
+              ['Paid or complimentary', hosts.filter((host) => host.hasActiveEntitlement).length],
+            ].map(([label, value]) => (
+              <div key={label} className="rounded-xl border border-white/10 bg-[#111821] p-4">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{label}</p>
+                <p className="mt-2 text-xl font-bold text-white">{value}</p>
+              </div>
+            ))}
+          </section>
+        )}
         <section className="space-y-4 rounded-xl border border-white/10 bg-[#111821] p-5">
           <div>
-            <h3 className="font-display text-xl font-bold text-white">One-time host onboarding profiles</h3>
-            <p className="mt-1 text-sm text-slate-400">Search or filter verified host accounts, review saved onboarding details, and grant a tier pass.</p>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-display text-xl font-bold text-white">One-time host onboarding profiles</h3>
+                <p className="mt-1 text-sm text-slate-400">Search or filter verified host accounts, review saved onboarding details, and grant a tier pass.</p>
+              </div>
+              <button type="button" disabled={busy !== ''} onClick={() => void exportDirectory()} className="min-h-10 rounded-lg border border-white/15 px-3 text-sm font-semibold text-white disabled:opacity-50">
+                {busy === 'export' ? 'Exporting…' : 'Export directory + perks CSV'}
+              </button>
+            </div>
           </div>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <label className="text-xs text-slate-400">Search name, league, email, or 6-digit code
@@ -433,16 +496,18 @@ export const PlatformHostManagement: React.FC = () => {
                       <option value="tier-pass">Tier pass</option><option value="discount">Monthly discount</option>
                     </select>
                   </label>
-                  <label className="text-xs text-slate-400">{perkType === 'tier-pass' ? 'Pass duration' : 'Discount duration'}
-                    <select value={perkMonths} onChange={(event) => setPerkMonths(event.target.value)} className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-white">
-                      {perkType === 'tier-pass'
-                        ? <><option value="1">1 month</option><option value="4">4 months</option></>
-                        : Array.from({ length: 24 }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1} months</option>)}
-                    </select>
+                  <label className="text-xs text-slate-400">{perkType === 'tier-pass' ? 'Pass duration' : 'Discount duration in months'}
+                    {perkType === 'tier-pass' ? (
+                      <select value={perkMonths} onChange={(event) => setPerkMonths(event.target.value)} className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-white">
+                        <option value="1">1 month</option><option value="4">4 months</option>
+                      </select>
+                    ) : (
+                      <input type="number" min="1" max="120" step="1" required value={perkMonths} onChange={(event) => setPerkMonths(event.target.value)} className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-white" />
+                    )}
                   </label>
                   {perkType === 'discount' && (
                     <label className="text-xs text-slate-400">Discount percent
-                      <input type="number" min="1" max="100" value={discountPercent} onChange={(event) => setDiscountPercent(event.target.value)} className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-white" />
+                      <input type="number" min="1" max="100" step="0.01" value={discountPercent} onChange={(event) => setDiscountPercent(event.target.value)} className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-white" />
                     </label>
                   )}
                   <label className="text-xs text-slate-400 md:col-span-2">Source / reason note
@@ -466,7 +531,8 @@ export const PlatformHostManagement: React.FC = () => {
                               : `${perk.discountPercent}% discount for ${perk.monthsGranted} months`}
                             {perk.revokedAt ? ' · Revoked' : ` · ${perk.monthsRemaining ?? perk.monthsGranted} months remaining`}
                           </p>
-                          <p className="mt-1 text-xs text-slate-400">{perk.reason} · Granted {displayDate(perk.createdAt)}</p>
+                          <p className="mt-1 text-xs text-slate-400">{perk.reason} · Granted {displayDate(perk.createdAt)}{perk.grantedByUserId ? ` by ${perk.grantedByUserId}` : ''}</p>
+                          {perk.revokedAt && <p className="mt-1 text-xs text-rose-300">Revoked {displayDate(perk.revokedAt)}{perk.revokedByUserId ? ` by ${perk.revokedByUserId}` : ''}{perk.revocationReason ? ` · ${perk.revocationReason}` : ''}</p>}
                         </div>
                         {!perk.revokedAt && (
                           <button type="button" disabled={busy !== ''} onClick={() => void revokePerk(perk)} className="min-h-9 rounded-lg border border-rose-400/30 px-3 text-xs font-semibold text-rose-200 disabled:opacity-50">
@@ -478,6 +544,19 @@ export const PlatformHostManagement: React.FC = () => {
                   </ul>
                 )}
               </section>
+              {selectedHost.auditHistory && selectedHost.auditHistory.length > 0 && (
+                <section className="space-y-3 rounded-xl border border-white/10 bg-[#111821] p-5">
+                  <h4 className="font-display text-lg font-bold text-white">Super-Admin action history</h4>
+                  <ul className="space-y-2">
+                    {selectedHost.auditHistory.map((entry) => (
+                      <li key={entry.id} className="rounded-lg border border-white/5 bg-[#090D12] p-3">
+                        <p className="text-sm font-semibold text-slate-200">{entry.action}</p>
+                        <p className="mt-1 text-xs text-slate-400">{entry.adminEmail} · {displayDate(entry.createdAt)}</p>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
             </div>
           )}
         </div>

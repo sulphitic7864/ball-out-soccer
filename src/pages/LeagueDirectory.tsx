@@ -50,6 +50,7 @@ interface LeagueDirectoryProps {
   onDatabaseUpdate: (db: LeagueDatabase) => void;
   onUnlockPrivateLeague: (code: string) => Promise<void>;
   organizerSlug?: string;
+  currentUserRole?: 'admin' | 'host-admin' | 'user' | null;
 }
 
 export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
@@ -64,6 +65,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
   onDatabaseUpdate,
   onUnlockPrivateLeague,
   organizerSlug,
+  currentUserRole,
 }) => {
   const [typeFilter, setTypeFilter] = useState<DirectoryType>(selectedLeagueType);
   const [registrationFilters, setRegistrationFilters] = useState<RegistrationFilter[]>([]);
@@ -80,6 +82,12 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
   const [privateInviteCode, setPrivateInviteCode] = useState('');
   const setPrivateInviteNotice = (message: string) => notifyToastFromMessage(message);
   const [unlockingPrivateLeague, setUnlockingPrivateLeague] = useState(false);
+  const bannerAudience = db.brand.bannerAudience || 'everyone';
+  const showSiteBanner = db.brand.bannerEnabled && (
+    bannerAudience === 'everyone' ||
+    (bannerAudience === 'hosts' && (currentUserRole === 'host-admin' || currentUserRole === 'admin')) ||
+    (bannerAudience === 'players' && currentUserRole !== 'host-admin')
+  );
   const normalizedUserEmail = currentUserEmail?.trim().toLowerCase();
   const userRegistrationsByLeague = useMemo(
     () =>
@@ -131,7 +139,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
   const filteredListings = useMemo(() => {
     const query = searchQuery.trim().toLocaleLowerCase();
     const matchesFilters = (lg: League) => {
-      if (lg.status === 'DRAFT') return false;
+      if (lg.status === 'DRAFT' || lg.unpublishedAt) return false;
       if (organizerSlug && lg.customSlug?.toLowerCase() !== organizerSlug) return false;
       if (
         query &&
@@ -188,7 +196,8 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
       publicLeagues:
         visibilityFilter === 'Private'
           ? []
-          : matches.filter((league) => league.visibility !== 'private'),
+          : matches.filter((league) => league.visibility !== 'private')
+            .sort((left, right) => Number(Boolean(right.featured)) - Number(Boolean(left.featured))),
       privateLeagues:
         visibilityFilter === 'Public'
           ? []
@@ -328,7 +337,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
   return (
     <div className="flex flex-col gap-12 pb-20">
       {/* Site-Wide Pre-Season / Testing Banner */}
-      {db.brand.bannerEnabled && (
+      {showSiteBanner && (
         <div className="order-first border-b border-white/10 bg-[#111821] px-4 py-2.5">
           <div className="mx-auto max-w-7xl flex flex-col sm:flex-row items-center justify-between gap-2 text-xs">
             <span className="font-medium text-slate-200 text-center sm:text-left">
@@ -645,7 +654,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
               <span className="text-[11px] text-slate-400">Leagues &amp; Tournaments</span>
               <span className="font-mono-num text-sm font-bold text-white">
                 {db.leagues.filter(
-                  (league) => league.visibility !== 'private' && league.status !== 'DRAFT'
+                  (league) => league.visibility !== 'private' && league.status !== 'DRAFT' && !league.unpublishedAt
                 ).length}
               </span>
             </div>
@@ -1068,6 +1077,9 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
                       </span>
                       {league.visibility === 'private' && (
                         <span className="rounded-full border border-amber-300/30 bg-amber-300/10 px-2 py-1 text-amber-100">Private</span>
+                      )}
+                      {league.featured && (
+                        <span className="rounded-full border border-emerald-300/30 bg-emerald-300/10 px-2 py-1 text-emerald-100">Featured</span>
                       )}
                       {league.hostOrganizationType === 'school' && (
                         <span className="rounded-full border border-sky-300/30 bg-sky-300/10 px-2 py-1 text-sky-100">

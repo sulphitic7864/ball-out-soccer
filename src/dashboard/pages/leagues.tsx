@@ -25,6 +25,28 @@ export function LeaguesPage({ scope }: { scope: AdminDashboardPageScope }) {
   const [inviteCode, setInviteCode] = useState('');
   const [inviteCodeLeagueId, setInviteCodeLeagueId] = useState('');
   const [inviteCodeBusy, setInviteCodeBusy] = useState('');
+  const [moderationBusy, setModerationBusy] = useState('');
+
+  const updateModeration = async (leagueId: string, changes: { featured?: boolean; unpublished?: boolean; reason?: string }) => {
+    setModerationBusy(leagueId);
+    try {
+      const token = await account.getToken();
+      if (!token) throw new Error('Sign in with the platform-owner account to moderate events.');
+      const response = await fetch(`/api/admin/leagues/${leagueId}/moderation`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(changes),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Could not update event moderation.');
+      onDatabaseUpdate(result.db as LeagueDatabase);
+      setStatusMsg('Event moderation settings saved.');
+    } catch (error) {
+      setStatusMsg(error instanceof Error ? error.message : 'Could not update event moderation.');
+    } finally {
+      setModerationBusy('');
+    }
+  };
 
   const handleGenerateInviteCode = async (leagueId: string) => {
     setInviteCodeBusy(leagueId);
@@ -999,6 +1021,38 @@ h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300
                           <option value="LIVE">LIVE</option>
                           <option value="COMPLETED">COMPLETED</option>
                         </select>
+                        {authRole === 'admin' && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={moderationBusy === lg.id}
+                              onClick={() => void updateModeration(lg.id, { featured: !lg.featured })}
+                              className="min-h-[38px] rounded-lg border border-amber-300/30 px-3 py-1.5 text-xs font-semibold text-amber-100 disabled:opacity-50"
+                            >
+                              {lg.featured ? 'Unfeature event' : 'Feature event'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={moderationBusy === lg.id}
+                              onClick={() => {
+                                if (lg.unpublishedAt) {
+                                  void updateModeration(lg.id, { unpublished: false });
+                                  return;
+                                }
+                                const reason = window.prompt('Reason for unpublishing this event:')?.trim();
+                                if (reason) void updateModeration(lg.id, { unpublished: true, reason });
+                              }}
+                              className="min-h-[38px] rounded-lg border border-rose-300/30 px-3 py-1.5 text-xs font-semibold text-rose-100 disabled:opacity-50"
+                            >
+                              {lg.unpublishedAt ? 'Republish event' : 'Unpublish event'}
+                            </button>
+                          </>
+                        )}
+                        {lg.unpublishedAt && (
+                          <span className="w-full text-xs text-rose-200">
+                            Unpublished: {lg.unpublishedReason || 'Moderation action'}
+                          </span>
+                        )}
 
                         <button
                           type="button"
