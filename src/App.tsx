@@ -1315,7 +1315,11 @@ export default function App() {
             onDatabaseUpdate={handleDatabaseUpdate}
             selectedLeagueId={selectedLeagueId}
             selectedTeamId={selectedTeamId}
-            onOpenSchedule={() => navigateToTab('hub')}
+            onOpenSchedule={(leagueId) => {
+              if (leagueId) selectActiveLeague(leagueId);
+              navigateToTab('hub');
+            }}
+            onSelectLeague={selectActiveLeague}
             onOpenCommunity={(section) => navigateToCommunity(section)}
             onOpenTeam={(teamId, clubhouseTab = 'locker') => {
               setSelectedClubhouseTab(clubhouseTab);

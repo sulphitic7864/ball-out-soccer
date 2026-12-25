@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
   ArrowRight,
@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { useAppAuth } from '../auth/AuthProvider.tsx';
 import { notifyToast } from '../utils/toastNotifications.ts';
-import type { LeagueDatabase, Match, Player, PlayerPosition } from '../types.ts';
+import type { HostSport, LeagueDatabase, Match, Player, PlayerPosition } from '../types.ts';
 import { TeamRegistrationInvites } from '../components/TeamRegistrationInvites.tsx';
 
 interface UserDashboardProps {
@@ -19,7 +19,8 @@ interface UserDashboardProps {
   selectedLeagueId: string;
   selectedTeamId: string;
   onDatabaseUpdate: (db: LeagueDatabase) => void;
-  onOpenSchedule: () => void;
+  onOpenSchedule: (leagueId?: string) => void;
+  onSelectLeague: (leagueId: string) => void;
   onOpenCommunity: (
     section: 'my-leagues' | 'rosters' | 'subs' | 'chat' | 'messages' | 'rides' | 'ticker'
   ) => void;
@@ -66,12 +67,14 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   selectedTeamId,
   onDatabaseUpdate,
   onOpenSchedule,
+  onSelectLeague,
   onOpenCommunity,
   onOpenTeam,
   onOpenMarket,
   onBrowsePrograms,
 }) => {
   const auth = useAppAuth();
+  const [selectedSport, setSelectedSport] = useState<HostSport | 'all'>('all');
   const [profileDrafts, setProfileDrafts] = useState<Record<string, ProfileDraft>>({});
   const setProfileFeedback = (feedback: ProfileFeedback | null) => {
     if (feedback) notifyToast(feedback.message, feedback.isError ? 'error' : 'success');
@@ -90,7 +93,6 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     const email = auth.email?.trim().toLowerCase();
     const matchingPlayers = db.players.filter(
       (player) =>
-        (!selectedLeagueId || player.leagueId === selectedLeagueId) &&
         (
           player.email.trim().toLowerCase() === email ||
           player.onCallPartner?.partnerEmail.trim().toLowerCase() === email
@@ -101,14 +103,12 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     const captainTeams = db.teams.filter(
       (team) =>
         team.captainAccountId === auth.userId &&
-        (!selectedLeagueId || team.leagueId === selectedLeagueId) &&
         !team.registrationUnavailable
     );
     const hostLeagues = db.leagues.filter(
       (league) =>
         auth.isHostAdmin &&
-        league.ownerUserId === auth.userId &&
-        (!selectedLeagueId || league.id === selectedLeagueId)
+        league.ownerUserId === auth.userId
     );
     const hostLeagueIds = new Set(hostLeagues.map((league) => league.id));
     const hostedTeams = db.teams.filter(
@@ -136,6 +136,17 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     const linkedLeagues = db.leagues.filter((league) => leagueIds.has(league.id));
     const linkedMatches = db.matches.filter((match) => {
       if (!teamIds.has(match.homeTeamId) && !teamIds.has(match.awayTeamId)) return false;
+      const matchSport = db.leagues.find((league) => league.id === match.leagueId)?.sport || 'soccer';
+      if (selectedSport !== 'all' && matchSport !== selectedSport) return false;
+      if (
+        selectedSport !== 'all' &&
+        selectedTeamId &&
+        teamIds.has(selectedTeamId) &&
+        match.homeTeamId !== selectedTeamId &&
+        match.awayTeamId !== selectedTeamId
+      ) {
+        return false;
+      }
       const rotationPlayer = linkedPlayers.find(
         (player) =>
           player.onCallPartner &&
@@ -176,7 +187,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
           (!selectedLeagueId || entry.leagueId === selectedLeagueId)
       ),
     };
-  }, [auth.email, auth.isHostAdmin, auth.userId, db, selectedLeagueId]);
+  }, [auth.email, auth.isHostAdmin, auth.userId, db, selectedLeagueId, selectedSport, selectedTeamId]);
 
   const gamesPlayed = players.reduce((total, player) => total + (player.gamesPlayed || 0), 0);
   const goals = players.reduce((total, player) => total + (player.goals || 0), 0);
@@ -187,8 +198,37 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   const pendingRegistrations = players.filter(
     (player) => player.registrationStatus !== 'Complete' || !player.waiverSigned
   ).length;
-  const activeLeague = leagues.find((league) => league.id === selectedLeagueId);
-  const activeLeagueTeams = teams.filter((team) => team.leagueId === selectedLeagueId);
+  const activeLeague =
+    leagues.find((league) => league.id === selectedLeagueId) || leagues[0];
+  const activeLeagueId = activeLeague?.id || selectedLeagueId;
+  useEffect(() => {
+    if (activeLeague && activeLeague.id !== selectedLeagueId) {
+      onSelectLeague(activeLeague.id);
+    }
+  }, [activeLeague?.id, onSelectLeague, selectedLeagueId]);
+  const availableSports = Array.from(
+    new Set(leagues.map((league) => league.sport || 'soccer'))
+  ) as HostSport[];
+  useEffect(() => {
+    if (activeLeague) setSelectedSport(activeLeague.sport || 'soccer');
+  }, [activeLeague?.id, activeLeague?.sport]);
+  const scheduleLeagueId =
+    upcomingMatches[0]?.leagueId ||
+    recentResults[0]?.leagueId ||
+    leagues.find(
+      (league) =>
+        selectedSport === 'all'
+          ? league.id === activeLeagueId
+          : (league.sport || 'soccer') === selectedSport
+    )?.id ||
+    activeLeagueId;
+  const selectSport = (sport: HostSport | 'all') => {
+    setSelectedSport(sport);
+    if (sport === 'all') return;
+    const sportLeague = leagues.find((league) => (league.sport || 'soccer') === sport);
+    if (sportLeague && sportLeague.id !== selectedLeagueId) onSelectLeague(sportLeague.id);
+  };
+  const activeLeagueTeams = teams.filter((team) => team.leagueId === activeLeagueId);
   const activeTeam =
     activeLeagueTeams.find((team) => team.id === selectedTeamId) ||
     activeLeagueTeams[0];
@@ -212,7 +252,9 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   const primaryPlayer =
     activePlayer ||
     players.find(
-      (player) => player.email.trim().toLowerCase() === normalizedAccountEmail
+      (player) =>
+        player.leagueId === activeLeagueId &&
+        player.email.trim().toLowerCase() === normalizedAccountEmail
     );
   const activeOnCallRole =
     activePlayer?.onCallPartner && normalizedAccountEmail
@@ -224,7 +266,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     ? db.matches
         .filter(
           (match) =>
-            match.leagueId === selectedLeagueId &&
+            match.leagueId === activeLeagueId &&
             match.status === 'Scheduled' &&
             match.scheduleAlertStatus !== 'Cancelled' &&
             (match.homeTeamId === activeTeam.id || match.awayTeamId === activeTeam.id) &&
@@ -452,7 +494,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       <header className="flex flex-col justify-between gap-4 border-b border-white/10 pb-6 sm:flex-row sm:items-end">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-400">
-            Player account
+            {auth.isHostAdmin ? 'League workspace' : 'Player account'}
           </p>
           <h1 className="mt-1 font-display text-3xl font-bold text-white sm:text-4xl">Overview</h1>
           <p className="mt-2 text-sm text-slate-400">{auth.email}</p>
@@ -537,7 +579,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
           <div className="flex flex-wrap gap-2 border-t border-white/10 pt-4">
             <button
               type="button"
-              onClick={onOpenSchedule}
+              onClick={() => onOpenSchedule(activeLeagueId)}
               className="min-h-10 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
             >
               Open Hub
@@ -607,7 +649,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       <section aria-labelledby="account-operations-title" className="space-y-4">
         <div>
           <h2 id="account-operations-title" className="font-display text-xl font-bold text-white">
-            Your soccer operations
+            Your league activity
           </h2>
           <p className="mt-1 text-sm text-slate-400">
             Jump into the existing team, fixture, ride, and player-market tools.
@@ -617,7 +659,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
           <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-1">
             <button
               type="button"
-              onClick={onOpenSchedule}
+              onClick={() => onOpenSchedule(scheduleLeagueId)}
               className="flex min-h-16 items-center gap-3 rounded-xl border border-white/10 bg-[#111821] p-4 text-left hover:border-emerald-500/30 hover:bg-white/5"
             >
               <CalendarDays className="h-5 w-5 shrink-0 text-emerald-400" aria-hidden="true" />
@@ -914,6 +956,38 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
         )}
       </section>
 
+      <section aria-label="Sport schedule filter" className="space-y-4">
+        <div>
+          <h2 className="font-display text-xl font-bold text-white">Your schedule</h2>
+          <p className="mt-1 text-sm text-slate-400">
+            Filter by sport; each sport view follows your selected team.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Filter schedule by sport">
+          {([
+            { id: 'all', label: 'All sports' },
+            ...availableSports.map((sport) => ({
+              id: sport,
+              label: sport.charAt(0).toUpperCase() + sport.slice(1),
+            })),
+          ] as const).map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              aria-pressed={selectedSport === option.id}
+              onClick={() => selectSport(option.id)}
+              className={`min-h-10 rounded-full border px-4 py-2 text-sm font-semibold transition-colors ${
+                selectedSport === option.id
+                  ? 'border-emerald-400 bg-emerald-400 text-slate-950'
+                  : 'border-white/15 bg-[#111821] text-slate-300 hover:border-emerald-400/50 hover:text-white'
+              }`}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      </section>
+
       <section className="grid gap-6 lg:grid-cols-2">
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-3">
@@ -923,7 +997,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
             </div>
             <button
               type="button"
-              onClick={onOpenSchedule}
+              onClick={() => onOpenSchedule(scheduleLeagueId)}
               className="text-xs font-semibold text-emerald-300 hover:text-emerald-200"
             >
               Full schedule
@@ -933,7 +1007,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
             <ul className="space-y-2">{upcomingMatches.map((match) => renderMatch(match, false))}</ul>
           ) : (
             <p className="rounded-xl border border-white/10 bg-[#111821] p-4 text-sm text-slate-400">
-              No upcoming fixtures are scheduled for your teams.
+              No upcoming {selectedSport === 'all' ? '' : `${selectedSport} `}fixtures are scheduled for your linked teams.
             </p>
           )}
         </div>
