@@ -6541,6 +6541,34 @@ export async function createApp() {
               left.currentPeriodEnd || left.expiresAt || ''
             )
           );
+        const activeSubscription = subscriptions.find((entry) => {
+          if (entry.status !== 'active') return false;
+          const expiry = entry.expiresAt || entry.currentPeriodEnd;
+          return !expiry || Date.parse(expiry) > Date.now();
+        });
+        const hasActivePass = db.hostPerks.some(
+          (perk) =>
+            perk.userId === userId &&
+            perk.type === 'tier-pass' &&
+            !perk.revokedAt &&
+            (!perk.startsAt || Date.parse(perk.startsAt) <= Date.now()) &&
+            Boolean(perk.expiresAt && Date.parse(perk.expiresAt) > Date.now())
+        );
+        const hasGracePeriod = Boolean(
+          profile?.gracePeriodEndsAt && Date.parse(profile.gracePeriodEndsAt) > Date.now()
+        );
+        const latestSubscription = subscriptions[0];
+        const paymentStatus = activeSubscription
+          ? 'paid'
+          : hasActivePass || hasGracePeriod
+            ? 'complimentary'
+            : latestSubscription?.status === 'past_due'
+              ? 'past_due'
+              : latestSubscription?.status === 'pending'
+                ? 'pending'
+                : latestSubscription?.status === 'cancelled'
+                  ? 'cancelled'
+                  : 'unpaid';
         const leagues = db.leagues.filter((league) => league.ownerUserId === userId);
         const leagueIds = new Set(leagues.map((league) => league.id));
         const perks = db.hostPerks
@@ -6561,8 +6589,10 @@ export async function createApp() {
           createdAt: row.createdAt,
           profile,
           perks,
-          planTier: subscriptions.find((entry) => entry.status === 'active')?.planId || 'none',
-          stripeStatus: subscriptions[0]?.status || 'not connected',
+          planTier: activeSubscription?.planId || (hasActivePass || hasGracePeriod ? hostingPlanForUser(userId) : 'none'),
+          stripeStatus: latestSubscription?.status || 'not connected',
+          paymentStatus,
+          hasActiveEntitlement: hasActiveHostingEntitlement(userId),
           teamCount: db.teams.filter((team) => leagueIds.has(team.leagueId)).length,
           playerCount: db.players.filter((player) => leagueIds.has(player.leagueId)).length,
           eventCount: leagues.length,

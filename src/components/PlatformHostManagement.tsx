@@ -11,6 +11,8 @@ interface HostRow {
   perks: Array<HostPerk & { monthsRemaining?: number }>;
   planTier: string;
   stripeStatus: string;
+  paymentStatus: 'paid' | 'complimentary' | 'past_due' | 'pending' | 'cancelled' | 'unpaid';
+  hasActiveEntitlement: boolean;
   teamCount: number;
   playerCount: number;
   eventCount: number;
@@ -53,11 +55,34 @@ export const PlatformHostManagement: React.FC = () => {
   const [perkMonths, setPerkMonths] = useState('1');
   const [discountPercent, setDiscountPercent] = useState('10');
   const [perkReason, setPerkReason] = useState('');
+  const [hostSearch, setHostSearch] = useState('');
+  const [organizationFilter, setOrganizationFilter] = useState('all');
+  const [tierFilter, setTierFilter] = useState('all');
+  const [paymentFilter, setPaymentFilter] = useState('all');
 
   const selectedHost = useMemo(
     () => hosts.find((host) => host.userId === selectedUserId),
     [hosts, selectedUserId]
   );
+  const filteredHosts = useMemo(() => {
+    const query = hostSearch.trim().toLowerCase();
+    return hosts.filter((host) => {
+      const profile = host.profile;
+      const matchesSearch =
+        !query ||
+        [
+          host.email,
+          profile?.adminName,
+          profile?.leagueName,
+          profile?.setupCode,
+        ].some((value) => value?.toLowerCase().includes(query));
+      const matchesOrganization =
+        organizationFilter === 'all' || profile?.organizationType === organizationFilter;
+      const matchesTier = tierFilter === 'all' || host.planTier === tierFilter;
+      const matchesPayment = paymentFilter === 'all' || host.paymentStatus === paymentFilter;
+      return matchesSearch && matchesOrganization && matchesTier && matchesPayment;
+    });
+  }, [hosts, hostSearch, organizationFilter, tierFilter, paymentFilter]);
 
   const loadHosts = useCallback(async () => {
     const token = await auth.getToken();
@@ -145,6 +170,24 @@ export const PlatformHostManagement: React.FC = () => {
     }
   };
 
+  const grantTierPass = async (host: HostRow, months: 1 | 4) => {
+    setBusy(`${host.userId}:tier-pass:${months}`);
+    setStatus('');
+    try {
+      await send(`/api/admin/hosts/${host.userId}/perks`, 'POST', {
+        type: 'tier-pass',
+        months,
+        reason: `Super-Admin ${months}-month tier pass`,
+      });
+      await loadHosts();
+      setStatus(`${months}-month tier pass granted to ${host.profile?.adminName || host.email}.`);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : 'Could not grant the tier pass.');
+    } finally {
+      setBusy('');
+    }
+  };
+
   const revokePerk = async (perk: HostPerk) => {
     if (!selectedHost) return;
     setBusy(`revoke:${perk.id}`);
@@ -174,9 +217,127 @@ export const PlatformHostManagement: React.FC = () => {
       ) : hosts.length === 0 ? (
         <div className="rounded-xl border border-white/10 bg-[#111821] p-5 text-sm text-slate-400">No verified organizer accounts yet.</div>
       ) : (
+        <>
+        <section className="space-y-4 rounded-xl border border-white/10 bg-[#111821] p-5">
+          <div>
+            <h3 className="font-display text-xl font-bold text-white">One-time host onboarding profiles</h3>
+            <p className="mt-1 text-sm text-slate-400">Search or filter verified host accounts, review saved onboarding details, and grant a tier pass.</p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <label className="text-xs text-slate-400">Search name, league, email, or 6-digit code
+              <input value={hostSearch} onChange={(event) => setHostSearch(event.target.value)} placeholder="Search hosts…" className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white" />
+            </label>
+            <label className="text-xs text-slate-400">Organization type
+              <select value={organizationFilter} onChange={(event) => setOrganizationFilter(event.target.value)} className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white">
+                <option value="all">All organizations</option>
+                <option value="business">Business</option>
+                <option value="personal">Personal</option>
+                <option value="school">School</option>
+              </select>
+            </label>
+            <label className="text-xs text-slate-400">Tier
+              <select value={tierFilter} onChange={(event) => setTierFilter(event.target.value)} className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white">
+                <option value="all">All tiers</option>
+                <option value="none">No active tier</option>
+                <option value="starter">Starter</option>
+                <option value="league">Pro Club</option>
+                <option value="club">Enterprise</option>
+              </select>
+            </label>
+            <label className="text-xs text-slate-400">Payment status
+              <select value={paymentFilter} onChange={(event) => setPaymentFilter(event.target.value)} className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white">
+                <option value="all">All payment statuses</option>
+                <option value="paid">Paid subscription</option>
+                <option value="complimentary">Pass / grace access</option>
+                <option value="past_due">Past due</option>
+                <option value="pending">Pending</option>
+                <option value="cancelled">Cancelled</option>
+                <option value="unpaid">Unpaid</option>
+              </select>
+            </label>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[1050px] text-left text-xs">
+              <thead className="text-slate-500">
+                <tr>
+                  <th className="pb-3 pr-3">Admin Name</th>
+                  <th className="pb-3 pr-3">League Name</th>
+                  <th className="pb-3 pr-3">Organization</th>
+                  <th className="pb-3 pr-3">Invite code</th>
+                  <th className="pb-3 pr-3">Tier</th>
+                  <th className="pb-3 pr-3">Payment</th>
+                  <th className="pb-3 pr-3">Status</th>
+                  <th className="pb-3">Grant pass</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5">
+                {filteredHosts.map((host) => {
+                  const setupComplete = Boolean(host.profile?.setupCompletedAt);
+                  const hostStatus = host.profile?.status === 'paused'
+                    ? 'Paused'
+                    : setupComplete
+                      ? 'Active'
+                      : 'Setup incomplete';
+                  const tierLabel: Record<string, string> = {
+                    none: 'None',
+                    starter: 'Starter',
+                    league: 'Pro Club',
+                    club: 'Enterprise',
+                  };
+                  const paymentLabel: Record<HostRow['paymentStatus'], string> = {
+                    paid: 'Paid',
+                    complimentary: 'Pass / grace',
+                    past_due: 'Past due',
+                    pending: 'Pending',
+                    cancelled: 'Cancelled',
+                    unpaid: 'Unpaid',
+                  };
+                  return (
+                    <tr key={host.userId} className={selectedUserId === host.userId ? 'bg-emerald-500/5' : ''}>
+                      <td className="py-3 pr-3">
+                        <button type="button" onClick={() => setSelectedUserId(host.userId)} className="text-left font-semibold text-white hover:text-emerald-200">
+                          {host.profile?.adminName || '—'}
+                        </button>
+                        <span className="mt-1 block text-[10px] text-slate-500">{host.email}</span>
+                      </td>
+                      <td className="py-3 pr-3 text-slate-200">{host.profile?.leagueName || '—'}</td>
+                      <td className="py-3 pr-3 capitalize text-slate-300">{host.profile?.organizationType || '—'}</td>
+                      <td className="py-3 pr-3 font-mono tracking-widest text-slate-200">{host.profile?.setupCode || '—'}</td>
+                      <td className="py-3 pr-3 text-slate-200">{tierLabel[host.planTier] || host.planTier}</td>
+                      <td className="py-3 pr-3">
+                        <span className={host.hasActiveEntitlement ? 'font-semibold text-emerald-300' : 'font-semibold text-amber-200'}>
+                          {paymentLabel[host.paymentStatus]}
+                        </span>
+                      </td>
+                      <td className="py-3 pr-3">
+                        <span className={hostStatus === 'Paused' ? 'text-rose-300' : hostStatus === 'Active' ? 'text-emerald-300' : 'text-amber-200'}>
+                          {hostStatus}
+                        </span>
+                      </td>
+                      <td className="py-3">
+                        <div className="flex gap-2">
+                          <button type="button" disabled={busy !== ''} onClick={() => void grantTierPass(host, 1)} className="rounded-md border border-emerald-400/30 px-2 py-1.5 font-semibold text-emerald-200 disabled:opacity-50">
+                            {busy === `${host.userId}:tier-pass:1` ? 'Granting…' : '1 month'}
+                          </button>
+                          <button type="button" disabled={busy !== ''} onClick={() => void grantTierPass(host, 4)} className="rounded-md border border-emerald-400/30 px-2 py-1.5 font-semibold text-emerald-200 disabled:opacity-50">
+                            {busy === `${host.userId}:tier-pass:4` ? 'Granting…' : '4 months'}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {filteredHosts.length === 0 && (
+                  <tr><td colSpan={8} className="py-8 text-center text-sm text-slate-400">No host accounts match these filters.</td></tr>
+                )}
+              </tbody>
+            </table>
+            <p className="mt-3 text-[11px] text-slate-500">{filteredHosts.length} of {hosts.length} host accounts</p>
+          </div>
+        </section>
         <div className="grid gap-5 xl:grid-cols-[minmax(260px,0.8fr)_minmax(0,2fr)]">
           <nav aria-label="Host accounts" className="space-y-2">
-            {hosts.map((host) => (
+            {filteredHosts.map((host) => (
               <button
                 key={host.userId}
                 type="button"
@@ -320,6 +481,7 @@ export const PlatformHostManagement: React.FC = () => {
             </div>
           )}
         </div>
+        </>
       )}
     </section>
   );
