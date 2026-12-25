@@ -133,8 +133,18 @@ export const Clubhouse: React.FC<ClubhouseProps> = ({
         )
       : [];
   const userTeamIds = new Set(userPlayers.map((player) => player.teamId));
+  const hostedLeagueIds = new Set(
+    auth.isHostAdmin
+      ? db.leagues
+          .filter((entry) => entry.ownerUserId === auth.userId)
+          .map((entry) => entry.id)
+      : []
+  );
   const userTeams = db.teams.filter(
-    (entry) => userTeamIds.has(entry.id) && !entry.registrationUnavailable
+    (entry) =>
+      (userTeamIds.has(entry.id) || hostedLeagueIds.has(entry.leagueId)) &&
+      !entry.registrationUnavailable &&
+      !entry.registrationCancelledAt
   );
   const activeLeagueTeams = selectedLeagueId
     ? userTeams.filter((entry) => entry.leagueId === selectedLeagueId)

@@ -135,6 +135,12 @@ export const TopBar: React.FC<TopBarProps> = ({
     },
   ];
   const navItems = isPlayerWorkspace ? playerNavItems : publicNavItems;
+  const isSelectedTeamWorkspace =
+    isPlayerWorkspace && activeTab === 'clubhouse' && Boolean(selectedTeamId);
+  const mobileNavItems =
+    isPlayerWorkspace && !isSelectedTeamWorkspace
+      ? playerNavItems.filter((item) => item.label === 'Overview' || item.label === 'Clubhouse')
+      : navItems;
   const activeLeague = playerLeagues.find((league) => league.id === selectedLeagueId);
   const displayedLeague =
     activeLeague || (!selectedLeagueId ? playerLeagues[0] : undefined);
@@ -390,7 +396,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           aria-label="Mobile Primary Navigation"
         >
           <div className="mx-auto grid max-w-7xl gap-1 sm:grid-cols-2">
-            {navItems.map((item) => (
+            {mobileNavItems.map((item) => (
               <a
                 key={item.label}
                 href={item.href}
@@ -447,9 +453,15 @@ export const MobileBottomBar: React.FC<{
   onSelectTab: (tab: AppTab) => void;
   onSelectLeagueType: (type: 'All' | 'League' | 'Tournament' | 'Events' | 'Pickup Runs') => void;
   playerWorkspace: boolean;
-}> = ({ brand, activeTab, onSelectTab, onSelectLeagueType, playerWorkspace }) => {
+  teamWorkspace: boolean;
+}> = ({ brand, activeTab, onSelectTab, onSelectLeagueType, playerWorkspace, teamWorkspace }) => {
   const items: { id: AppTab; label: string; icon: React.ReactNode; href: string }[] =
-    playerWorkspace
+    playerWorkspace && !teamWorkspace
+      ? [
+          { id: 'account', label: 'Overview', icon: <Trophy className="h-5 w-5" />, href: '/dashboard' },
+          { id: 'clubhouse', label: 'My Teams', icon: <Users className="h-5 w-5" />, href: '/teams' },
+        ]
+      : playerWorkspace
       ? [
           { id: 'account', label: 'Overview', icon: <Trophy className="h-5 w-5" />, href: '/dashboard' },
           { id: 'hub', label: 'Hub', icon: <Calendar className="h-5 w-5" />, href: '/schedule' },
@@ -470,7 +482,7 @@ export const MobileBottomBar: React.FC<{
       className="lg:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-white/10 bg-[#090D12]/95 backdrop-blur-md"
       aria-label="Mobile Navigation"
     >
-      <div className="grid grid-cols-5 h-14">
+      <div className={`grid h-14 ${items.length === 2 ? 'grid-cols-2' : 'grid-cols-5'}`}>
         {items.map((item) => {
           const isActive = activeTab === item.id;
           return (

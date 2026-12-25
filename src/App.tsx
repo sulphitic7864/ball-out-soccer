@@ -74,6 +74,57 @@ function resolvePlayerLeagues(
     }));
 }
 
+function resolveWorkspaceLeagues(
+  db: LeagueDatabase | null,
+  email?: string,
+  userId?: string
+): PlayerLeagueSummary[] {
+  if (!db) return [];
+  const playerLeagues = resolvePlayerLeagues(db, email, userId).map((league) => {
+    const isOwnedLeague = db.leagues.some(
+      (entry) => entry.id === league.id && entry.ownerUserId === userId
+    );
+    if (!isOwnedLeague) return league;
+    const allTeams = db.teams
+      .filter(
+        (team) =>
+          team.leagueId === league.id &&
+          !team.registrationUnavailable &&
+          !team.registrationCancelledAt
+      )
+      .map((team) => ({ id: team.id, name: team.name }));
+    return {
+      ...league,
+      teams: Array.from(
+        new Map([...league.teams, ...allTeams].map((team) => [team.id, team])).values()
+      ),
+    };
+  });
+  const existingLeagueIds = new Set(playerLeagues.map((league) => league.id));
+  const hostedLeagues = db.leagues
+    .filter(
+      (league) =>
+        league.ownerUserId === userId &&
+        league.status !== 'COMPLETED' &&
+        !existingLeagueIds.has(league.id)
+    )
+    .map((league) => ({
+      id: league.id,
+      name: league.name,
+      teams: db.teams
+        .filter(
+          (team) =>
+            team.leagueId === league.id &&
+            !team.registrationUnavailable &&
+            !team.registrationCancelledAt
+        )
+        .map((team) => ({ id: team.id, name: team.name })),
+      primaryColor: league.theme?.primary || league.primaryColor,
+      accentColor: league.theme?.secondary,
+    }));
+  return [...playerLeagues, ...hostedLeagues];
+}
+
 function getRouteState(): {
   tab: AppTab;
   leagueType: 'All' | 'League' | 'Tournament' | 'Events' | 'Pickup Runs';
@@ -139,6 +190,7 @@ export default function App() {
   const [adminCurrentPasswordGateInput, setAdminCurrentPasswordGateInput] = useState('');
   const [adminConfirmPasswordGateInput, setAdminConfirmPasswordGateInput] = useState('');
   const [adminPasswordGateConfigured, setAdminPasswordGateConfigured] = useState<boolean | null>(null);
+  const [adminPasswordGateBootstrapEligible, setAdminPasswordGateBootstrapEligible] = useState(false);
   const [adminPasswordGateMessage, setAdminPasswordGateMessage] = useState('');
   const [adminPasswordGateBusy, setAdminPasswordGateBusy] = useState(false);
 
@@ -169,6 +221,10 @@ export default function App() {
   } | null>(null);
   const playerLeagues = useMemo(
     () => resolvePlayerLeagues(db, auth.email, auth.userId),
+    [auth.email, auth.userId, db]
+  );
+  const workspaceLeagues = useMemo(
+    () => resolveWorkspaceLeagues(db, auth.email, auth.userId),
     [auth.email, auth.userId, db]
   );
   const currentPlayerContextUserRef = useRef('');
@@ -223,12 +279,13 @@ export default function App() {
 
   const selectActiveLeague = (leagueId: string) => {
     setSelectedLeagueId(leagueId);
-    const membership = playerLeagues.find((league) => league.id === leagueId);
+    const membership = workspaceLeagues.find((league) => league.id === leagueId);
+    const playerMembership = playerLeagues.find((league) => league.id === leagueId);
     const teamId = membership?.teams.find((team) => team.id === selectedTeamId)?.id ||
       membership?.teams[0]?.id ||
       '';
     setSelectedTeamId(teamId);
-    if (membership && auth.isSignedIn && auth.emailVerified) {
+    if (playerMembership && auth.isSignedIn && auth.emailVerified) {
       void savePlayerContext(leagueId, teamId).catch((error) =>
         notifyToastFromMessage(
           error instanceof Error ? error.message : 'Could not save your active league and team.'
@@ -394,7 +451,7 @@ export default function App() {
   };
 
   const syncSelections = (data: LeagueDatabase) => {
-    const memberships = resolvePlayerLeagues(data, auth.email, auth.userId);
+    const memberships = resolveWorkspaceLeagues(data, auth.email, auth.userId);
     const nextLeagueId =
       selectedLeagueId && data.leagues.some((league) => league.id === selectedLeagueId)
         ? selectedLeagueId
@@ -684,6 +741,22 @@ export default function App() {
   ]);
 
   useEffect(() => {
+    if (!db || !auth.isLoaded || !auth.isHostAdmin || !auth.userId) return;
+    const hostedWorkspaceLeagues = workspaceLeagues.filter((league) =>
+      db.leagues.some((entry) => entry.id === league.id && entry.ownerUserId === auth.userId)
+    );
+    if (hostedWorkspaceLeagues.length === 0) return;
+    const activeLeague =
+      hostedWorkspaceLeagues.find((league) => league.id === selectedLeagueId) ||
+      hostedWorkspaceLeagues[0];
+    const activeTeam =
+      activeLeague.teams.find((team) => team.id === selectedTeamId) ||
+      activeLeague.teams[0];
+    if (selectedLeagueId !== activeLeague.id) setSelectedLeagueId(activeLeague.id);
+    if (activeTeam && selectedTeamId !== activeTeam.id) setSelectedTeamId(activeTeam.id);
+  }, [auth.isHostAdmin, auth.isLoaded, auth.userId, db, selectedLeagueId, selectedTeamId, workspaceLeagues]);
+
+  useEffect(() => {
     const teamId = new URLSearchParams(window.location.search).get('registrationTeamId');
     const playerId = new URLSearchParams(window.location.search).get('registrationPlayerId');
     if ((!teamId && !playerId) || !auth.isSignedIn) return;
@@ -738,6 +811,8 @@ export default function App() {
   useEffect(() => {
     setAdminPasswordGateUnlocked(false);
     setAdminPasswordGateConfigured(null);
+    setAdminPasswordGateBootstrapEligible(false);
+    setAdminPasswordGateMessage('');
   }, [auth.isSignedIn, auth.userId]);
 
   useEffect(() => {
@@ -752,6 +827,7 @@ export default function App() {
         });
         const result = await response.json();
         if (active && response.ok) {
+          setAdminPasswordGateBootstrapEligible(Boolean(result.bootstrapEligible));
           setAdminPasswordGateConfigured(Boolean(result.hasDedicatedPassword));
           if (result.hasDedicatedPassword) {
             const accessResponse = await fetch('/api/admin/account/access-status', {
@@ -760,9 +836,21 @@ export default function App() {
             const access = await accessResponse.json();
             if (active && accessResponse.ok) setAdminPasswordGateUnlocked(Boolean(access.authenticated));
           }
+        } else if (active) {
+          setAdminPasswordGateBootstrapEligible(false);
+          setAdminPasswordGateConfigured(false);
+          setAdminPasswordGateMessage(
+            result.error || 'This account does not have platform-owner access.'
+          );
         }
-      } catch {
-        if (active) setAdminPasswordGateConfigured(null);
+      } catch (error) {
+        if (active) {
+          setAdminPasswordGateConfigured(false);
+          setAdminPasswordGateBootstrapEligible(false);
+          setAdminPasswordGateMessage(
+            error instanceof Error ? error.message : 'Could not verify platform-owner access.'
+          );
+        }
       }
     })();
     return () => { active = false; };
@@ -826,9 +914,9 @@ export default function App() {
         accentColor: themedLeague.theme?.secondary || db.brand.accentColor,
       }
     : db.brand;
-  const isPlayerWorkspaceRoute =
+  const isTeamWorkspaceRoute =
     auth.isSignedIn &&
-    playerLeagues.length > 0 &&
+    workspaceLeagues.length > 0 &&
     ['/schedule', '/market', '/teams', '/community', '/dashboard', '/player'].includes(currentPath);
   const hostProfile = db?.hostProfiles.find((profile) => profile.userId === auth.userId);
   const nowMs = Date.now();
@@ -865,7 +953,7 @@ export default function App() {
           onNavigateToDashboard={() => navigateToTab('account')}
           onOpenLogin={auth.openSignIn}
           onGetStarted={() => auth.openRegister('player')}
-          playerLeagues={auth.isSignedIn ? playerLeagues : []}
+          playerLeagues={auth.isSignedIn ? workspaceLeagues : []}
           selectedLeagueId={selectedLeagueId}
           onSelectLeague={selectActiveLeague}
           onSelectTeam={selectActiveTeam}
@@ -945,6 +1033,23 @@ export default function App() {
               </button>
             </div>
           </div>
+        ) : auth.role === 'user' && !adminPasswordGateBootstrapEligible ? (
+          <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#090D12]/95 p-4">
+            <div className="w-full max-w-md rounded-2xl border border-amber-400/30 bg-[#111821] p-6 text-center">
+              <h1 className="font-display text-xl font-bold text-white">Platform-owner access required</h1>
+              <p className="mt-2 text-sm text-slate-300">
+                {adminPasswordGateMessage ||
+                  'This account cannot create Super-Admin credentials. Sign in with the designated platform-owner account, or ask the owner to grant this account access.'}
+              </p>
+              <button
+                type="button"
+                onClick={() => navigateToPage('/')}
+                className="mt-5 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950"
+              >
+                Return to site
+              </button>
+            </div>
+          </div>
         ) : !adminPasswordGateUnlocked ? (
           <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#090D12]/95 p-4">
             <form
@@ -989,6 +1094,10 @@ export default function App() {
                     });
                     const verifyResult = await verifyResponse.json();
                     if (!verifyResponse.ok) throw new Error(verifyResult.error || 'Could not open Admin with the new password.');
+                    if (result.bootstrapCompleted) {
+                      window.location.reload();
+                      return;
+                    }
                     setAdminPasswordGateConfigured(true);
                     setAdminPasswordGateUnlocked(true);
                     setAdminPasswordGateInput('');
@@ -1008,7 +1117,9 @@ export default function App() {
               <p className="mt-2 text-sm text-slate-400">
                 {adminPasswordGateConfigured
                   ? 'Enter the separate password required to open Admin tools.'
-                  : 'Create a separate password from your standard player or host login.'}
+                  : adminPasswordGateBootstrapEligible
+                    ? 'Verify your regular account password, then choose a separate 12+ character password. Only the configured platform-owner email can initialize the first Admin account.'
+                    : 'Create a separate password for your administrator account.'}
               </p>
               {!adminPasswordGateConfigured && (
                 <label className="mt-4 block text-xs text-slate-300">
@@ -1235,7 +1346,7 @@ export default function App() {
           <div className="mx-auto max-w-7xl px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
             <div>{db.brand.siteName} · Leagues, tournaments & player community</div>
             <div className="flex flex-wrap items-center gap-4">
-              {!isPlayerWorkspaceRoute && (
+              {!isTeamWorkspaceRoute && (
                 <button
                   type="button"
                   onClick={() => navigateToTab('leagues')}
@@ -1275,7 +1386,8 @@ export default function App() {
           activeTab={activeTab}
           onSelectTab={navigateToTab}
           onSelectLeagueType={navigateToLeagueType}
-          playerWorkspace={isPlayerWorkspaceRoute}
+          playerWorkspace={isTeamWorkspaceRoute}
+          teamWorkspace={activeTab === 'clubhouse' && Boolean(selectedTeamId)}
         />
       )}
 

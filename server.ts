@@ -84,6 +84,7 @@ const MARIADB_CONFIGURED = Boolean(
 );
 const MARIADB_TABLE = 'ball_out_state';
 const AUTH_COOKIE_NAME = 'ball_out_session';
+const SUPER_ADMIN_EMAIL = (process.env.SUPER_ADMIN_EMAIL || '').trim().toLowerCase();
 const AUTH_SESSION_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
 const REGISTRATION_SAFETY_ACKNOWLEDGEMENT_VERSION = '2026-12-24';
 
@@ -3279,14 +3280,32 @@ export async function createApp() {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
     if (identity.role !== 'admin' && identity.role !== 'host-admin') {
-      return res.status(403).json({ error: 'Administrator access is required.' });
+      if (!SUPER_ADMIN_EMAIL || identity.email !== SUPER_ADMIN_EMAIL) {
+        return res.status(403).json({
+          error: 'This account is not designated as the platform owner.',
+          bootstrapEligible: false,
+        });
+      }
+      const [admins] = await getMariaDbPool().execute<RowDataPacket[]>(
+        `SELECT id FROM ball_out_users WHERE role = 'admin' LIMIT 1`
+      );
+      if (admins.length > 0) {
+        return res.status(403).json({
+          error: 'A platform owner is already configured. Ask the platform owner to grant this account access.',
+          bootstrapEligible: false,
+        });
+      }
+      return res.json({ hasDedicatedPassword: false, bootstrapEligible: true });
     }
     const [rows] = await getMariaDbPool().execute<RowDataPacket[]>(
       'SELECT admin_password_hash FROM ball_out_users WHERE id = ? LIMIT 1',
       [identity.userId]
     );
     const account = rows[0] as (RowDataPacket & { admin_password_hash: string | null }) | undefined;
-    res.json({ hasDedicatedPassword: Boolean(account?.admin_password_hash) });
+    res.json({
+      hasDedicatedPassword: Boolean(account?.admin_password_hash),
+      bootstrapEligible: false,
+    });
   });
 
   app.post('/api/admin/account/verify-password', async (req, res) => {
@@ -3324,8 +3343,14 @@ export async function createApp() {
   app.post('/api/admin/account/change-password', async (req, res) => {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
-    if (identity.role !== 'admin' && identity.role !== 'host-admin') {
-      return res.status(403).json({ error: 'Administrator access is required to change this password.' });
+    const isBootstrapCandidate =
+      identity.role === 'user' &&
+      Boolean(SUPER_ADMIN_EMAIL) &&
+      identity.email === SUPER_ADMIN_EMAIL;
+    if (identity.role !== 'admin' && identity.role !== 'host-admin' && !isBootstrapCandidate) {
+      return res.status(403).json({
+        error: 'This account is not designated as the platform owner.',
+      });
     }
 
     const currentPassword = String(req.body?.currentPassword || '');
@@ -3345,17 +3370,46 @@ export async function createApp() {
     }
 
     let connection: PoolConnection | undefined;
+    let bootstrapLockAcquired = false;
     try {
       connection = await getMariaDbPool().getConnection();
+      if (isBootstrapCandidate) {
+        const [lockRows] = await connection.query<RowDataPacket[]>(
+          `SELECT GET_LOCK('ball_out_super_admin_bootstrap', 10) AS acquired`
+        );
+        if (Number(lockRows[0]?.acquired) !== 1) {
+          throw new Error('Timed out waiting to initialize the platform owner account.');
+        }
+        bootstrapLockAcquired = true;
+      }
       await connection.beginTransaction();
+      if (isBootstrapCandidate) {
+        const [admins] = await connection.execute<RowDataPacket[]>(
+          `SELECT id FROM ball_out_users WHERE role = 'admin' LIMIT 1 FOR UPDATE`
+        );
+        if (admins.length > 0) {
+          await connection.rollback();
+          return res.status(409).json({
+            error: 'A platform owner is already configured. Ask the platform owner to grant this account access.',
+          });
+        }
+      }
       const [rows] = await connection.execute<RowDataPacket[]>(
-        'SELECT password_hash, admin_password_hash FROM ball_out_users WHERE id = ? LIMIT 1',
+        'SELECT password_hash, admin_password_hash, role FROM ball_out_users WHERE id = ? LIMIT 1 FOR UPDATE',
         [identity.userId]
       );
       const account = rows[0] as (RowDataPacket & {
         password_hash: string;
         admin_password_hash: string | null;
+        role: string;
       }) | undefined;
+      if (
+        isBootstrapCandidate &&
+        (!account || account.role !== 'user' || identity.email !== SUPER_ADMIN_EMAIL)
+      ) {
+        await connection.rollback();
+        return res.status(403).json({ error: 'This account is not eligible to initialize the platform owner.' });
+      }
       const currentCredentialHash = account?.admin_password_hash || account?.password_hash;
       if (!currentCredentialHash || !(await verifyPassword(currentPassword, currentCredentialHash))) {
         await connection.rollback();
@@ -3373,16 +3427,22 @@ export async function createApp() {
       const passwordHash = await hashPassword(newPassword);
       await connection.execute(
         `UPDATE ball_out_users
-         SET admin_password_hash = ?
+         SET admin_password_hash = ?, role = CASE WHEN ? = 1 THEN 'admin' ELSE role END
          WHERE id = ?`,
-        [passwordHash, identity.userId]
+        [passwordHash, isBootstrapCandidate ? 1 : 0, identity.userId]
       );
       await connection.execute(
         'DELETE FROM ball_out_admin_auth_sessions WHERE user_id = ?',
         [identity.userId]
       );
       await connection.commit();
-      return res.json({ ok: true, message: 'Your dedicated admin password has been updated.' });
+      return res.json({
+        ok: true,
+        bootstrapCompleted: isBootstrapCandidate,
+        message: isBootstrapCandidate
+          ? 'Platform owner account initialized. Reloading to apply your admin access.'
+          : 'Your dedicated admin password has been updated.',
+      });
     } catch (error) {
       if (connection) {
         await connection.rollback().catch((rollbackError: unknown) =>
@@ -3392,6 +3452,13 @@ export async function createApp() {
       console.error(`Unable to change administrator password for ${identity.userId}.`, error);
       return res.status(503).json({ error: 'Unable to change your password right now. Please try again.' });
     } finally {
+      if (connection && bootstrapLockAcquired) {
+        await connection
+          .query(`SELECT RELEASE_LOCK('ball_out_super_admin_bootstrap')`)
+          .catch((error: unknown) =>
+            console.error('Unable to release the platform owner bootstrap lock.', error)
+          );
+      }
       connection?.release();
     }
   });

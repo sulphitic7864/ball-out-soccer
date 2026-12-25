@@ -104,6 +104,19 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
         (!selectedLeagueId || team.leagueId === selectedLeagueId) &&
         !team.registrationUnavailable
     );
+    const hostLeagues = db.leagues.filter(
+      (league) =>
+        auth.isHostAdmin &&
+        league.ownerUserId === auth.userId &&
+        (!selectedLeagueId || league.id === selectedLeagueId)
+    );
+    const hostLeagueIds = new Set(hostLeagues.map((league) => league.id));
+    const hostedTeams = db.teams.filter(
+      (team) =>
+        hostLeagueIds.has(team.leagueId) &&
+        !team.registrationUnavailable &&
+        !team.registrationCancelledAt
+    );
     const playerIds = new Set([
       ...matchingPlayers.map((player) => player.id),
       ...captainTeams.map((team) => team.captainId),
@@ -112,11 +125,13 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     const teamIds = new Set([
       ...linkedPlayers.map((player) => player.teamId),
       ...captainTeams.map((team) => team.id),
+      ...hostedTeams.map((team) => team.id),
     ]);
     const linkedTeams = db.teams.filter((team) => teamIds.has(team.id));
     const leagueIds = new Set([
       ...linkedPlayers.map((player) => player.leagueId),
       ...linkedTeams.map((team) => team.leagueId),
+      ...hostLeagues.map((league) => league.id),
     ]);
     const linkedLeagues = db.leagues.filter((league) => leagueIds.has(league.id));
     const linkedMatches = db.matches.filter((match) => {
@@ -161,7 +176,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
           (!selectedLeagueId || entry.leagueId === selectedLeagueId)
       ),
     };
-  }, [auth.email, auth.userId, db, selectedLeagueId]);
+  }, [auth.email, auth.isHostAdmin, auth.userId, db, selectedLeagueId]);
 
   const gamesPlayed = players.reduce((total, player) => total + (player.gamesPlayed || 0), 0);
   const goals = players.reduce((total, player) => total + (player.goals || 0), 0);
