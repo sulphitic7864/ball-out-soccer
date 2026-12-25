@@ -12,7 +12,7 @@ const guides = [
   {
     title: 'Create your organizer account',
     category: 'Hosts',
-    body: 'Open Admin Hosting, create an account with your email and password, and choose a hosting plan. Your competitions remain separate from other organizers.',
+    body: 'Create an organizer account and choose a hosting plan. If you already have a player account, open Admin Hosting and enable hosting for that account first. Your competitions remain separate from other organizers; host access does not grant platform-owner permissions.',
   },
   {
     title: 'Create a public or private competition',

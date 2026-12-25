@@ -192,7 +192,10 @@ export default function App() {
   const [adminPasswordGateConfigured, setAdminPasswordGateConfigured] = useState<boolean | null>(null);
   const [adminPasswordGateBootstrapEligible, setAdminPasswordGateBootstrapEligible] = useState(false);
   const [adminPasswordGateMessage, setAdminPasswordGateMessage] = useState('');
+  const [adminPasswordGateStatusFailed, setAdminPasswordGateStatusFailed] = useState(false);
   const [adminPasswordGateBusy, setAdminPasswordGateBusy] = useState(false);
+  const [hostActivationBusy, setHostActivationBusy] = useState(false);
+  const [hostActivationMessage, setHostActivationMessage] = useState('');
 
   const [activeTab, setActiveTab] = useState<AppTab>(initialRoute.tab);
   const [selectedLeagueType, setSelectedLeagueType] = useState(initialRoute.leagueType);
@@ -232,6 +235,28 @@ export default function App() {
   const loadingPlayerContextUserRef = useRef('');
   currentPlayerContextUserRef.current =
     auth.isSignedIn && auth.userId ? auth.userId : '';
+
+  const enableHostAccount = async () => {
+    setHostActivationBusy(true);
+    setHostActivationMessage('');
+    try {
+      const token = await auth.getToken();
+      if (!token) throw new Error('Your sign-in session expired. Sign in again.');
+      const response = await fetch('/api/account/enable-hosting', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Could not enable host access.');
+      window.location.reload();
+    } catch (error) {
+      setHostActivationMessage(
+        error instanceof Error ? error.message : 'Could not enable host access.'
+      );
+    } finally {
+      setHostActivationBusy(false);
+    }
+  };
 
   const savePlayerContext = async (leagueId: string, teamId: string) => {
     const token = await auth.getToken();
@@ -813,6 +838,7 @@ export default function App() {
     setAdminPasswordGateConfigured(null);
     setAdminPasswordGateBootstrapEligible(false);
     setAdminPasswordGateMessage('');
+    setAdminPasswordGateStatusFailed(false);
   }, [auth.isSignedIn, auth.userId]);
 
   useEffect(() => {
@@ -821,12 +847,20 @@ export default function App() {
     void (async () => {
       try {
         const token = await auth.getToken();
-        if (!token) return;
+        if (!token) {
+          if (active) {
+            setAdminPasswordGateConfigured(false);
+            setAdminPasswordGateStatusFailed(true);
+            setAdminPasswordGateMessage('Your sign-in session is unavailable. Sign in again and retry.');
+          }
+          return;
+        }
         const response = await fetch('/api/admin/account/password-status', {
           headers: { Authorization: `Bearer ${token}` },
         });
         const result = await response.json();
         if (active && response.ok) {
+          setAdminPasswordGateStatusFailed(false);
           setAdminPasswordGateBootstrapEligible(Boolean(result.bootstrapEligible));
           setAdminPasswordGateConfigured(Boolean(result.hasDedicatedPassword));
           if (result.hasDedicatedPassword) {
@@ -839,6 +873,7 @@ export default function App() {
         } else if (active) {
           setAdminPasswordGateBootstrapEligible(false);
           setAdminPasswordGateConfigured(false);
+          setAdminPasswordGateStatusFailed(response.status !== 403);
           setAdminPasswordGateMessage(
             result.error || 'This account does not have platform-owner access.'
           );
@@ -847,6 +882,7 @@ export default function App() {
         if (active) {
           setAdminPasswordGateConfigured(false);
           setAdminPasswordGateBootstrapEligible(false);
+          setAdminPasswordGateStatusFailed(true);
           setAdminPasswordGateMessage(
             error instanceof Error ? error.message : 'Could not verify platform-owner access.'
           );
@@ -1033,18 +1069,52 @@ export default function App() {
               </button>
             </div>
           </div>
-        ) : auth.role === 'user' && !adminPasswordGateBootstrapEligible ? (
+        ) : auth.role === 'user' && adminPasswordGateConfigured === null ? (
           <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#090D12]/95 p-4">
             <div className="w-full max-w-md rounded-2xl border border-amber-400/30 bg-[#111821] p-6 text-center">
-              <h1 className="font-display text-xl font-bold text-white">Platform-owner access required</h1>
-              <p className="mt-2 text-sm text-slate-300">
-                {adminPasswordGateMessage ||
-                  'This account cannot create Super-Admin credentials. Sign in with the designated platform-owner account, or ask the owner to grant this account access.'}
+              <p className="text-sm text-slate-300">Checking account access…</p>
+            </div>
+          </div>
+        ) : auth.role === 'user' && adminPasswordGateStatusFailed ? (
+          <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#090D12]/95 p-4">
+            <div className="w-full max-w-md rounded-2xl border border-rose-400/30 bg-[#111821] p-6 text-center">
+              <h1 className="font-display text-xl font-bold text-white">Could not verify account access</h1>
+              <p role="alert" className="mt-2 text-sm text-slate-300">
+                {adminPasswordGateMessage}
               </p>
               <button
                 type="button"
-                onClick={() => navigateToPage('/')}
+                onClick={() => window.location.reload()}
                 className="mt-5 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950"
+              >
+                Retry
+              </button>
+            </div>
+          </div>
+        ) : auth.role === 'user' && !adminPasswordGateBootstrapEligible ? (
+          <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#090D12]/95 p-4">
+            <div className="w-full max-w-md rounded-2xl border border-emerald-400/20 bg-[#111821] p-6 text-center">
+              <h1 className="font-display text-xl font-bold text-white">Continue as a host</h1>
+              <p className="mt-2 text-sm text-slate-300">
+                This sign-in is currently a player account. Enable hosting to choose a plan and set up your organizer profile. Host access does not grant platform-owner permissions.
+              </p>
+              {hostActivationMessage && (
+                <p role="alert" className="mt-4 rounded-lg border border-rose-400/25 bg-rose-500/10 px-3 py-2 text-sm text-rose-200">
+                  {hostActivationMessage}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() => void enableHostAccount()}
+                disabled={hostActivationBusy}
+                className="mt-5 w-full rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 disabled:cursor-wait disabled:opacity-50"
+              >
+                {hostActivationBusy ? 'Enabling hosting…' : 'Enable hosting for this account'}
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateToPage('/')}
+                className="mt-3 rounded-lg px-4 py-2 text-sm font-semibold text-slate-300 hover:text-white"
               >
                 Return to site
               </button>

@@ -5,7 +5,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import mysql from 'mysql2/promise';
-import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
+import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import nodemailer from 'nodemailer';
 import Stripe from 'stripe';
 import type {
@@ -4879,6 +4879,39 @@ export async function createApp() {
     ]);
     return { eligibleTeamIds, eligibleTeams, eligibleLeagueIds };
   };
+
+  app.post('/api/account/enable-hosting', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role === 'admin') {
+      return res.status(409).json({ error: 'Platform administrator accounts cannot be converted to host accounts.' });
+    }
+    if (identity.role === 'host-admin') {
+      return res.json({ ok: true, role: 'host-admin' });
+    }
+    try {
+      const pool = getMariaDbPool();
+      const [updateResult] = await pool.execute<ResultSetHeader>(
+        `UPDATE ball_out_users
+         SET role = 'host-admin'
+         WHERE id = ? AND role = 'user' AND email_verified_at IS NOT NULL`,
+        [identity.userId]
+      );
+      if (updateResult.affectedRows === 0) {
+        const [accounts] = await pool.execute<RowDataPacket[]>(
+          'SELECT role FROM ball_out_users WHERE id = ? AND email_verified_at IS NOT NULL LIMIT 1',
+          [identity.userId]
+        );
+        if (accounts[0]?.role !== 'host-admin') {
+          return res.status(409).json({ error: 'This account could not be enabled for hosting. Please sign in again and retry.' });
+        }
+      }
+      return res.json({ ok: true, role: 'host-admin' });
+    } catch (error) {
+      console.error(`Unable to enable hosting for account ${identity.userId}.`, error);
+      return res.status(503).json({ error: 'Could not enable hosting for your account right now. Please try again.' });
+    }
+  });
 
   app.get('/api/account/player-context', async (req, res) => {
     const identity = await verifiedIdentity(req, res);
