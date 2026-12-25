@@ -137,7 +137,7 @@ export const DEFAULT_HOSTING_FEATURES: HostingFeature[] = [
   { id: 'transfer-market', title: 'Transfer market', description: 'Enable swaps, loans, subs, and open-roster requests.', planIds: ['league', 'club'] },
   { id: 'clubhouse', title: 'League clubhouse', description: 'Locker rooms, press voting, badges, rides, and team tools.', planIds: ['league', 'club'] },
   { id: 'community', title: 'Community', description: 'Enable league and platform-wide community communication.', planIds: ['league', 'club'] },
-  { id: 'customization', title: 'Customization studio', description: 'Colors, layouts, branding, and sponsor slots.', planIds: ['league', 'club'] },
+  { id: 'customization', title: 'Customization studio', description: 'Colors, layouts, branding, and sponsor slots.', planIds: ['starter', 'league', 'club'] },
   { id: 'custom-slug', title: 'Custom event URL slug', description: 'Use a branded event address such as /o/your-league.', planIds: ['club'] },
   { id: 'open-network-sub', title: 'Open Network substitutes', description: 'Allow verified cross-league substitute requests.', planIds: ['league', 'club'] },
 ];

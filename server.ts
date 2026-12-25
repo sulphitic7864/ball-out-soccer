@@ -6381,6 +6381,9 @@ export async function createApp() {
     if (identity.role !== 'host-admin') {
       return res.status(403).json({ error: 'Only organizer accounts can complete host setup.' });
     }
+    if (!hasActiveHostingEntitlement(identity.userId)) {
+      return res.status(402).json({ error: 'Post-payment hosting access is required before completing host setup.' });
+    }
     if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
       return res.status(400).json({ error: 'Submit valid host setup details.' });
     }
@@ -6390,11 +6393,19 @@ export async function createApp() {
 
     const body = req.body as Record<string, unknown>;
     const setupCode = String(body.setupCode || '').trim();
+    const adminName = String(body.adminName || '').trim();
+    const leagueName = String(body.leagueName || '').trim();
     const organizationType = body.organizationType;
     const primarySport = body.primarySport;
     const defaultMode = body.defaultMode;
     if (!/^\d{6}$/.test(setupCode)) {
       return res.status(400).json({ error: 'Choose a six-digit numeric host code.' });
+    }
+    if (!adminName || adminName.length > 100) {
+      return res.status(400).json({ error: 'Enter the Admin Name for this host account.' });
+    }
+    if (!leagueName || leagueName.length > 100) {
+      return res.status(400).json({ error: 'Enter the League Name for this host account.' });
     }
     if (db.hostProfiles.some((profile) => profile.setupCode === setupCode && profile.userId !== identity.userId)) {
       return res.status(409).json({ error: 'That six-digit host code is already in use. Choose another.' });
@@ -6445,6 +6456,9 @@ export async function createApp() {
     const profile: HostSetupProfile = {
       userId: identity.userId,
       setupCode,
+      adminName,
+      leagueName,
+      brandName: leagueName,
       organizationType: organizationType as HostSetupProfile['organizationType'],
       primarySport: primarySport as HostSetupProfile['primarySport'],
       defaultMode: defaultMode as HostSetupProfile['defaultMode'],
@@ -6713,8 +6727,9 @@ export async function createApp() {
     if (!identity) return;
     const league = db.leagues.find((entry) => entry.id === req.params.id);
     if (!league) return res.status(404).json({ error: 'Competition not found.' });
-    if (identity.role !== 'admin') {
-      return res.status(403).json({ error: 'Only the platform owner can create an invite code.' });
+    const isHost = league.ownerUserId === identity.userId;
+    if (identity.role !== 'admin' && (!isHost || identity.role !== 'host-admin')) {
+      return res.status(403).json({ error: 'Only this competition host or the platform owner can create an invite code.' });
     }
     const inviteAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     const code = Array.from(
@@ -6904,6 +6919,43 @@ export async function createApp() {
     });
     res.json({ requests });
   });
+
+  app.post(
+    '/api/hosting/league-images',
+    async (req, res, next) => {
+      const identity = await verifiedIdentity(req, res);
+      if (!identity) return;
+      if (identity.role !== 'host-admin') {
+        return res.status(403).json({ error: 'Organizer access is required.' });
+      }
+      if (!hasActiveHostingEntitlement(identity.userId)) {
+        return res.status(402).json({ error: 'Active hosting access is required.' });
+      }
+      next();
+    },
+    express.raw({
+      type: ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif', 'image/bmp'],
+      limit: '5mb',
+    }),
+    async (req, res) => {
+      const mimeType = (req.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      const file = req.body;
+      if (!Buffer.isBuffer(file) || file.length === 0) {
+        return res.status(400).json({ error: 'Choose a JPEG, PNG, WebP, GIF, AVIF, or BMP image to upload.' });
+      }
+      const extension = getImageFileExtension(mimeType, file);
+      if (!extension) {
+        return res.status(400).json({ error: 'The uploaded file is not a valid supported image.' });
+      }
+      try {
+        const imageUrl = await saveImageUpload(leagueImageDirectory, file, extension);
+        res.status(201).json({ imageUrl });
+      } catch (error) {
+        console.error('Unable to save uploaded host image.', error);
+        return res.status(500).json({ error: 'Could not save the image. Please try again.' });
+      }
+    }
+  );
 
   app.post(
     '/api/admin/league-images',
@@ -7218,6 +7270,12 @@ export async function createApp() {
     if (identity.role === 'host-admin' && !hasActiveHostingEntitlement(identity.userId)) {
       return res.status(402).json({ error: 'Active hosting subscription or Super-Admin pass required to run live events.' });
     }
+    if (identity.role === 'host-admin') {
+      const hostProfile = db.hostProfiles.find((profile) => profile.userId === identity.userId);
+      if (!hostProfile?.setupCompletedAt || !hostProfile.setupCode || !hostProfile.adminName || !hostProfile.leagueName) {
+        return res.status(409).json({ error: 'Complete mandatory post-payment host onboarding before creating events.' });
+      }
+    }
     const body = req.body as Partial<League> & {
       venueName?: string;
       venueAddress?: string;
@@ -7232,9 +7290,6 @@ export async function createApp() {
     }
     if (body.visibility !== undefined && body.visibility !== 'public' && body.visibility !== 'private') {
       return res.status(400).json({ error: 'Choose public or private visibility for this competition.' });
-    }
-    if (body.visibility === 'private' && identity.role !== 'admin') {
-      return res.status(403).json({ error: 'Only the platform owner can invite access to a private competition.' });
     }
     if (
       body.allowPublicFreeAgentApplications !== undefined &&
@@ -7280,6 +7335,8 @@ export async function createApp() {
     for (const [label, value, isImage] of [
       ['Sponsor URL', body.sponsorUrl, false],
       ['Sponsor image URL', body.sponsorImageUrl, true],
+      ['League logo URL', body.logoUrl, true],
+      ['League banner URL', body.bannerUrl, true],
     ] as const) {
       if (
         value !== undefined &&
@@ -7542,6 +7599,7 @@ export async function createApp() {
       sponsorUrl: typeof body.sponsorUrl === 'string' ? body.sponsorUrl.trim() || undefined : undefined,
       sponsorImageUrl: typeof body.sponsorImageUrl === 'string' ? body.sponsorImageUrl.trim() || undefined : undefined,
       logoUrl: body.logoUrl || undefined,
+      bannerUrl: typeof body.bannerUrl === 'string' ? body.bannerUrl.trim() || undefined : undefined,
       name: body.name.trim(),
       city: cityName,
       region: String(body.region || '').trim() || undefined,
@@ -7632,9 +7690,6 @@ export async function createApp() {
     };
     if (body.visibility !== undefined && body.visibility !== 'public' && body.visibility !== 'private') {
       return res.status(400).json({ error: 'Choose public or private visibility for this competition.' });
-    }
-    if (body.visibility === 'private' && identity.role !== 'admin') {
-      return res.status(403).json({ error: 'Only the platform owner can invite access to a private competition.' });
     }
     if (
       body.allowPublicFreeAgentApplications !== undefined &&

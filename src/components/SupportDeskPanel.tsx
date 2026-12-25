@@ -33,6 +33,7 @@ export const SupportDeskPanel: React.FC<SupportDeskPanelProps> = ({
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [escalateToPlatform, setEscalateToPlatform] = useState(false);
   const [busyAction, setBusyAction] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const accountEmail = auth.email?.trim().toLowerCase();
@@ -51,6 +52,7 @@ export const SupportDeskPanel: React.FC<SupportDeskPanelProps> = ({
     [accountEmail, db.players]
   );
   const playerLeagues = db.leagues.filter((league) => registeredLeagueIds.has(league.id));
+  const hostedLeagues = db.leagues.filter((league) => league.ownerUserId === auth.userId);
   const tickets = useMemo(() => {
     const allTickets = db.supportTickets || [];
     if (mode === 'player') {
@@ -59,14 +61,20 @@ export const SupportDeskPanel: React.FC<SupportDeskPanelProps> = ({
     if (mode === 'platform') {
       return allTickets.filter((ticket) => ticket.escalatedToPlatform);
     }
-    return allTickets;
+    const hostedLeagueIds = new Set(
+      db.leagues
+        .filter((league) => league.ownerUserId === auth.userId)
+        .map((league) => league.id)
+    );
+    return allTickets.filter((ticket) => hostedLeagueIds.has(ticket.leagueId));
   }, [auth.userId, db.supportTickets, mode]);
 
   useEffect(() => {
-    if (!playerLeagues.some((league) => league.id === leagueId)) {
-      setLeagueId(playerLeagues[0]?.id || '');
+    const availableLeagues = mode === 'host' ? hostedLeagues : playerLeagues;
+    if (!availableLeagues.some((league) => league.id === leagueId)) {
+      setLeagueId(availableLeagues[0]?.id || '');
     }
-  }, [leagueId, playerLeagues]);
+  }, [leagueId, mode, playerLeagues, hostedLeagues]);
 
   const updateDatabase = (result: unknown) => {
     if (result && typeof result === 'object' && 'db' in result) {
@@ -124,10 +132,12 @@ export const SupportDeskPanel: React.FC<SupportDeskPanelProps> = ({
       category,
       subject,
       text: message,
+      escalateToPlatform: mode === 'host' && escalateToPlatform,
     });
     if (created) {
       setSubject('');
       setMessage('');
+      setEscalateToPlatform(false);
     }
   };
 
@@ -243,6 +253,48 @@ export const SupportDeskPanel: React.FC<SupportDeskPanelProps> = ({
               </div>
             </>
           )}
+        </form>
+      )}
+
+      {mode === 'host' && (
+        <form onSubmit={submitTicket} className="grid gap-3 rounded-xl border border-amber-400/20 bg-amber-400/5 p-4 sm:grid-cols-2">
+          <div className="sm:col-span-2">
+            <h3 className="text-sm font-bold text-white">Contact Platform Support</h3>
+            <p className="mt-1 text-xs text-slate-400">For billing, Stripe, platform technical issues, or an escalation that needs owner review.</p>
+          </div>
+          <label className="text-xs font-medium text-slate-300">
+            Competition
+            <select required value={leagueId} onChange={(event) => setLeagueId(event.target.value)} className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#111821] px-3 text-sm text-white">
+              {hostedLeagues.map((league) => <option key={league.id} value={league.id}>{league.name}</option>)}
+            </select>
+          </label>
+          <label className="text-xs font-medium text-slate-300">
+            Category
+            <select value={category} onChange={(event) => setCategory(event.target.value as SupportTicketCategory)} className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#111821] px-3 text-sm text-white">
+              <option value="payments">Billing / Stripe</option>
+              <option value="other">Platform technical issue</option>
+              <option value="schedules">Schedule</option>
+              <option value="scores">Score</option>
+              <option value="rosters">Roster</option>
+            </select>
+          </label>
+          <label className="text-xs font-medium text-slate-300 sm:col-span-2">
+            Subject
+            <input required maxLength={120} value={subject} onChange={(event) => setSubject(event.target.value)} className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#111821] px-3 text-sm text-white" />
+          </label>
+          <label className="text-xs font-medium text-slate-300 sm:col-span-2">
+            Describe the issue
+            <textarea required maxLength={2000} value={message} onChange={(event) => setMessage(event.target.value)} rows={4} className="mt-1.5 w-full resize-y rounded-lg border border-white/10 bg-[#111821] px-3 py-2 text-sm text-white" />
+          </label>
+          <label className="flex items-center gap-2 text-xs text-slate-300 sm:col-span-2">
+            <input type="checkbox" checked={escalateToPlatform} onChange={(event) => setEscalateToPlatform(event.target.checked)} />
+            Escalate this request to Platform Support
+          </label>
+          <div className="sm:col-span-2">
+            <button type="submit" disabled={Boolean(busyAction) || hostedLeagues.length === 0} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-amber-300 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50">
+              <Send className="h-4 w-4" /> Send platform support request
+            </button>
+          </div>
         </form>
       )}
 

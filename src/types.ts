@@ -122,6 +122,8 @@ export interface LeagueTheme {
 export interface HostSetupProfile {
   userId: string;
   setupCode?: string;
+  adminName?: string;
+  leagueName?: string;
   organizationType?: HostOrganizationType;
   primarySport?: HostSport;
   defaultMode?: HostDefaultMode;
@@ -197,6 +199,7 @@ export interface League {
   sponsorUrl?: string;
   sponsorImageUrl?: string;
   logoUrl?: string;
+  bannerUrl?: string;
   name: string;
   city: string;
   region?: string;

@@ -183,10 +183,14 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
   const [sponsorNameDraft, setSponsorNameDraft] = useState('');
   const [sponsorUrlDraft, setSponsorUrlDraft] = useState('');
   const [sponsorImageUrlDraft, setSponsorImageUrlDraft] = useState('');
+  const [leagueLogoUrlDraft, setLeagueLogoUrlDraft] = useState('');
+  const [leagueBannerUrlDraft, setLeagueBannerUrlDraft] = useState('');
   const [addonRequestDraft, setAddonRequestDraft] = useState('sponsor-slot');
   const [setupCodeDraft, setSetupCodeDraft] = useState(
     hostProfile?.setupCode || String(Math.floor(100000 + Math.random() * 900000))
   );
+  const [adminNameDraft, setAdminNameDraft] = useState(hostProfile?.adminName || '');
+  const [leagueNameDraft, setLeagueNameDraft] = useState(hostProfile?.leagueName || '');
   const [codeAvailability, setCodeAvailability] = useState<'idle' | 'checking' | 'available' | 'taken' | 'error'>('idle');
   const [organizationTypeDraft, setOrganizationTypeDraft] = useState<HostOrganizationType>('personal');
   const [primarySportDraft, setPrimarySportDraft] = useState<HostSport>(hostProfile?.primarySport || 'soccer');
@@ -413,6 +417,8 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
     setSponsorNameDraft(activeLeague.sponsorName || '');
     setSponsorUrlDraft(activeLeague.sponsorUrl || '');
     setSponsorImageUrlDraft(activeLeague.sponsorImageUrl || '');
+    setLeagueLogoUrlDraft(activeLeague.logoUrl || hostProfile?.logoUrl || '');
+    setLeagueBannerUrlDraft(activeLeague.bannerUrl || '');
     setSelectedTeamId((current) =>
       leagueTeams.some((team) => team.id === current) ? current : leagueTeams[0]?.id || ''
     );
@@ -441,6 +447,8 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
     try {
       const result = await makeRequest('/api/hosting/setup', {
         setupCode: setupCodeDraft,
+        adminName: adminNameDraft,
+        leagueName: leagueNameDraft,
         organizationType: organizationTypeDraft,
         primarySport: primarySportDraft,
         defaultMode: defaultModeDraft,
@@ -591,6 +599,57 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
     }
   };
 
+  const handleUploadLeagueImage = async (kind: 'logo' | 'banner', file: File) => {
+    setBusyAction(`upload-${kind}`);
+    setFeedback('');
+    try {
+      const token = await auth.getToken();
+      if (!token) throw new Error('Your organizer session has expired. Sign in again.');
+      const response = await fetch('/api/hosting/league-images', {
+        method: 'POST',
+        headers: {
+          'Content-Type': file.type,
+          Authorization: `Bearer ${token}`,
+        },
+        body: file,
+      });
+      const result = await response.json() as { imageUrl?: string; error?: string };
+      if (!response.ok || !result.imageUrl) throw new Error(result.error || 'Could not upload the image.');
+      if (kind === 'logo') setLeagueLogoUrlDraft(result.imageUrl);
+      else setLeagueBannerUrlDraft(result.imageUrl);
+      setFeedback(`${kind === 'logo' ? 'Crest/logo' : 'Banner'} uploaded. Save competition settings to apply it.`);
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : 'Could not upload the image.');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleCreatePrivateInviteCode = async () => {
+    if (!activeLeague) return;
+    setBusyAction('private-invite');
+    setFeedback('');
+    try {
+      const token = await auth.getToken();
+      if (!token) throw new Error('Your organizer session has expired. Sign in again.');
+      const response = await fetch(`/api/leagues/${activeLeague.id}/invite-code`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: '{}',
+      });
+      const result = await response.json() as { code?: string; error?: string; db?: LeagueDatabase };
+      if (!response.ok || !result.code) throw new Error(result.error || 'Could not create the private invite code.');
+      if (result.db) onDatabaseUpdate(result.db);
+      setVisibilityDraft('private');
+      setFeedback(`Private invite code created: ${result.code}`);
+      await navigator.clipboard?.writeText(result.code);
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : 'Could not create the private invite code.');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
   const handleSaveLeagueSettings = async () => {
     if (!activeLeague) return;
     setBusyAction('save-settings');
@@ -609,6 +668,8 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
         sponsorName: sponsorNameDraft.trim(),
         sponsorUrl: sponsorUrlDraft.trim(),
         sponsorImageUrl: sponsorImageUrlDraft.trim(),
+        logoUrl: leagueLogoUrlDraft.trim(),
+        bannerUrl: leagueBannerUrlDraft.trim(),
       }, 'PATCH');
       setFeedback('Competition settings, theme, layout, and sponsor details saved.');
     } catch (error) {
@@ -820,7 +881,7 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
             <h2 className="font-display text-xl font-bold text-white">{activePlan?.name || planTierDetails.displayName} capacity</h2>
             <span className="text-xs text-slate-400">Warnings begin at 80% of a configured limit; completed events are excluded.</span>
           </div>
-          <div className="mt-4 grid gap-3 sm:grid-cols-3">
+          <div className="mt-4 grid gap-3 sm:grid-cols-3 lg:grid-cols-5">
             {capacityRows.map(({ label, count, limit }) => {
               const atLimit = limit !== null && count >= limit;
               const approaching = limit !== null && !atLimit && count / limit >= 0.8;
@@ -843,11 +904,113 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                 </div>
               );
             })}
+            <div className="rounded-xl border border-white/10 bg-[#090D12] p-3">
+              <span className="block text-xs text-slate-300">UI layouts unlocked</span>
+              <strong className="mt-1 block text-lg text-white">{planTierDetails.uiLayouts} of 10</strong>
+              {planTierDetails.uiLayouts < 10 && <p className="mt-1 text-xs text-amber-200">Upgrade for more layouts and Enterprise features.</p>}
+            </div>
+            <div className="rounded-xl border border-white/10 bg-[#090D12] p-3">
+              <span className="block text-xs text-slate-300">Billing renewal</span>
+              <strong className="mt-1 block text-sm text-white">
+                {(activeSubscription?.currentPeriodEnd || activeSubscription?.expiresAt)
+                  ? new Date(activeSubscription.currentPeriodEnd || activeSubscription.expiresAt || '').toLocaleDateString()
+                  : activePass || gracePeriodActive
+                    ? 'Complimentary access'
+                    : 'Plan required'}
+              </strong>
+              {activeSubscription && <p className="mt-1 text-xs text-slate-400">{activeSubscription.billingCycle} billing</p>}
+            </div>
+          </div>
+          {(planTierDetails.maxEvents !== null && activeHostedLeagues.length >= planTierDetails.maxEvents) ||
+            planTierDetails.uiLayouts < 10 ||
+            activePlanId !== 'club' ? (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedPlanId(activePlanId === 'starter' ? 'league' : 'club');
+                hostingPlansRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              }}
+              className="mt-4 rounded-lg border border-emerald-400/30 bg-emerald-500/10 px-4 py-2 text-xs font-bold text-emerald-200"
+            >
+              Upgrade for more events, layouts, custom slugs, or Enterprise features
+            </button>
+          ) : null}
+        </section>
+      )}
+
+      {setupComplete && activeHostedLeagues.length > 0 && (
+        <section className="rounded-2xl border border-white/10 bg-[#111821] p-5">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h2 className="font-display text-xl font-bold text-white">Roster & payment status</h2>
+              <p className="mt-1 text-xs text-slate-400">Free agent, full team, split payment, and on-call entries.</p>
+            </div>
+            <span className="rounded-full border border-white/10 px-3 py-1 text-xs text-slate-300">
+              {activeHostedPlayers.length} active entries
+            </span>
+          </div>
+          <div className="mt-4 overflow-x-auto">
+            <table className="w-full min-w-[760px] text-left text-xs">
+              <thead className="text-slate-500">
+                <tr>
+                  <th className="pb-2">Player / partner</th>
+                  <th className="pb-2">Competition</th>
+                  <th className="pb-2">Entry type</th>
+                  <th className="pb-2">Registration</th>
+                  <th className="pb-2">Payment</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5">
+                {activeHostedPlayers.map((player) => {
+                  const team = db.teams.find((entry) => entry.id === player.teamId);
+                  const league = db.leagues.find((entry) => entry.id === player.leagueId);
+                  const entryType = player.onCallPartner
+                    ? 'On-Call'
+                    : team?.paymentMode === 'split'
+                      ? 'Split Payment'
+                      : team?.id
+                        ? 'Full Team'
+                        : 'Free Agent';
+                  const paymentAmount = player.registrationPaidAmount || 0;
+                  return (
+                    <tr key={player.id}>
+                      <td className="py-3 pr-3 font-semibold text-white">
+                        {player.name}
+                        {player.onCallPartner && <span className="block font-normal text-slate-400">Partner: {player.onCallPartner.partnerName}</span>}
+                      </td>
+                      <td className="py-3 pr-3 text-slate-300">{league?.name || '—'}</td>
+                      <td className="py-3 pr-3">
+                        <span className="rounded-full border border-white/10 px-2 py-1 text-slate-200">{entryType}</span>
+                      </td>
+                      <td className="py-3 pr-3 text-slate-300">{player.registrationStatus || 'Pending Payment'}</td>
+                      <td className="py-3 pr-3">
+                        <span className={player.registrationStatus === 'Complete' ? 'font-semibold text-emerald-300' : 'font-semibold text-amber-200'}>
+                          {player.registrationStatus === 'Complete' ? 'Paid' : `Pending · $${paymentAmount} paid`}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            {activeHostedPlayers.length === 0 && (
+              <p className="py-6 text-center text-sm text-slate-400">No active roster entries yet.</p>
+            )}
           </div>
         </section>
       )}
 
-      {!setupComplete ? (
+      {!hostingAccessActive ? (
+        <section ref={hostingPlansRef} className="rounded-2xl border border-amber-400/30 bg-amber-400/5 p-5 sm:p-6">
+          <h2 className="font-display text-2xl font-bold text-white">Payment required before onboarding</h2>
+          <p className="mt-2 text-sm text-slate-300">
+            Choose an active hosting plan or redeem an active Super-Admin pass/promo. One-time onboarding unlocks only after payment or complimentary access is confirmed.
+          </p>
+          <button type="button" onClick={onViewPlans} className="mt-4 min-h-11 rounded-lg bg-emerald-500 px-5 py-2 text-sm font-bold text-slate-950">
+            View and activate hosting plan
+          </button>
+        </section>
+      ) : !setupComplete ? (
         <form onSubmit={handleSaveSetup} className="space-y-5 rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
           <div>
             <h2 className="font-display text-2xl font-bold text-white">One-time host setup</h2>
@@ -856,6 +1019,12 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
             </p>
           </div>
           <div className="grid gap-3 md:grid-cols-2">
+            <label className="text-xs text-slate-400">Admin name
+              <input required maxLength={100} value={adminNameDraft} onChange={(event) => setAdminNameDraft(event.target.value)} placeholder="Your account administrator name" className="mt-1.5 min-h-11 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white" />
+            </label>
+            <label className="text-xs text-slate-400">League name
+              <input required maxLength={100} value={leagueNameDraft} onChange={(event) => setLeagueNameDraft(event.target.value)} placeholder="Official league or organization name" className="mt-1.5 min-h-11 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white" />
+            </label>
             <label className="text-xs text-slate-400">Organization type
               <select value={organizationTypeDraft} onChange={(event) => setOrganizationTypeDraft(event.target.value as HostOrganizationType)} className="mt-1.5 min-h-11 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white">
                 <option value="school">School / district</option>
@@ -933,6 +1102,8 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
               </div>
             </div>
             <div className="mt-4 grid gap-2 text-sm sm:grid-cols-2">
+              <p className="text-slate-300"><span className="text-slate-500">Admin name:</span> {hostProfile.adminName}</p>
+              <p className="text-slate-300"><span className="text-slate-500">League name:</span> {hostProfile.leagueName}</p>
               <p className="text-slate-300"><span className="text-slate-500">Locked organization type:</span> {hostProfile.organizationType}</p>
               <p className="text-slate-300"><span className="text-slate-500">Verification:</span> {hostProfile.schoolName || hostProfile.businessName || hostProfile.organizerHandle}</p>
               <p className="text-slate-300"><span className="text-slate-500">Sport:</span> {hostProfile.primarySport}</p>
@@ -1238,8 +1409,19 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                     <label className="text-xs text-slate-400">Visibility
                       <select value={visibilityDraft} onChange={(event) => setVisibilityDraft(event.target.value as typeof visibilityDraft)} className="mt-1 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 py-2 text-sm text-white">
                         <option value="public">Public discovery</option>
+                        <option value="private">Private — hidden from public directory</option>
                       </select>
                     </label>
+                    {visibilityDraft === 'private' && (
+                      <button
+                        type="button"
+                        disabled={busyAction === 'private-invite'}
+                        onClick={() => void handleCreatePrivateInviteCode()}
+                        className="min-h-10 rounded-lg border border-amber-300/30 bg-amber-300/10 px-3 py-2 text-xs font-semibold text-amber-100 disabled:opacity-50"
+                      >
+                        {busyAction === 'private-invite' ? 'Creating invite…' : 'Create private 6-character invite code'}
+                      </button>
+                    )}
                   </div>
                   <div className="space-y-3 rounded-xl border border-white/10 bg-[#090D12] p-3">
                     <div>
@@ -1250,7 +1432,7 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                     </div>
                     <label className="block text-xs text-slate-400">Player-facing layout
                       <select value={layoutDraft} onChange={(event) => setLayoutDraft(event.target.value as HostingLayoutId)} className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#111821] px-3 text-sm text-white">
-                        {(hasCustomizationFeature ? availableLayouts : []).map((layout) => <option key={layout.id} value={layout.id}>{layout.name}</option>)}
+                        {availableLayouts.map((layout) => <option key={layout.id} value={layout.id}>{layout.name}</option>)}
                       </select>
                       <span className="mt-1 block">Your {activePlan?.name || planTierDetails.displayName} plan includes {planTierDetails.uiLayouts} layout options.</span>
                     </label>
@@ -1288,6 +1470,40 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                       )}
                     </label>
                     <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="text-xs text-slate-400">Custom crest / logo
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp,image/gif,image/avif,image/bmp"
+                          onChange={(event) => {
+                            const file = event.target.files?.[0];
+                            if (file) void handleUploadLeagueImage('logo', file);
+                          }}
+                          className="mt-1.5 block w-full text-xs text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-emerald-500 file:px-3 file:py-2 file:text-xs file:font-bold file:text-slate-950"
+                        />
+                        {leagueLogoUrlDraft && <img src={leagueLogoUrlDraft} alt="League crest preview" className="mt-2 h-16 w-16 rounded-lg object-contain" />}
+                        {!leagueLogoUrlDraft && (
+                          <div className="mt-2 flex h-16 w-16 items-center justify-center rounded-lg border border-dashed border-white/20 bg-[#111821] text-lg font-black text-emerald-300">
+                            {activeLeague?.name?.slice(0, 2).toUpperCase() || 'EV'}
+                          </div>
+                        )}
+                      </label>
+                      <label className="text-xs text-slate-400">Custom banner
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp,image/gif,image/avif,image/bmp"
+                          onChange={(event) => {
+                            const file = event.target.files?.[0];
+                            if (file) void handleUploadLeagueImage('banner', file);
+                          }}
+                          className="mt-1.5 block w-full text-xs text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-emerald-500 file:px-3 file:py-2 file:text-xs file:font-bold file:text-slate-950"
+                        />
+                        {leagueBannerUrlDraft && <img src={leagueBannerUrlDraft} alt="League banner preview" className="mt-2 h-16 w-full rounded-lg object-cover" />}
+                        {!leagueBannerUrlDraft && (
+                          <div className="mt-2 flex h-16 w-full items-center justify-center rounded-lg border border-dashed border-white/20 bg-gradient-to-r from-emerald-500/20 to-cyan-500/10 text-xs font-semibold text-slate-300">
+                            Default banner preset
+                          </div>
+                        )}
+                      </label>
                       <label className="text-xs text-slate-400">Sponsor name
                         <input maxLength={100} value={sponsorNameDraft} onChange={(event) => setSponsorNameDraft(event.target.value)} className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#111821] px-3 text-sm text-white" />
                       </label>
@@ -1429,6 +1645,13 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
 
               <section className="space-y-4 rounded-2xl border border-white/10 bg-[#111821] p-5">
                 <h3 className="font-display text-xl font-bold text-white">Fixtures &amp; score entry</h3>
+                <p className="text-xs text-slate-400">
+                  {activeLeague?.sport === 'basketball'
+                    ? 'Basketball: enter final regulation/OT team points; standings use wins and losses.'
+                    : activeLeague?.sport === 'volleyball'
+                      ? 'Volleyball: enter set-game points as configured; standings use completed match wins and losses.'
+                      : 'Soccer: enter final goals; standings use win/draw/loss points and goal difference.'}
+                </p>
                 <div className="flex flex-wrap gap-3">
                   {competitionStructure !== 'knockout-only' && (
                     <button
