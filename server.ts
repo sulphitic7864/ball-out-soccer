@@ -3602,6 +3602,7 @@ export async function createApp() {
         const path = apiRequestPath(req);
         const isHostingCheckout = path === '/api/hosting/checkout' && req.method === 'POST';
         const isHostingStatus = path === '/api/hosting/status' && req.method === 'GET';
+        const isHostingAnalytics = path === '/api/hosting/analytics' && req.method === 'POST';
         const isHostSetup = isHostSetupRoute(req);
         if ((isHostingCheckout || isHostingStatus) && identity?.role !== 'host-admin') {
           await finishTransaction(false);
@@ -3614,6 +3615,7 @@ export async function createApp() {
           if (
             isHostingCheckout ||
             isHostingStatus ||
+            isHostingAnalytics ||
             isHostSetup ||
             path === '/api/state' ||
             path === '/api/private-leagues/invite-access'
@@ -6452,9 +6454,6 @@ export async function createApp() {
     if (hostProfile?.status === 'paused') {
       return res.status(403).json({ error: 'Hosting checkout is unavailable while your organizer account is paused.' });
     }
-    if (!hostProfile?.setupCompletedAt) {
-      return res.status(409).json({ error: 'Complete your one-time host setup before purchasing a plan.' });
-    }
 
     const plan = db.hostingPlans.find(
       (entry) => entry.id === req.body?.planId && entry.active
@@ -6665,7 +6664,7 @@ export async function createApp() {
         hostPerkIds: discountPerks.map((perk) => perk.id),
         hostingPromoCodeId: hostingPromo?.id,
       });
-      hostProfile.hostingSafetyAcknowledgedAt = new Date().toISOString();
+      if (hostProfile) hostProfile.hostingSafetyAcknowledgedAt = new Date().toISOString();
       db.hostingConversionEvents = db.hostingConversionEvents || [];
       const conversionEvent: HostingConversionEvent = {
         id: uid('hosting_analytics'),

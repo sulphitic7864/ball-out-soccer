@@ -284,7 +284,7 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
     try {
       await makeRequest('/api/hosting/analytics', { type, planId, billingCycle: cycle });
     } catch (error) {
-      setFeedback(error instanceof Error ? error.message : 'Could not record plan activity.');
+      console.warn('Could not record hosting plan activity.', error);
     }
   };
 
@@ -1002,12 +1002,16 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
 
       {!hostingAccessActive ? (
         <section ref={hostingPlansRef} className="rounded-2xl border border-amber-400/30 bg-amber-400/5 p-5 sm:p-6">
-          <h2 className="font-display text-2xl font-bold text-white">Payment required before onboarding</h2>
+          <h2 className="font-display text-2xl font-bold text-white">Choose a hosting plan to get started</h2>
           <p className="mt-2 text-sm text-slate-300">
-            Choose an active hosting plan or redeem an active Super-Admin pass/promo. One-time onboarding unlocks only after payment or complimentary access is confirmed.
+            Complete secure checkout or redeem an active Super-Admin pass/promo. Your one-time host setup unlocks after access is confirmed.
           </p>
-          <button type="button" onClick={onViewPlans} className="mt-4 min-h-11 rounded-lg bg-emerald-500 px-5 py-2 text-sm font-bold text-slate-950">
-            View and activate hosting plan
+          <button
+            type="button"
+            onClick={() => hostingPlansRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+            className="mt-4 min-h-11 rounded-lg bg-emerald-500 px-5 py-2 text-sm font-bold text-slate-950"
+          >
+            Continue to secure checkout
           </button>
         </section>
       ) : !setupComplete ? (
@@ -1186,7 +1190,7 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
         </details>
       )}
 
-      {setupComplete && !hostingAccessActive && hostProfile?.status !== 'paused' && (
+      {!hostingAccessActive && hostProfile?.status !== 'paused' && (
         <section ref={hostingPlansRef} className="rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>

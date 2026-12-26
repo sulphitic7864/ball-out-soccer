@@ -24,7 +24,6 @@ export const PlansPage: React.FC<PlansPageProps> = ({
   onHostSignUp,
 }) => {
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('monthly');
-  const [analyticsStatus, setAnalyticsStatus] = useState('');
   const activePlans = plans.filter((plan) => plan.active);
   const recordActivity = async (
     type: 'plan_selected' | 'billing_cycle_changed',
@@ -46,9 +45,8 @@ export const PlansPage: React.FC<PlansPageProps> = ({
         const result = await response.json();
         throw new Error(result.error || 'Could not record plan activity.');
       }
-      setAnalyticsStatus('');
     } catch (error) {
-      setAnalyticsStatus(error instanceof Error ? error.message : 'Could not record plan activity.');
+      console.warn('Could not record hosting plan activity.', error);
     }
   };
   const priceField = ({
@@ -90,7 +88,6 @@ export const PlansPage: React.FC<PlansPageProps> = ({
             </button>
           ))}
         </div>
-        {analyticsStatus && <p role="status" className="mt-2 text-xs text-amber-200">{analyticsStatus}</p>}
       </header>
       <section className="mt-10 grid gap-5 lg:grid-cols-3">
         {activePlans.map((plan) => {

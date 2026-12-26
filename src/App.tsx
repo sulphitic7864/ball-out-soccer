@@ -954,28 +954,6 @@ export default function App() {
     auth.isSignedIn &&
     workspaceLeagues.length > 0 &&
     ['/schedule', '/market', '/teams', '/community', '/dashboard', '/player'].includes(currentPath);
-  const hostProfile = db?.hostProfiles.find((profile) => profile.userId === auth.userId);
-  const nowMs = Date.now();
-  const hostHasActiveSubscription = Boolean(db?.hostingSubscriptions.some((subscription) =>
-    subscription.userId === auth.userId &&
-    subscription.status === 'active' &&
-    (!subscription.expiresAt && !subscription.currentPeriodEnd ||
-      Date.parse(subscription.expiresAt || subscription.currentPeriodEnd || '') > nowMs)
-  ));
-  const hostHasActivePass = Boolean(db?.hostPerks.some((perk) =>
-    perk.userId === auth.userId &&
-    perk.type === 'tier-pass' &&
-    !perk.revokedAt &&
-    (!perk.startsAt || Date.parse(perk.startsAt) <= nowMs) &&
-    Boolean(perk.expiresAt && Date.parse(perk.expiresAt) > nowMs)
-  ));
-  const hostHasGraceAccess = Boolean(
-    hostProfile?.gracePeriodEndsAt && Date.parse(hostProfile.gracePeriodEndsAt) > nowMs
-  );
-  const hostAdminAccessActive =
-    hostProfile?.status !== 'paused' &&
-    (hostHasActiveSubscription || hostHasActivePass || hostHasGraceAccess);
-
   return (
     <div className="min-h-screen bg-[#090D12] text-slate-100 flex flex-col">
       {activeTab !== 'admin' && (
@@ -1057,19 +1035,7 @@ export default function App() {
       )}
 
       {activeTab === 'admin' && auth.isSignedIn && (
-        auth.isHostAdmin && !hostAdminAccessActive ? (
-          <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#090D12]/95 p-4">
-            <div className="w-full max-w-md rounded-2xl border border-amber-400/30 bg-[#111821] p-6 text-center">
-              <h1 className="font-display text-xl font-bold text-white">Active hosting access required</h1>
-              <p className="mt-2 text-sm text-slate-300">
-                An active subscription or Super-Admin pass/promo is required before organizer live-event tools can run.
-              </p>
-              <button type="button" onClick={() => navigateToPage('/plans')} className="mt-5 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950">
-                View hosting plans
-              </button>
-            </div>
-          </div>
-        ) : auth.role === 'user' && adminPasswordGateConfigured === null ? (
+        auth.isHostAdmin ? null : auth.role === 'user' && adminPasswordGateConfigured === null ? (
           <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#090D12]/95 p-4">
             <div className="w-full max-w-md rounded-2xl border border-amber-400/30 bg-[#111821] p-6 text-center">
               <p className="text-sm text-slate-300">Checking account access…</p>
