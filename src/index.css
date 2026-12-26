@@ -39,6 +39,14 @@
     cursor: pointer;
   }
 
+  button,
+  input[type='button'],
+  input[type='reset'],
+  input[type='submit'],
+  [role='button'] {
+    text-transform: capitalize;
+  }
+
   h1, h2, h3, .font-display {
     font-family: var(--font-display);
   }
