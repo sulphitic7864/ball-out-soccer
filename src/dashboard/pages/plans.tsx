@@ -28,6 +28,7 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
   const {
     account,
     db,
+    Tag,
     onDatabaseUpdate,
     setStatusMsg,
     hostingPlansDraft,
@@ -404,16 +405,31 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
           </section>
         </section>
         </scope.StandardModal>
-        <section className="space-y-4 rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
-          <div>
-            <h2 className="font-display text-2xl font-bold text-white">Organizer promo codes</h2>
-            <p className="mt-1 text-sm text-slate-400">
-              Codes apply to monthly subscriptions only, are redeemable once per host, and cannot stack with an existing host discount.
-            </p>
+        <section className="relative overflow-hidden rounded-2xl border border-violet-300/15 bg-gradient-to-br from-[#171b27] via-[#111821] to-[#0c1118] p-5 sm:p-6">
+          <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-20 h-52 w-52 rounded-full bg-violet-400/10 blur-3xl" />
+          <div className="relative space-y-5">
+          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
+            <div className="flex items-start gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-violet-300/20 bg-violet-300/10">
+                <Tag className="h-5 w-5 text-violet-200" />
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="font-display text-xl font-bold text-white sm:text-2xl">Organizer promo codes</h2>
+                  <span className="rounded-full border border-violet-300/20 bg-violet-300/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-violet-200">
+                    Monthly billing
+                  </span>
+                </div>
+                <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-slate-400">
+                  One-time host redemptions with a fixed discount period. Promo codes cannot stack with another host discount.
+                </p>
+              </div>
+            </div>
+            <button type="button" onClick={() => setPromoOpen(true)} className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-lg bg-emerald-500 px-4 text-sm font-bold text-slate-950 transition-colors hover:bg-emerald-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white focus-visible:outline-offset-2">
+              <Tag className="h-4 w-4" />
+              Issue promo code
+            </button>
           </div>
-          <button type="button" onClick={() => setPromoOpen(true)} className="min-h-10 rounded-lg bg-emerald-500 px-4 text-sm font-bold text-slate-950">
-            Issue organizer promo code
-          </button>
           <scope.StandardModal
             open={promoOpen}
             title="Issue Organizer Promo Code"
@@ -466,30 +482,50 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
           </form>
           </scope.StandardModal>
           {promoStatus && <p role="status" className="text-xs text-slate-300">{promoStatus}</p>}
-          <div className="divide-y divide-white/10">
-            {(db.hostingPromoCodes || []).map((promo) => (
-              <div key={promo.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
-                <div>
-                  <strong className="font-mono text-emerald-200">{promo.code}</strong>
-                  <span className="ml-2 text-xs text-slate-400">
-                    {promo.discountPercent}% for {promo.monthsGranted} months · {promo.redeemedByUserIds.length} redeemed
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  disabled={promoBusy}
-                  onClick={() => setPendingPromoChange({ id: promo.id, code: promo.code, active: !promo.active })}
-                  className={`min-h-9 rounded-lg border px-3 py-1 text-xs font-semibold ${
-                    promo.active ? 'border-emerald-400/30 text-emerald-200' : 'border-white/15 text-slate-300'
-                  }`}
-                >
-                  {promo.active ? 'Active · pause' : 'Paused · activate'}
-                </button>
+          {(db.hostingPromoCodes || []).length === 0 ? (
+              <div className="rounded-xl border border-dashed border-white/15 bg-black/15 px-4 py-8 text-center">
+                <Tag className="mx-auto h-6 w-6 text-slate-500" />
+                <p className="mt-2 text-sm font-semibold text-slate-300">No organizer promos yet</p>
+                <p className="mt-1 text-xs text-slate-500">Issue a code to offer hosts a time-limited monthly discount.</p>
               </div>
-            ))}
-            {(db.hostingPromoCodes || []).length === 0 && (
-              <p className="py-3 text-xs text-slate-400">No organizer promo codes have been issued.</p>
-            )}
+          ) : (
+              <div className="grid gap-3 md:grid-cols-2">
+                {(db.hostingPromoCodes || []).map((promo) => (
+                  <article key={promo.id} className="rounded-xl border border-white/10 bg-black/20 p-4 transition-colors hover:border-white/20">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="truncate font-mono text-base font-bold tracking-wide text-white">{promo.code}</p>
+                        <p className="mt-1 text-xs text-slate-400">
+                          {promo.discountPercent}% off for {promo.monthsGranted} {promo.monthsGranted === 1 ? 'month' : 'months'}
+                        </p>
+                      </div>
+                      <span className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${
+                        promo.active ? 'bg-[#12372B] text-emerald-200' : 'bg-white/10 text-slate-400'
+                      }`}>
+                        {promo.active ? 'Active' : 'Paused'}
+                      </span>
+                    </div>
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-3">
+                      <p className="text-xs text-slate-400">
+                        <span className="font-mono-num font-semibold text-slate-200">{promo.redeemedByUserIds.length}</span> host redemptions
+                      </p>
+                      <button
+                        type="button"
+                        disabled={promoBusy}
+                        onClick={() => setPendingPromoChange({ id: promo.id, code: promo.code, active: !promo.active })}
+                        className={`min-h-9 rounded-lg border px-3 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                          promo.active
+                            ? 'border-rose-300/20 text-rose-200 hover:bg-rose-400/10'
+                            : 'border-emerald-300/20 text-emerald-200 hover:bg-slate-700'
+                        }`}
+                      >
+                        {promo.active ? 'Pause code' : 'Activate code'}
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+          )}
           </div>
         </section>
         <scope.StandardModal
