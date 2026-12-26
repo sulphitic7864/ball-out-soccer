@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAppAuth } from '../auth/AuthProvider.tsx';
+import { StandardModal } from './StandardModal.tsx';
 import type { HostPerk, HostSetupProfile } from '../types.ts';
 import { notifyToastFromMessage } from '../utils/toastNotifications.ts';
 
@@ -72,6 +73,13 @@ export const PlatformHostManagement: React.FC = () => {
   const [tierFilter, setTierFilter] = useState('all');
   const [paymentFilter, setPaymentFilter] = useState('all');
   const [metrics, setMetrics] = useState<HostsResult['metrics']>();
+  const [hostControlsOpen, setHostControlsOpen] = useState(false);
+  const [perkModalOpen, setPerkModalOpen] = useState(false);
+  const [pendingAction, setPendingAction] = useState<
+    | { kind: 'grant'; host: HostRow; months: 1 | 4 }
+    | { kind: 'revoke'; host: HostRow; perk: HostPerk }
+    | null
+  >(null);
 
   const selectedHost = useMemo(
     () => hosts.find((host) => host.userId === selectedUserId),
@@ -203,6 +211,7 @@ export const PlatformHostManagement: React.FC = () => {
       setPerkReason('');
       await loadHosts();
       setStatus('Perk added to the host ledger.');
+      setPerkModalOpen(false);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : 'Could not grant host perk.');
     } finally {
@@ -241,6 +250,14 @@ export const PlatformHostManagement: React.FC = () => {
     } finally {
       setBusy('');
     }
+  };
+
+  const confirmPendingAction = async () => {
+    if (!pendingAction) return;
+    const action = pendingAction;
+    if (action.kind === 'grant') await grantTierPass(action.host, action.months);
+    else await revokePerk(action.perk);
+    setPendingAction(null);
   };
 
   return (
@@ -379,10 +396,10 @@ export const PlatformHostManagement: React.FC = () => {
                       </td>
                       <td className="py-3">
                         <div className="flex gap-2">
-                          <button type="button" disabled={busy !== ''} onClick={() => void grantTierPass(host, 1)} className="rounded-md border border-emerald-400/30 px-2 py-1.5 font-semibold text-emerald-200 disabled:opacity-50">
+                          <button type="button" disabled={busy !== ''} onClick={() => setPendingAction({ kind: 'grant', host, months: 1 })} className="rounded-md border border-emerald-400/30 px-2 py-1.5 font-semibold text-emerald-200 disabled:opacity-50">
                             {busy === `${host.userId}:tier-pass:1` ? 'Granting…' : '1 month'}
                           </button>
-                          <button type="button" disabled={busy !== ''} onClick={() => void grantTierPass(host, 4)} className="rounded-md border border-emerald-400/30 px-2 py-1.5 font-semibold text-emerald-200 disabled:opacity-50">
+                          <button type="button" disabled={busy !== ''} onClick={() => setPendingAction({ kind: 'grant', host, months: 4 })} className="rounded-md border border-emerald-400/30 px-2 py-1.5 font-semibold text-emerald-200 disabled:opacity-50">
                             {busy === `${host.userId}:tier-pass:4` ? 'Granting…' : '4 months'}
                           </button>
                         </div>
@@ -449,6 +466,19 @@ export const PlatformHostManagement: React.FC = () => {
 
               <section className="space-y-4 rounded-xl border border-white/10 bg-[#111821] p-5">
                 <h4 className="font-display text-lg font-bold text-white">Owner controls</h4>
+                <button type="button" onClick={() => setHostControlsOpen(true)} className="min-h-10 rounded-lg border border-white/15 px-3 text-sm font-semibold text-white hover:bg-white/5">
+                  Edit host controls
+                </button>
+              </section>
+              <StandardModal
+                open={hostControlsOpen}
+                title="Edit host controls"
+                description={`Manage access, invite code, and grace period for ${selectedHost.email}.`}
+                size="wide"
+                onClose={() => setHostControlsOpen(false)}
+                footer={<div className="flex justify-end"><button type="button" onClick={() => setHostControlsOpen(false)} className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300">Close</button></div>}
+              >
+              <section className="space-y-4">
                 <div className="grid gap-3 md:grid-cols-[minmax(180px,1fr)_auto_auto]">
                   <label className="text-xs text-slate-400">Six-digit code override
                     <input
@@ -483,13 +513,24 @@ export const PlatformHostManagement: React.FC = () => {
                   </label>
                   <button type="button" disabled={busy !== ''} onClick={() => void saveControls(selectedHost, { gracePeriodDays: Number(graceDaysDraft[selectedHost.userId] || 0) }, 'grace')} className="self-end min-h-10 rounded-lg border border-white/15 px-4 text-sm font-semibold text-white disabled:opacity-50">Save grace period</button>
                 </div>
-              </section>
+                </section>
+                </StandardModal>
 
               <section className="space-y-4 rounded-xl border border-white/10 bg-[#111821] p-5">
                 <div>
                   <h4 className="font-display text-lg font-bold text-white">Perk ledger</h4>
                   <p className="mt-1 text-xs text-slate-400">Each pass or Stripe discount is an independent grant; revoking one does not remove another.</p>
                 </div>
+                <button type="button" onClick={() => setPerkModalOpen(true)} className="min-h-10 rounded-lg bg-emerald-500 px-4 text-sm font-bold text-slate-950">
+                  Add perk or discount
+                </button>
+                <StandardModal
+                  open={perkModalOpen}
+                  title="Grant host perk"
+                  description="Issue an independent tier pass or monthly discount with an audit reason."
+                  onClose={() => setPerkModalOpen(false)}
+                  footer={<div className="flex justify-end"><button type="button" onClick={() => setPerkModalOpen(false)} className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300">Close</button></div>}
+                >
                 <form onSubmit={grantPerk} className="grid gap-3 md:grid-cols-2">
                   <label className="text-xs text-slate-400">Perk type
                     <select value={perkType} onChange={(event) => setPerkType(event.target.value as typeof perkType)} className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-white">
@@ -517,6 +558,7 @@ export const PlatformHostManagement: React.FC = () => {
                     {busy === 'grant-perk' ? 'Adding…' : 'Add perk'}
                   </button>
                 </form>
+                </StandardModal>
 
                 {selectedHost.perks.length === 0 ? (
                   <p className="rounded-lg border border-white/5 bg-[#090D12] p-3 text-sm text-slate-400">No perks have been issued.</p>
@@ -535,7 +577,7 @@ export const PlatformHostManagement: React.FC = () => {
                           {perk.revokedAt && <p className="mt-1 text-xs text-rose-300">Revoked {displayDate(perk.revokedAt)}{perk.revokedByUserId ? ` by ${perk.revokedByUserId}` : ''}{perk.revocationReason ? ` · ${perk.revocationReason}` : ''}</p>}
                         </div>
                         {!perk.revokedAt && (
-                          <button type="button" disabled={busy !== ''} onClick={() => void revokePerk(perk)} className="min-h-9 rounded-lg border border-rose-400/30 px-3 text-xs font-semibold text-rose-200 disabled:opacity-50">
+                          <button type="button" disabled={busy !== ''} onClick={() => setPendingAction({ kind: 'revoke', host: selectedHost, perk })} className="min-h-9 rounded-lg border border-rose-400/30 px-3 text-xs font-semibold text-rose-200 disabled:opacity-50">
                             {busy === `revoke:${perk.id}` ? 'Revoking…' : 'Revoke'}
                           </button>
                         )}
@@ -562,6 +604,28 @@ export const PlatformHostManagement: React.FC = () => {
         </div>
         </>
       )}
+      <StandardModal
+        open={pendingAction !== null}
+        title={pendingAction?.kind === 'grant' ? 'Grant tier pass?' : 'Revoke host perk?'}
+        description="This action will be recorded in the host audit history."
+        onClose={() => {
+          if (!busy) setPendingAction(null);
+        }}
+        footer={
+          <div className="flex justify-end gap-2">
+            <button type="button" disabled={busy !== ''} onClick={() => setPendingAction(null)} className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300 disabled:opacity-50">Cancel</button>
+            <button type="button" disabled={busy !== ''} onClick={() => void confirmPendingAction()} className={`min-h-10 rounded-lg px-4 text-xs font-bold disabled:opacity-50 ${pendingAction?.kind === 'grant' ? 'bg-emerald-500 text-slate-950' : 'bg-rose-500 text-white'}`}>
+              {busy !== '' ? 'Working…' : pendingAction?.kind === 'grant' ? 'Grant pass' : 'Revoke perk'}
+            </button>
+          </div>
+        }
+      >
+        {pendingAction?.kind === 'grant' ? (
+          <p className="text-sm text-slate-300">Grant a {pendingAction.months}-month tier pass to <strong className="text-white">{pendingAction.host.profile?.adminName || pendingAction.host.email}</strong>?</p>
+        ) : pendingAction?.kind === 'revoke' ? (
+          <p className="text-sm text-slate-300">Revoke <strong className="text-white">{pendingAction.perk.type === 'tier-pass' ? `${pendingAction.perk.monthsGranted}-month pass` : `${pendingAction.perk.discountPercent}% discount`}</strong> for <strong className="text-white">{pendingAction.host.profile?.adminName || pendingAction.host.email}</strong>?</p>
+        ) : null}
+      </StandardModal>
     </section>
   );
 };

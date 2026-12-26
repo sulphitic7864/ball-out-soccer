@@ -23,7 +23,7 @@ import type { AdminDashboardPageScope } from '../useAdminDashboardState.tsx';
 import { DEFAULT_WHAT_ARE_WE_COPY } from '../../utils/whatAreWeCopy.ts';
 
 export function CustomizerPage({ scope }: { scope: AdminDashboardPageScope }) {
-  const { Palette, Save, Trophy, brandAbout, brandBannerEnabled, brandBannerText, brandName, brandRules, brandTagline, brandWaiverDocumentName, brandWaiverDocumentUrl, busy, db, handleApplyColorSwatch, handleSaveBrand, handleWaiverDocumentUpload, setBrandAbout, setBrandBannerEnabled, setBrandBannerText, setBrandName, setBrandRules, setBrandTagline, setBrandWaiverDocumentName, setBrandWaiverDocumentUrl, setWaiverUploadStatus, waiverUploadStatus, waiverUploading } = scope;
+  const { Palette, Save, StandardModal, Trophy, brandAbout, brandBannerEnabled, brandBannerText, brandName, brandRules, brandTagline, brandWaiverDocumentName, brandWaiverDocumentUrl, busy, db, handleApplyColorSwatch, handleSaveBrand, handleWaiverDocumentUpload, setBrandAbout, setBrandBannerEnabled, setBrandBannerText, setBrandName, setBrandRules, setBrandTagline, setBrandWaiverDocumentName, setBrandWaiverDocumentUrl, setWaiverUploadStatus, waiverUploadStatus, waiverUploading } = scope;
   const [whatAreWeCopy, setWhatAreWeCopy] = useState<Record<string, string>>({
     ...DEFAULT_WHAT_ARE_WE_COPY,
     ...db.brand.whatAreWeCopy,
@@ -33,6 +33,9 @@ export function CustomizerPage({ scope }: { scope: AdminDashboardPageScope }) {
   const [previewingCopy, setPreviewingCopy] = useState(false);
   const [bannerAudience, setBannerAudience] = useState(db.brand.bannerAudience || 'everyone');
   const [bannerAudienceStatus, setBannerAudienceStatus] = useState('');
+  const [brandModalOpen, setBrandModalOpen] = useState(false);
+  const [copyModalOpen, setCopyModalOpen] = useState(false);
+  const [pendingSwatch, setPendingSwatch] = useState<{ name: string; primary: string; accent: string } | null>(null);
   useEffect(() => {
     setWhatAreWeCopy({ ...DEFAULT_WHAT_ARE_WE_COPY, ...db.brand.whatAreWeCopy });
   }, [db.brand.whatAreWeCopy]);
@@ -89,7 +92,27 @@ export function CustomizerPage({ scope }: { scope: AdminDashboardPageScope }) {
   );
   return (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <form onSubmit={handleSaveBrand} className="lg:col-span-7 rounded-2xl border border-white/10 bg-[#111821] p-6 space-y-4">
+          <div className="lg:col-span-7 rounded-2xl border border-white/10 bg-[#111821] p-6">
+            <h2 className="font-display text-xl font-bold text-white">Visual Site &amp; Brand Customizer</h2>
+            <p className="mt-1 text-xs text-slate-400">Edit site identity, banner, and waiver content in a focused editor.</p>
+            <button type="button" onClick={() => setBrandModalOpen(true)} className="mt-4 min-h-10 rounded-lg bg-emerald-500 px-4 text-xs font-semibold text-slate-950">
+              Edit Brand &amp; Site Text
+            </button>
+          </div>
+          <StandardModal
+            open={brandModalOpen}
+            title="Edit Brand & Site Text"
+            description="Changes are applied to the live site when saved."
+            size="wide"
+            onClose={() => setBrandModalOpen(false)}
+            footer={
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setBrandModalOpen(false)} className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300">Close</button>
+                <button type="submit" form="brand-editor-form" disabled={busy || waiverUploading} className="min-h-10 rounded-lg bg-emerald-500 px-4 text-xs font-bold text-slate-950 disabled:opacity-50">Save Brand &amp; Site Text Live</button>
+              </div>
+            }
+          >
+          <form id="brand-editor-form" onSubmit={handleSaveBrand} className="space-y-4">
             <div className="flex items-center gap-2">
               <Palette className="h-5 w-5 text-emerald-400" />
               <h2 className="font-display text-2xl font-bold text-white">
@@ -211,14 +234,8 @@ export function CustomizerPage({ scope }: { scope: AdminDashboardPageScope }) {
               )}
             </div>
 
-            <button
-              type="submit"
-              disabled={busy}
-              className="min-h-[44px] rounded-lg bg-emerald-500 px-6 py-2 text-sm font-semibold text-slate-950 cursor-pointer"
-            >
-              Save Brand & Site Text Live
-            </button>
           </form>
+          </StandardModal>
 
           <div className="lg:col-span-5 rounded-2xl border border-white/10 bg-[#111821] p-6 space-y-4 self-start">
             <h3 className="font-display text-xl font-bold text-white">One-Click Brand Color Swatches</h3>
@@ -235,7 +252,7 @@ export function CustomizerPage({ scope }: { scope: AdminDashboardPageScope }) {
                 <button
                   key={sw.name}
                   type="button"
-                  onClick={() => handleApplyColorSwatch(sw.primary, sw.accent)}
+                  onClick={() => setPendingSwatch(sw)}
                   className={`w-full rounded-xl border p-3.5 flex items-center justify-between text-left cursor-pointer ${
                     db.brand.primaryColor === sw.primary
                       ? 'border-white bg-white/10'
@@ -251,9 +268,32 @@ export function CustomizerPage({ scope }: { scope: AdminDashboardPageScope }) {
               ))}
             </div>
           </div>
+          <div className="lg:col-span-12 rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
+            <h2 className="font-display text-xl font-bold text-white">What Are We page copy</h2>
+            <p className="mt-1 text-sm text-slate-400">Edit site copy safely and preview changes before publishing.</p>
+            <button type="button" onClick={() => setCopyModalOpen(true)} className="mt-4 min-h-10 rounded-lg bg-emerald-500 px-4 text-xs font-semibold text-slate-950">
+              Edit What Are We Page Copy
+            </button>
+          </div>
+          <StandardModal
+            open={copyModalOpen}
+            title="Edit What Are We Page Copy"
+            description="Preview your changes before publishing them live."
+            size="wide"
+            onClose={() => setCopyModalOpen(false)}
+            footer={
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setCopyModalOpen(false)} className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300">Close</button>
+                <button type="submit" form="what-are-we-copy-form" disabled={savingWhatAreWeCopy} className="min-h-10 rounded-lg bg-emerald-500 px-4 text-xs font-bold text-slate-950 disabled:opacity-50">
+                  {savingWhatAreWeCopy ? 'Publishing…' : 'Publish Copy'}
+                </button>
+              </div>
+            }
+          >
           <form
+            id="what-are-we-copy-form"
             onSubmit={(event) => void saveWhatAreWeCopy(event)}
-            className="lg:col-span-12 space-y-5 rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6"
+            className="space-y-5"
           >
             <div>
               <h2 className="font-display text-2xl font-bold text-white">What Are We page copy</h2>
@@ -304,14 +344,25 @@ export function CustomizerPage({ scope }: { scope: AdminDashboardPageScope }) {
               </section>
             )}
             {whatAreWeCopyStatus && <p role="status" className="text-sm text-slate-300">{whatAreWeCopyStatus}</p>}
-            <button
-              type="submit"
-              disabled={savingWhatAreWeCopy}
-              className="min-h-11 rounded-lg bg-emerald-500 px-5 py-2.5 text-sm font-bold text-slate-950 disabled:opacity-50"
-            >
-              {savingWhatAreWeCopy ? 'Publishing…' : 'Publish What Are We copy'}
-            </button>
           </form>
+          </StandardModal>
+          <StandardModal
+            open={pendingSwatch !== null}
+            title="Apply brand colors?"
+            description="This updates the site-wide primary and accent colors."
+            onClose={() => setPendingSwatch(null)}
+            footer={
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setPendingSwatch(null)} className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300">Cancel</button>
+                <button type="button" onClick={() => {
+                  if (pendingSwatch) handleApplyColorSwatch(pendingSwatch.primary, pendingSwatch.accent);
+                  setPendingSwatch(null);
+                }} className="min-h-10 rounded-lg bg-emerald-500 px-4 text-xs font-bold text-slate-950">Apply Colors</button>
+              </div>
+            }
+          >
+            {pendingSwatch && <p className="text-sm text-slate-300">Apply <strong className="text-white">{pendingSwatch.name}</strong> across the site?</p>}
+          </StandardModal>
         </div>
   );
 }

@@ -21,8 +21,55 @@ import type {
 import type { AdminDashboardPageScope } from '../useAdminDashboardState.tsx';
 
 export function OpsPage({ scope }: { scope: AdminDashboardPageScope }) {
-  const { Copy, CreditCard, Megaphone, Tag, Trash2, blastTemplate, blastType, copiedBlast, copiedPaymentLink, createdPaymentLink, db, onDatabaseUpdate, paymentLinkAmount, paymentLinkBusy, paymentLinkDescription, paymentLinkEmail, paymentLinkStatus, promoBusy, promoCodeInput, promoDesc, promoDiscountPercent, promoStatus, setBlastType, setCopiedBlast, setCopiedPaymentLink, setCreatedPaymentLink, setPaymentLinkAmount, setPaymentLinkBusy, setPaymentLinkDescription, setPaymentLinkEmail, setPaymentLinkStatus, setPromoBusy, setPromoCodeInput, setPromoDiscountPercent, setPromoStatus, suspendedPlayers } = scope;
+  const { Copy, CreditCard, Megaphone, StandardModal, Tag, Trash2, blastTemplate, blastType, copiedBlast, copiedPaymentLink, createdPaymentLink, db, onDatabaseUpdate, paymentLinkAmount, paymentLinkBusy, paymentLinkDescription, paymentLinkEmail, paymentLinkStatus, promoBusy, promoCodeInput, promoDesc, promoDiscountPercent, promoStatus, setBlastType, setCopiedBlast, setCopiedPaymentLink, setCreatedPaymentLink, setPaymentLinkAmount, setPaymentLinkBusy, setPaymentLinkDescription, setPaymentLinkEmail, setPaymentLinkStatus, setPromoBusy, setPromoCodeInput, setPromoDiscountPercent, setPromoStatus, setStatusMsg, suspendedPlayers, useState } = scope;
+  const [promoModalOpen, setPromoModalOpen] = useState(false);
+  const [paymentLinkModalOpen, setPaymentLinkModalOpen] = useState(false);
+  const [pendingAction, setPendingAction] = useState<
+    | { kind: 'promo-delete'; id: string; code: string }
+    | { kind: 'promo-toggle'; id: string; code: string; active: boolean }
+    | { kind: 'suspension-clear'; id: string; name: string }
+    | null
+  >(null);
+  const [actionBusy, setActionBusy] = useState(false);
+
+  const confirmPendingAction = async () => {
+    if (!pendingAction || actionBusy) return;
+    const action = pendingAction;
+    setActionBusy(true);
+    try {
+      const response = action.kind === 'suspension-clear'
+        ? await fetch(`/api/players/${action.id}/clear-suspension`, { method: 'POST' })
+        : await fetch(
+            `/api/promos/${action.id}`,
+            action.kind === 'promo-delete'
+              ? { method: 'DELETE' }
+              : {
+                  method: 'PATCH',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ active: action.active }),
+                }
+          );
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not complete this action.');
+      onDatabaseUpdate(data);
+      setPromoStatus(
+        action.kind === 'promo-delete'
+          ? `${action.code} deleted.`
+          : action.kind === 'promo-toggle'
+            ? `${action.code} ${action.active ? 'activated' : 'paused'}.`
+            : `${action.name} marked as served.`
+      );
+      setPendingAction(null);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not complete this action.';
+      if (pendingAction.kind === 'suspension-clear') setStatusMsg(message);
+      else setPromoStatus(message);
+    } finally {
+      setActionBusy(false);
+    }
+  };
   return (
+      <>
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Promo Codes */}
           <div className="rounded-2xl border border-white/10 bg-[#111821] p-6 space-y-4">
@@ -33,6 +80,16 @@ export function OpsPage({ scope }: { scope: AdminDashboardPageScope }) {
               </h2>
             </div>
 
+            <button type="button" onClick={() => setPromoModalOpen(true)} className="min-h-10 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950">
+              Create promo code
+            </button>
+            <StandardModal
+              open={promoModalOpen}
+              title="Create Promo Code"
+              description="Create a code for registrations."
+              onClose={() => setPromoModalOpen(false)}
+              footer={<div className="flex justify-end"><button type="button" onClick={() => setPromoModalOpen(false)} className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300">Close</button></div>}
+            >
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
@@ -56,6 +113,7 @@ export function OpsPage({ scope }: { scope: AdminDashboardPageScope }) {
                   onDatabaseUpdate(data);
                   setPromoCodeInput('');
                   setPromoStatus('Promo code added.');
+                  setPromoModalOpen(false);
                 } catch {
                   setPromoStatus('Could not reach the server. Please try again.');
                 } finally {
@@ -93,6 +151,7 @@ export function OpsPage({ scope }: { scope: AdminDashboardPageScope }) {
                 {promoBusy ? 'Saving…' : 'Create'}
               </button>
             </form>
+            </StandardModal>
 
             {promoStatus && (
               <p role="status" aria-live="polite" className="text-xs text-slate-300">
@@ -113,28 +172,7 @@ export function OpsPage({ scope }: { scope: AdminDashboardPageScope }) {
                     <button
                       type="button"
                       disabled={promoBusy}
-                      onClick={async () => {
-                        setPromoBusy(true);
-                        setPromoStatus('');
-                        try {
-                          const r = await fetch(`/api/promos/${pr.id}`, {
-                            method: 'PATCH',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ active: !pr.active }),
-                          });
-                          const data = await r.json();
-                          if (!r.ok) {
-                            setPromoStatus(data.error || 'Could not update the promo code.');
-                            return;
-                          }
-                          onDatabaseUpdate(data);
-                          setPromoStatus(`${pr.code} ${pr.active ? 'paused' : 'activated'}.`);
-                        } catch {
-                          setPromoStatus('Could not reach the server. Please try again.');
-                        } finally {
-                          setPromoBusy(false);
-                        }
-                      }}
+                      onClick={() => setPendingAction({ kind: 'promo-toggle', id: pr.id, code: pr.code, active: !pr.active })}
                       className={`rounded px-2.5 py-1 font-semibold cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${
                         pr.active ? 'bg-emerald-500/15 text-emerald-300' : 'bg-white/10 text-slate-400'
                       }`}
@@ -146,27 +184,7 @@ export function OpsPage({ scope }: { scope: AdminDashboardPageScope }) {
                       aria-label={`Delete promo code ${pr.code}`}
                       title={`Delete ${pr.code}`}
                       disabled={promoBusy}
-                      onClick={async () => {
-                        if (!window.confirm(`Delete promo code ${pr.code}? It will no longer be available for registrations.`)) {
-                          return;
-                        }
-                        setPromoBusy(true);
-                        setPromoStatus('');
-                        try {
-                          const r = await fetch(`/api/promos/${pr.id}`, { method: 'DELETE' });
-                          const data = await r.json();
-                          if (!r.ok) {
-                            setPromoStatus(data.error || 'Could not delete the promo code.');
-                            return;
-                          }
-                          onDatabaseUpdate(data);
-                          setPromoStatus(`${pr.code} deleted.`);
-                        } catch {
-                          setPromoStatus('Could not reach the server. Please try again.');
-                        } finally {
-                          setPromoBusy(false);
-                        }
-                      }}
+                      onClick={() => setPendingAction({ kind: 'promo-delete', id: pr.id, code: pr.code })}
                       className="rounded p-1 text-rose-400 hover:bg-rose-500/10 hover:text-rose-300 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <Trash2 className="h-4 w-4" />
@@ -182,6 +200,16 @@ export function OpsPage({ scope }: { scope: AdminDashboardPageScope }) {
               <CreditCard className="h-5 w-5 text-emerald-400" />
               <h2 className="font-display text-xl font-bold text-white">Custom Stripe Payment Link</h2>
             </div>
+            <button type="button" onClick={() => setPaymentLinkModalOpen(true)} className="min-h-10 rounded-lg bg-emerald-500 px-4 text-xs font-semibold text-slate-950">
+              Create payment link
+            </button>
+            <StandardModal
+              open={paymentLinkModalOpen}
+              title="Create Stripe Payment Link"
+              description="Create a one-time payment link, optionally emailing it to a recipient."
+              onClose={() => setPaymentLinkModalOpen(false)}
+              footer={<div className="flex justify-end"><button type="button" onClick={() => setPaymentLinkModalOpen(false)} className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300">Close</button></div>}
+            >
             <form
               onSubmit={async (event) => {
                 event.preventDefault();
@@ -207,6 +235,7 @@ export function OpsPage({ scope }: { scope: AdminDashboardPageScope }) {
                   setPaymentLinkStatus(
                     data.emailSent ? 'Payment link emailed successfully.' : 'Payment link ready to copy and share.'
                   );
+                  setPaymentLinkModalOpen(false);
                 } catch {
                   setPaymentLinkStatus('Could not reach the server. Please try again.');
                 } finally {
@@ -256,6 +285,7 @@ export function OpsPage({ scope }: { scope: AdminDashboardPageScope }) {
                 {paymentLinkBusy ? 'Creating…' : 'Create payment link'}
               </button>
             </form>
+            </StandardModal>
             {paymentLinkStatus && (
               <p role="status" aria-live="polite" className="text-xs text-slate-300">
                 {paymentLinkStatus}
@@ -348,10 +378,7 @@ export function OpsPage({ scope }: { scope: AdminDashboardPageScope }) {
                   <span className="font-semibold text-rose-400">{p.name} (Suspended Next Match)</span>
                   <button
                     type="button"
-                    onClick={async () => {
-                      const r = await fetch(`/api/players/${p.id}/clear-suspension`, { method: 'POST' });
-                      if (r.ok) onDatabaseUpdate(await r.json());
-                    }}
+                    onClick={() => setPendingAction({ kind: 'suspension-clear', id: p.id, name: p.name })}
                     className="rounded bg-emerald-500 px-2.5 py-1 font-semibold text-slate-950 cursor-pointer"
                   >
                     Mark Served
@@ -382,5 +409,38 @@ export function OpsPage({ scope }: { scope: AdminDashboardPageScope }) {
             </div>
           </div>
         </div>
+        <StandardModal
+          open={pendingAction !== null}
+          title={
+            pendingAction?.kind === 'promo-delete'
+              ? 'Delete promo code?'
+              : pendingAction?.kind === 'promo-toggle'
+                ? `${pendingAction.active ? 'Activate' : 'Pause'} promo code?`
+                : 'Mark suspension served?'
+          }
+          description="Review this action before continuing."
+          onClose={() => {
+            if (!actionBusy) setPendingAction(null);
+          }}
+          footer={
+            <div className="flex justify-end gap-2">
+              <button type="button" disabled={actionBusy} onClick={() => setPendingAction(null)} className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300 disabled:opacity-50">Cancel</button>
+              <button type="button" disabled={actionBusy} onClick={() => void confirmPendingAction()} className={`min-h-10 rounded-lg px-4 text-xs font-bold disabled:opacity-50 ${pendingAction?.kind === 'promo-toggle' ? 'bg-emerald-500 text-slate-950' : 'bg-rose-500 text-white'}`}>
+                {actionBusy ? 'Working…' : pendingAction?.kind === 'promo-delete' ? 'Delete' : pendingAction?.kind === 'promo-toggle' ? (pendingAction.active ? 'Activate' : 'Pause') : 'Mark served'}
+              </button>
+            </div>
+          }
+        >
+          {pendingAction && (
+            <p className="text-sm text-slate-300">
+              {pendingAction.kind === 'promo-delete'
+                ? <>Delete promo code <strong className="text-white">{pendingAction.code}</strong>? It will no longer be available for registrations.</>
+                : pendingAction.kind === 'promo-toggle'
+                  ? <>{pendingAction.active ? 'Activate' : 'Pause'} promo code <strong className="text-white">{pendingAction.code}</strong>?</>
+                  : <>Mark <strong className="text-white">{pendingAction.name}</strong>&apos;s suspension as served?</>}
+            </p>
+          )}
+        </StandardModal>
+      </>
   );
 }

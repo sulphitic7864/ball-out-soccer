@@ -21,7 +21,41 @@ import type {
 import type { AdminDashboardPageScope } from '../useAdminDashboardState.tsx';
 
 export function VenuesPage({ scope }: { scope: AdminDashboardPageScope }) {
-  const { Edit3, MapPin, Save, Trash2, db, editingCity, editingCityValue, editingVenueId, newCityName, onDatabaseUpdate, section, setEditingCity, setEditingCityValue, setEditingVenueId, setNewCityName, setStatusMsg, setVenueAddress, setVenueCity, setVenueDraft, setVenueFieldsText, setVenueIndoorOutdoor, setVenueName, setVenueNeighborhood, setVenueSurface, venueAddress, venueCity, venueDraft, venueFieldsText, venueIndoorOutdoor, venueName, venueNeighborhood, venueSurface, venueUtilization } = scope;
+  const { Edit3, MapPin, Save, StandardModal, Trash2, db, editingCity, editingCityValue, editingVenueId, newCityName, onDatabaseUpdate, section, setEditingCity, setEditingCityValue, setEditingVenueId, setNewCityName, setStatusMsg, setVenueAddress, setVenueCity, setVenueDraft, setVenueFieldsText, setVenueIndoorOutdoor, setVenueName, setVenueNeighborhood, setVenueSurface, useState, venueAddress, venueCity, venueDraft, venueFieldsText, venueIndoorOutdoor, venueName, venueNeighborhood, venueSurface, venueUtilization } = scope;
+  const [pendingDelete, setPendingDelete] = useState<
+    { kind: 'city'; name: string } | { kind: 'venue'; venue: Venue } | null
+  >(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [cityCreateOpen, setCityCreateOpen] = useState(false);
+  const [venueCreateOpen, setVenueCreateOpen] = useState(false);
+
+  const confirmDelete = async () => {
+    if (!pendingDelete || deleteBusy) return;
+    const target = pendingDelete;
+    setDeleteBusy(true);
+    try {
+      const response = await fetch(
+        target.kind === 'city'
+          ? `/api/cities/${encodeURIComponent(target.name)}`
+          : `/api/venues/${target.venue.id}`,
+        { method: 'DELETE' }
+      );
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not delete this item.');
+      onDatabaseUpdate(data);
+      setStatusMsg(
+        target.kind === 'city'
+          ? `Deleted city "${target.name}".`
+          : `Removed venue "${target.venue.name}".`
+      );
+      setPendingDelete(null);
+    } catch (error) {
+      setStatusMsg(error instanceof Error ? error.message : 'Could not delete this item.');
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
+
   return (
         <div className="space-y-6">
           <section className="rounded-2xl border border-white/10 bg-[#111821] p-5 space-y-4">
@@ -90,38 +124,13 @@ export function VenuesPage({ scope }: { scope: AdminDashboardPageScope }) {
                   Add, rename, or remove cities anytime. Changes automatically sync to all fields, leagues, and homepage filters.
                 </p>
               </div>
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (!newCityName.trim()) return;
-                  const r = await fetch('/api/cities', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ name: newCityName.trim() }),
-                  });
-                  if (r.ok) {
-                    onDatabaseUpdate(await r.json());
-                    setNewCityName('');
-                    setStatusMsg(`City "${newCityName.trim()}" added.`);
-                  }
-                }}
-                className="flex gap-2"
+              <button
+                type="button"
+                onClick={() => setCityCreateOpen(true)}
+                className="min-h-10 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 cursor-pointer"
               >
-                <input
-                  type="text"
-                  required
-                  placeholder="Type City Name (e.g. Toronto)"
-                  value={newCityName}
-                  onChange={(e) => setNewCityName(e.target.value)}
-                  className="rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs text-white"
-                />
-                <button
-                  type="submit"
-                  className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 cursor-pointer"
-                >
-                  Add City
-                </button>
-              </form>
+                Add City
+              </button>
             </div>
 
             {db.cities.length === 0 ? (
@@ -135,61 +144,27 @@ export function VenuesPage({ scope }: { scope: AdminDashboardPageScope }) {
                     key={c}
                     className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#090D12] px-3 py-1.5 text-xs text-white"
                   >
-                    {editingCity === c ? (
-                      <>
-                        <input
-                          type="text"
-                          value={editingCityValue}
-                          onChange={(e) => setEditingCityValue(e.target.value)}
-                          className="w-28 rounded border border-white/20 bg-[#111821] px-2 py-0.5 text-white"
-                        />
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const r = await fetch('/api/cities', {
-                              method: 'PATCH',
-                              headers: { 'Content-Type': 'application/json' },
-                              body: JSON.stringify({ oldName: c, newName: editingCityValue }),
-                            });
-                            if (r.ok) {
-                              onDatabaseUpdate(await r.json());
-                              setEditingCity('');
-                              setStatusMsg(`Renamed city "${c}" to "${editingCityValue}".`);
-                            }
-                          }}
-                          className="text-emerald-400 font-semibold cursor-pointer"
-                        >
-                          Save
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <MapPin className="h-3.5 w-3.5 text-emerald-400" />
-                        <span className="font-semibold">{c}</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingCity(c);
-                            setEditingCityValue(c);
-                          }}
-                          className="text-slate-400 hover:text-white cursor-pointer"
-                          title="Rename City"
-                        >
-                          <Edit3 className="h-3 w-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const r = await fetch(`/api/cities/${encodeURIComponent(c)}`, { method: 'DELETE' });
-                            if (r.ok) onDatabaseUpdate(await r.json());
-                          }}
-                          className="text-rose-400 hover:text-rose-300 cursor-pointer"
-                          title="Delete City"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </>
-                    )}
+                    <MapPin className="h-3.5 w-3.5 text-emerald-400" />
+                    <span className="font-semibold">{c}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingCity(c);
+                        setEditingCityValue(c);
+                      }}
+                      className="text-slate-400 hover:text-white cursor-pointer"
+                      title="Rename City"
+                    >
+                      <Edit3 className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPendingDelete({ kind: 'city', name: c })}
+                      className="text-rose-400 hover:text-rose-300 cursor-pointer"
+                      title="Delete City"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
                   </div>
                 ))}
               </div>
@@ -229,36 +204,26 @@ export function VenuesPage({ scope }: { scope: AdminDashboardPageScope }) {
                           <button
                             type="button"
                             onClick={() => {
-                              if (isEditingVen) {
-                                setEditingVenueId('');
-                              } else {
-                                setEditingVenueId(v.id);
-                                setVenueDraft({
-                                  name: v.name,
-                                  city: v.city,
-                                  address: v.address,
-                                  neighborhood: v.neighborhood,
-                                  indoorOutdoor: v.indoorOutdoor || 'Outdoor Turf',
-                                  surface: v.surface,
-                                  mapsUrl: v.mapsUrl,
-                                  fieldsText: v.fields.join(', '),
-                                });
-                              }
+                              setEditingVenueId(v.id);
+                              setVenueDraft({
+                                name: v.name,
+                                city: v.city,
+                                address: v.address,
+                                neighborhood: v.neighborhood,
+                                indoorOutdoor: v.indoorOutdoor || 'Outdoor Turf',
+                                surface: v.surface,
+                                mapsUrl: v.mapsUrl,
+                                fieldsText: v.fields.join(', '),
+                              });
                             }}
                             className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 font-semibold text-emerald-300 cursor-pointer"
                           >
                             <Edit3 className="h-3.5 w-3.5" />
-                            <span>{isEditingVen ? 'Cancel' : 'Edit Field / Location'}</span>
+                            <span>Edit Field / Location</span>
                           </button>
                           <button
                             type="button"
-                            onClick={async () => {
-                              const r = await fetch(`/api/venues/${v.id}`, { method: 'DELETE' });
-                              if (r.ok) {
-                                onDatabaseUpdate(await r.json());
-                                setStatusMsg(`Removed venue "${v.name}".`);
-                              }
-                            }}
+                            onClick={() => setPendingDelete({ kind: 'venue', venue: v })}
                             className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 cursor-pointer"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -266,8 +231,33 @@ export function VenuesPage({ scope }: { scope: AdminDashboardPageScope }) {
                         </div>
                       </div>
 
-                      {isEditingVen && (
+                      <StandardModal
+                        open={isEditingVen}
+                        title={`Edit ${v.name}`}
+                        description="Update this venue and its location details."
+                        size="wide"
+                        onClose={() => setEditingVenueId('')}
+                        footer={
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setEditingVenueId('')}
+                              className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300 hover:bg-white/5"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="submit"
+                              form={`edit-venue-form-${v.id}`}
+                              className="min-h-10 rounded-lg bg-emerald-500 px-4 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+                            >
+                              Save Changes
+                            </button>
+                          </div>
+                        }
+                      >
                         <form
+                          id={`edit-venue-form-${v.id}`}
                           onSubmit={async (e) => {
                             e.preventDefault();
                             const fieldsArr = (venueDraft.fieldsText || '')
@@ -292,9 +282,11 @@ export function VenuesPage({ scope }: { scope: AdminDashboardPageScope }) {
                               onDatabaseUpdate(await r.json());
                               setEditingVenueId('');
                               setStatusMsg(`Updated venue "${venueDraft.name}" (${venueDraft.city}).`);
+                            } else {
+                              setStatusMsg('Could not update this venue.');
                             }
                           }}
-                          className="rounded-xl border border-emerald-500/30 bg-[#090D12] p-3.5 space-y-2.5"
+                          className="space-y-3"
                         >
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                             <input
@@ -364,21 +356,50 @@ export function VenuesPage({ scope }: { scope: AdminDashboardPageScope }) {
                               className="rounded-lg border border-white/15 bg-[#111821] px-2.5 py-1.5 text-white"
                             />
                           </div>
-                          <button
-                            type="submit"
-                            className="rounded-lg bg-emerald-500 px-4 py-1.5 font-semibold text-slate-950 cursor-pointer"
-                          >
-                            Save Venue &amp; Location Changes
-                          </button>
                         </form>
-                      )}
+                      </StandardModal>
                     </div>
                   );
                 })
               )}
             </div>
 
+            <div className="lg:col-span-5 self-start">
+              <button
+                type="button"
+                onClick={() => setVenueCreateOpen(true)}
+                className="w-full min-h-11 rounded-lg bg-emerald-500 px-4 text-sm font-semibold text-slate-950"
+              >
+                Add Custom Turf Venue
+              </button>
+            </div>
+            <StandardModal
+              open={venueCreateOpen}
+              title="Add Custom Turf Venue"
+              description="Add a venue and its location details to the platform."
+              size="wide"
+              onClose={() => setVenueCreateOpen(false)}
+              footer={
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setVenueCreateOpen(false)}
+                    className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300 hover:bg-white/5"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    form="create-venue-form"
+                    className="min-h-10 rounded-lg bg-emerald-500 px-4 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+                  >
+                    Save Venue
+                  </button>
+                </div>
+              }
+            >
             <form
+              id="create-venue-form"
               onSubmit={async (e) => {
                 e.preventDefault();
                 const r = await fetch('/api/venues', {
@@ -402,11 +423,12 @@ export function VenuesPage({ scope }: { scope: AdminDashboardPageScope }) {
                   setVenueCity('');
                   setVenueNeighborhood('');
                   setStatusMsg(`Added field venue "${venueName}" in ${venueCity}.`);
+                  setVenueCreateOpen(false);
                 } else {
                   setStatusMsg(data.error || 'Could not add venue');
                 }
               }}
-              className="lg:col-span-5 rounded-2xl border border-white/10 bg-[#111821] p-5 space-y-3 self-start"
+              className="space-y-3"
             >
               <h3 className="font-display text-xl font-bold text-white">Add Custom Turf Venue</h3>
               <input
@@ -467,14 +489,170 @@ export function VenuesPage({ scope }: { scope: AdminDashboardPageScope }) {
                   className="rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs text-white"
                 />
               </div>
-              <button
-                type="submit"
-                className="w-full min-h-[40px] rounded-lg bg-emerald-500 text-xs font-semibold text-slate-950 cursor-pointer"
-              >
-                Save Custom Venue
-              </button>
             </form>
+            </StandardModal>
           </div>
+          <StandardModal
+            open={cityCreateOpen}
+            title="Add City"
+            description="Add a city to the location directory."
+            onClose={() => setCityCreateOpen(false)}
+            footer={
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCityCreateOpen(false)}
+                  className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300 hover:bg-white/5"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  form="create-city-form"
+                  className="min-h-10 rounded-lg bg-emerald-500 px-4 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+                >
+                  Add City
+                </button>
+              </div>
+            }
+          >
+          <form
+            id="create-city-form"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              const cityName = newCityName.trim();
+              if (!cityName) return;
+              try {
+                const response = await fetch('/api/cities', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ name: cityName }),
+                });
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || 'Could not add city.');
+                onDatabaseUpdate(data);
+                setNewCityName('');
+                setCityCreateOpen(false);
+                setStatusMsg(`City "${cityName}" added.`);
+              } catch (error) {
+                setStatusMsg(error instanceof Error ? error.message : 'Could not add city.');
+              }
+            }}
+            className="space-y-3"
+          >
+            <label className="block text-xs font-medium text-slate-300">
+              City name
+              <input
+                type="text"
+                required
+                maxLength={100}
+                placeholder="e.g. Toronto"
+                value={newCityName}
+                onChange={(event) => setNewCityName(event.target.value)}
+                className="mt-1.5 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2.5 text-sm text-white"
+              />
+            </label>
+          </form>
+          </StandardModal>
+          <StandardModal
+            open={Boolean(editingCity)}
+            title="Rename city"
+            description="Update the city name used by venues, leagues, and location filters."
+            onClose={() => setEditingCity('')}
+            footer={
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingCity('')}
+                  className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300 hover:bg-white/5"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  form="rename-city-form"
+                  className="min-h-10 rounded-lg bg-emerald-500 px-4 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+                >
+                  Save Changes
+                </button>
+              </div>
+            }
+          >
+            <form
+              id="rename-city-form"
+              onSubmit={async (event) => {
+                event.preventDefault();
+                const nextName = editingCityValue.trim();
+                if (!editingCity || !nextName) return;
+                try {
+                  const response = await fetch('/api/cities', {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ oldName: editingCity, newName: nextName }),
+                  });
+                  const data = await response.json();
+                  if (!response.ok) throw new Error(data.error || 'Could not rename city.');
+                  onDatabaseUpdate(data);
+                  setStatusMsg(`Renamed city "${editingCity}" to "${nextName}".`);
+                  setEditingCity('');
+                } catch (error) {
+                  setStatusMsg(error instanceof Error ? error.message : 'Could not rename city.');
+                }
+              }}
+            >
+              <label className="block text-xs font-medium text-slate-300">
+                City name
+                <input
+                  type="text"
+                  required
+                  maxLength={100}
+                  value={editingCityValue}
+                  onChange={(event) => setEditingCityValue(event.target.value)}
+                  className="mt-1.5 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2.5 text-sm text-white"
+                />
+              </label>
+            </form>
+          </StandardModal>
+          <StandardModal
+            open={pendingDelete !== null}
+            title={pendingDelete?.kind === 'city' ? 'Delete city?' : 'Delete venue?'}
+            description="Please confirm this change before continuing."
+            size="standard"
+            onClose={() => {
+              if (!deleteBusy) setPendingDelete(null);
+            }}
+            footer={
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={deleteBusy}
+                  onClick={() => setPendingDelete(null)}
+                  className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-200 hover:bg-white/5 disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={deleteBusy}
+                  onClick={() => void confirmDelete()}
+                  className="min-h-10 rounded-lg bg-rose-500 px-4 text-xs font-bold text-white hover:bg-rose-400 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {deleteBusy ? 'Deleting…' : pendingDelete?.kind === 'city' ? 'Delete city' : 'Delete venue'}
+                </button>
+              </div>
+            }
+          >
+            {pendingDelete?.kind === 'city' ? (
+              <p className="text-sm text-slate-300">
+                Remove <strong className="text-white">{pendingDelete.name}</strong> from the city list? Existing venues assigned to this city will remain.
+              </p>
+            ) : pendingDelete?.kind === 'venue' ? (
+              <p className="text-sm text-slate-300">
+                Remove <strong className="text-white">{pendingDelete.venue.name}</strong> in{' '}
+                <strong className="text-white">{pendingDelete.venue.city}</strong> from the active venues list?
+              </p>
+            ) : null}
+          </StandardModal>
         </div>
   );
 }

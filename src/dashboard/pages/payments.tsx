@@ -21,7 +21,54 @@ import type {
 import type { AdminDashboardPageScope } from '../useAdminDashboardState.tsx';
 
 export function PaymentsPage({ scope }: { scope: AdminDashboardPageScope }) {
-  const { AlertTriangle, DollarSign, Edit3, Save, Send, account, balanceDueDateDrafts, db, editingTeamId, onDatabaseUpdate, savingBalanceDueDateLeagueId, setBalanceDueDateDrafts, setEditingTeamId, setSavingBalanceDueDateLeagueId, setStatusMsg, setTeamDraft, teamDraft } = scope;
+  const { AlertTriangle, DollarSign, Edit3, Save, Send, StandardModal, account, balanceDueDateDrafts, db, editingTeamId, onDatabaseUpdate, savingBalanceDueDateLeagueId, setBalanceDueDateDrafts, setEditingTeamId, setSavingBalanceDueDateLeagueId, setStatusMsg, setTeamDraft, teamDraft, useState } = scope;
+  const [editingDueDateLeagueId, setEditingDueDateLeagueId] = useState('');
+  const [pendingAction, setPendingAction] = useState<{ kind: 'cancel' | 'record-payment'; teamId: string; teamName: string; leagueId: string } | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
+  const editingTeam = db.teams.find((team) => team.id === editingTeamId);
+
+  const confirmPendingAction = async () => {
+    if (!pendingAction || actionBusy) return;
+    const action = pendingAction;
+    setActionBusy(true);
+    try {
+      if (action.kind === 'record-payment') {
+        const response = await fetch(`/api/teams/${action.teamId}/record-payment`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Could not record this payment.');
+        onDatabaseUpdate(data);
+        setStatusMsg(`Payment recorded for ${action.teamName}.`);
+      } else {
+        const token = await account.getToken();
+        if (!token) throw new Error('Sign in with an administrator account to cancel a team.');
+        const response = await fetch(
+          `/api/admin/leagues/${action.leagueId}/teams/${action.teamId}/cancel-registration`,
+          { method: 'POST', headers: { Authorization: `Bearer ${token}` } }
+        );
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Could not cancel this team.');
+        onDatabaseUpdate(result.db);
+        const notificationMessage =
+          result.waitlistNotification === 'sent'
+            ? ' The next eligible waitlist entry was emailed.'
+            : result.waitlistNotification === 'not-configured'
+              ? ' SMTP is not configured, so no waitlist email was sent.'
+              : result.waitlistNotification === 'failed'
+                ? ' The next waitlist email failed; review server logs and retry after correcting SMTP.'
+                : '';
+        setStatusMsg(`Cancelled ${action.teamName}; refund handling remains manual.${notificationMessage}`);
+      }
+      setPendingAction(null);
+    } catch (error) {
+      setStatusMsg(error instanceof Error ? error.message : 'Could not complete the payment action.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
   return (
         <div className="rounded-2xl border border-white/10 bg-[#111821] overflow-hidden">
           <div className="border-b border-white/10 bg-emerald-500/5 p-5">
@@ -36,9 +83,33 @@ at any time, and you can extend the date even after a league starts.
                   ? balanceDueDateDrafts[league.id]
                   : league.teamBalanceDueDate || '';
                 return (
-                  <form
+                  <div
                     key={league.id}
-                    className="flex flex-wrap items-end gap-2 rounded-xl border border-white/10 bg-[#090D12] p-3"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#090D12] p-3"
+                  >
+                    <span className="text-xs font-semibold text-slate-200">{league.name} · Due {dueDate || 'not set'}</span>
+                    <button type="button" onClick={() => setEditingDueDateLeagueId(league.id)} className="min-h-9 rounded-lg border border-white/15 px-3 text-xs font-semibold text-slate-200">
+                      Edit due date
+                    </button>
+                    <StandardModal
+                      open={editingDueDateLeagueId === league.id}
+                      title={`Team balance due date · ${league.name}`}
+                      description="Choose when automatic balance collection begins."
+                      onClose={() => {
+                        if (savingBalanceDueDateLeagueId !== league.id) setEditingDueDateLeagueId('');
+                      }}
+                      footer={
+                        <div className="flex justify-end gap-2">
+                          <button type="button" disabled={savingBalanceDueDateLeagueId === league.id} onClick={() => setEditingDueDateLeagueId('')} className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300 disabled:opacity-50">Cancel</button>
+                          <button type="submit" form={`balance-due-date-${league.id}`} disabled={savingBalanceDueDateLeagueId === league.id || !account.isSignedIn || !account.emailVerified} className="min-h-10 rounded-lg bg-emerald-500 px-4 text-xs font-semibold text-slate-950 disabled:opacity-50">
+                            {savingBalanceDueDateLeagueId === league.id ? 'Saving…' : 'Save Due Date'}
+                          </button>
+                        </div>
+                      }
+                    >
+                  <form
+                    id={`balance-due-date-${league.id}`}
+                    className="flex flex-wrap items-end gap-2"
                     onSubmit={async (event) => {
                       event.preventDefault();
                       if (!dueDate) {
@@ -64,6 +135,7 @@ at any time, and you can extend the date even after a league starts.
                         setStatusMsg(
                           `Team balance collection is scheduled for ${league.name} on ${dueDate}.`
                         );
+                        setEditingDueDateLeagueId('');
                       } catch (error) {
                         setStatusMsg(error instanceof Error ? error.message : 'Could not save the due date.');
                       } finally {
@@ -86,14 +158,9 @@ at any time, and you can extend the date even after a league starts.
                         className="mt-1 w-full rounded-lg border border-white/15 bg-[#111821] px-3 py-2 text-sm text-white"
                       />
                     </label>
-                    <button
-                      type="submit"
-                      disabled={savingBalanceDueDateLeagueId === league.id || !account.isSignedIn || !account.emailVerified}
-                      className="min-h-10 rounded-lg bg-emerald-500 px-3 py-2 text-xs font-semibold text-slate-950 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {savingBalanceDueDateLeagueId === league.id ? 'Saving...' : 'Save Due Date'}
-                    </button>
                   </form>
+                    </StandardModal>
+                  </div>
                 );
               })}
             </div>
@@ -131,7 +198,6 @@ at any time, and you can extend the date even after a league starts.
                   {db.teams.map((tm) => {
                     const lg = db.leagues.find((l) => l.id === tm.leagueId);
                     const due = Math.max(0, tm.totalFee - tm.amountPaid);
-                    const isEditingTm = editingTeamId === tm.id;
                     const teamHasFixtures = db.matches.some(
                       (match) =>
                         match.leagueId === tm.leagueId &&
@@ -139,45 +205,10 @@ at any time, and you can extend the date even after a league starts.
                     );
                     return (
                       <tr key={tm.id}>
-                        <td className="py-3 px-4 font-semibold text-white">
-                          {isEditingTm ? (
-                            <input
-                              type="text"
-                              value={teamDraft.name}
-                              onChange={(e) => setTeamDraft((p) => ({ ...p, name: e.target.value }))}
-                              className="w-36 rounded border border-white/20 bg-[#090D12] px-2 py-1 text-white"
-                            />
-                          ) : (
-                            tm.name
-                          )}
-                        </td>
+                        <td className="py-3 px-4 font-semibold text-white">{tm.name}</td>
                         <td className="py-3 px-4 text-slate-300">{lg?.name}</td>
-                        <td className="py-3 px-3 text-right font-mono-num">
-                          {isEditingTm ? (
-                            <input
-                              type="number"
-                              min={0}
-                              value={teamDraft.totalFee}
-                              onChange={(e) => setTeamDraft((p) => ({ ...p, totalFee: Number(e.target.value) }))}
-                              className="w-20 rounded border border-white/20 bg-[#090D12] px-2 py-1 text-right text-white"
-                            />
-                          ) : (
-                            `$${tm.totalFee}`
-                          )}
-                        </td>
-                        <td className="py-3 px-3 text-right font-mono-num text-emerald-400">
-                          {isEditingTm ? (
-                            <input
-                              type="number"
-                              min={0}
-                              value={teamDraft.amountPaid}
-                              onChange={(e) => setTeamDraft((p) => ({ ...p, amountPaid: Number(e.target.value) }))}
-                              className="w-20 rounded border border-white/20 bg-[#090D12] px-2 py-1 text-right text-white"
-                            />
-                          ) : (
-                            `$${tm.amountPaid}`
-                          )}
-                        </td>
+                        <td className="py-3 px-3 text-right font-mono-num">${tm.totalFee}</td>
+                        <td className="py-3 px-3 text-right font-mono-num text-emerald-400">${tm.amountPaid}</td>
                         <td className="py-3 px-3 text-right font-mono-num font-bold text-amber-400">${due}</td>
                         <td className="py-3 px-4">
                           {tm.registrationUnavailable ? (
@@ -192,52 +223,22 @@ at any time, and you can extend the date even after a league starts.
                         </td>
                         <td className="py-3 px-4 text-right">
                           <div className="inline-flex flex-wrap justify-end gap-1.5">
-                            {isEditingTm ? (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={async () => {
-                                    const r = await fetch(`/api/teams/${tm.id}`, {
-                                      method: 'PATCH',
-                                      headers: { 'Content-Type': 'application/json' },
-                                      body: JSON.stringify(teamDraft),
-                                    });
-                                    if (r.ok) {
-                                      onDatabaseUpdate(await r.json());
-                                      setEditingTeamId('');
-                                      setStatusMsg(`Updated ${teamDraft.name} fee & payment details.`);
-                                    }
-                                  }}
-                                  className="rounded bg-emerald-500 px-2.5 py-1 font-semibold text-slate-950 cursor-pointer"
-                                >
-                                  Save
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setEditingTeamId('')}
-                                  className="rounded border border-white/15 px-2 py-1 text-slate-300 cursor-pointer"
-                                >
-                                  Cancel
-                                </button>
-                              </>
-                            ) : (
-                              <>
-                                {!tm.registrationUnavailable && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setEditingTeamId(tm.id);
-                                      setTeamDraft({
-                                        name: tm.name,
-                                        totalFee: tm.totalFee,
-                                        amountPaid: tm.amountPaid,
-                                      });
-                                    }}
-                                    className="rounded border border-white/15 px-2.5 py-1 text-slate-200 cursor-pointer inline-flex items-center gap-1"
-                                  >
-                                    <Edit3 className="h-3 w-3" /> Edit
-                                  </button>
-                                )}
+                            {!tm.registrationUnavailable && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingTeamId(tm.id);
+                                  setTeamDraft({
+                                    name: tm.name,
+                                    totalFee: tm.totalFee,
+                                    amountPaid: tm.amountPaid,
+                                  });
+                                }}
+                                className="rounded border border-white/15 px-2.5 py-1 text-slate-200 cursor-pointer inline-flex items-center gap-1"
+                              >
+                                <Edit3 className="h-3 w-3" /> Edit
+                              </button>
+                            )}
                                 {!tm.registrationUnavailable && (
                                   <button
                                     type="button"
@@ -247,42 +248,7 @@ at any time, and you can extend the date even after a league starts.
                                         ? 'Teams with scheduled or completed fixtures cannot be cancelled here.'
                                         : 'Cancel team registration and open a capacity-waitlist spot.'
                                     }
-                                    onClick={async () => {
-                                      if (
-                                        !window.confirm(
-                                          `Cancel ${tm.name}'s registration? This will open the team spot and notify the next waitlist entry. Any refund must be handled manually.`
-                                        )
-                                      ) {
-                                        return;
-                                      }
-                                      try {
-                                        const token = await account.getToken();
-                                        if (!token) throw new Error('Sign in with an administrator account to cancel a team.');
-                                        const response = await fetch(
-                                          `/api/admin/leagues/${tm.leagueId}/teams/${tm.id}/cancel-registration`,
-                                          {
-                                            method: 'POST',
-                                            headers: { Authorization: `Bearer ${token}` },
-                                          }
-                                        );
-                                        const result = await response.json();
-                                        if (!response.ok) throw new Error(result.error || 'Could not cancel this team.');
-                                        onDatabaseUpdate(result.db);
-                                        const notificationMessage =
-                                          result.waitlistNotification === 'sent'
-                                            ? ' The next eligible waitlist entry was emailed.'
-                                            : result.waitlistNotification === 'not-configured'
-                                              ? ' SMTP is not configured, so no waitlist email was sent.'
-                                              : result.waitlistNotification === 'failed'
-                                                ? ' The next waitlist email failed; review server logs and retry after correcting SMTP.'
-                                              : '';
-                                        setStatusMsg(
-                                          `Cancelled ${tm.name}; refund handling remains manual.${notificationMessage}`
-                                        );
-                                      } catch (error) {
-                                        setStatusMsg(error instanceof Error ? error.message : 'Could not cancel this team.');
-                                      }
-                                    }}
+                                    onClick={() => setPendingAction({ kind: 'cancel', teamId: tm.id, teamName: tm.name, leagueId: tm.leagueId })}
                                     className="rounded border border-rose-400/30 px-2.5 py-1 text-rose-200 disabled:opacity-40 cursor-pointer"
                                   >
                                     Cancel Registration
@@ -305,22 +271,13 @@ at any time, and you can extend the date even after a league starts.
                                     </button>
                                     <button
                                       type="button"
-                                      onClick={async () => {
-                                        const r = await fetch(`/api/teams/${tm.id}/record-payment`, {
-                                          method: 'POST',
-                                          headers: { 'Content-Type': 'application/json' },
-                                          body: JSON.stringify({}),
-                                        });
-                                        if (r.ok) onDatabaseUpdate(await r.json());
-                                      }}
+                                      onClick={() => setPendingAction({ kind: 'record-payment', teamId: tm.id, teamName: tm.name, leagueId: tm.leagueId })}
                                       className="rounded bg-emerald-500 px-2.5 py-1 font-semibold text-slate-950 cursor-pointer inline-flex items-center gap-1"
                                     >
                                       <DollarSign className="h-3 w-3" /> Paid
                                     </button>
                                   </>
                                 )}
-                              </>
-                            )}
                           </div>
                         </td>
                       </tr>
@@ -330,6 +287,77 @@ at any time, and you can extend the date even after a league starts.
               </table>
             </div>
           )}
+          <StandardModal
+            open={Boolean(editingTeam)}
+            title={editingTeam ? `Edit ${editingTeam.name}` : 'Edit team payment'}
+            description="Update the team name, total fee, or amount paid."
+            onClose={() => setEditingTeamId('')}
+            footer={
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setEditingTeamId('')} className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300">Cancel</button>
+                <button type="submit" form="edit-team-payment-form" className="min-h-10 rounded-lg bg-emerald-500 px-4 text-xs font-semibold text-slate-950">Save Changes</button>
+              </div>
+            }
+          >
+            {editingTeam && (
+              <form
+                id="edit-team-payment-form"
+                onSubmit={async (event) => {
+                  event.preventDefault();
+                  try {
+                    const response = await fetch(`/api/teams/${editingTeam.id}`, {
+                      method: 'PATCH',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify(teamDraft),
+                    });
+                    const data = await response.json();
+                    if (!response.ok) throw new Error(data.error || 'Could not update team payment details.');
+                    onDatabaseUpdate(data);
+                    setEditingTeamId('');
+                    setStatusMsg(`Updated ${teamDraft.name} fee & payment details.`);
+                  } catch (error) {
+                    setStatusMsg(error instanceof Error ? error.message : 'Could not update team payment details.');
+                  }
+                }}
+                className="grid gap-3 sm:grid-cols-2"
+              >
+                <label className="text-xs text-slate-300">
+                  Team name
+                  <input value={teamDraft.name} onChange={(event) => setTeamDraft((current) => ({ ...current, name: event.target.value }))} className="mt-1.5 min-h-10 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white" />
+                </label>
+                <label className="text-xs text-slate-300">
+                  Total fee
+                  <input type="number" min={0} value={teamDraft.totalFee} onChange={(event) => setTeamDraft((current) => ({ ...current, totalFee: Number(event.target.value) }))} className="mt-1.5 min-h-10 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white" />
+                </label>
+                <label className="text-xs text-slate-300">
+                  Amount paid
+                  <input type="number" min={0} value={teamDraft.amountPaid} onChange={(event) => setTeamDraft((current) => ({ ...current, amountPaid: Number(event.target.value) }))} className="mt-1.5 min-h-10 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white" />
+                </label>
+              </form>
+            )}
+          </StandardModal>
+          <StandardModal
+            open={pendingAction !== null}
+            title={pendingAction?.kind === 'cancel' ? 'Cancel team registration?' : 'Record payment?'}
+            description="Review this payment-status change before continuing."
+            onClose={() => {
+              if (!actionBusy) setPendingAction(null);
+            }}
+            footer={
+              <div className="flex justify-end gap-2">
+                <button type="button" disabled={actionBusy} onClick={() => setPendingAction(null)} className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300 disabled:opacity-50">Cancel</button>
+                <button type="button" disabled={actionBusy} onClick={() => void confirmPendingAction()} className={`min-h-10 rounded-lg px-4 text-xs font-bold disabled:opacity-50 ${pendingAction?.kind === 'cancel' ? 'bg-rose-500 text-white' : 'bg-emerald-500 text-slate-950'}`}>
+                  {actionBusy ? 'Working…' : pendingAction?.kind === 'cancel' ? 'Cancel registration' : 'Record payment'}
+                </button>
+              </div>
+            }
+          >
+            {pendingAction?.kind === 'cancel' ? (
+              <p className="text-sm text-slate-300">Cancel <strong className="text-white">{pendingAction.teamName}</strong>&apos;s registration? This opens the spot and notifies the next eligible waitlist entry. Any refund must be handled manually.</p>
+            ) : pendingAction && (
+              <p className="text-sm text-slate-300">Mark a payment as received for <strong className="text-white">{pendingAction.teamName}</strong>? Only confirm after payment has actually been received.</p>
+            )}
+          </StandardModal>
         </div>
   );
 }

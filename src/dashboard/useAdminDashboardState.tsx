@@ -1022,18 +1022,7 @@ export function useAdminDashboardState({ db, initialSection, onNavigateSection, 
 
   const communityPosts = db.newsPosts || [];
 
-  const handleSaveCommunitySettings = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (
-      communityRetentionDays > 0 &&
-      communityRetentionDays !== (db.communityRetentionDays ?? 0) &&
-      !window.confirm(
-        `Apply the ${communityRetentionDays}-week retention policy? Community messages and polls older than this period will be removed. Clubhouse polls will not be affected.`
-      )
-    ) {
-      return;
-    }
-
+  const handleSaveCommunitySettings = async () => {
     setCommunityBusy(true);
     try {
       const token = await account.getToken();
@@ -1071,14 +1060,6 @@ export function useAdminDashboardState({ db, initialSection, onNavigateSection, 
       setStatusMsg('There are no Community messages or polls to reset.');
       return;
     }
-    if (
-      !window.confirm(
-        `Permanently delete all ${communityPosts.length} Community messages and polls? Clubhouse polls will not be affected.`
-      )
-    ) {
-      return;
-    }
-
     setCommunityBusy(true);
     try {
       const token = await account.getToken();

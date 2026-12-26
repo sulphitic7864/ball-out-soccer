@@ -26,6 +26,60 @@ export function LeaguesPage({ scope }: { scope: AdminDashboardPageScope }) {
   const [inviteCodeLeagueId, setInviteCodeLeagueId] = useState('');
   const [inviteCodeBusy, setInviteCodeBusy] = useState('');
   const [moderationBusy, setModerationBusy] = useState('');
+  const [pendingLeagueAction, setPendingLeagueAction] = useState<
+    { type: 'start'; id: string; name: string } | { type: 'delete'; id: string; name: string } | null
+  >(null);
+  const [leagueActionBusy, setLeagueActionBusy] = useState(false);
+
+  const confirmLeagueAction = async () => {
+    if (!pendingLeagueAction || leagueActionBusy) return;
+    const action = pendingLeagueAction;
+    setLeagueActionBusy(true);
+    try {
+      if (action.type === 'start') {
+        setChargingLeagueId(action.id);
+        const token = await account.getToken();
+        if (!token) throw new Error('Sign in with an authorized admin account first.');
+        const response = await fetch(`/api/admin/leagues/${action.id}/charge-team-balances`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Season payment collection failed.');
+        const stateResponse = await fetch('/api/state');
+        if (!stateResponse.ok) throw new Error('Payments ran, but the updated league state could not be loaded.');
+        onDatabaseUpdate(await stateResponse.json());
+        const chargedCount = result.results.filter((item: { status: string }) => item.status === 'charged').length;
+        const failedCount = result.results.filter(
+          (item: { status: string }) => item.status === 'payment-failed' || item.status === 'payment-method-missing'
+        ).length;
+        setStatusMsg(
+          `Season start processed: ${chargedCount} team balance(s) charged; ${failedCount} require attention.${waitlistNotificationMessage(result.waitlistNotification)}`
+        );
+        setChargingLeagueId('');
+      } else {
+        const token = await account.getToken();
+        if (!token) {
+          account.openSignIn();
+          throw new Error('Sign in with the administrator account to delete a league.');
+        }
+        const response = await fetch(`/api/leagues/${action.id}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = (await response.json()) as LeagueDatabase & { error?: string };
+        if (!response.ok) throw new Error(data.error || 'Could not delete the league.');
+        onDatabaseUpdate(data);
+        setStatusMsg(`Deleted league "${action.name}". Community posts and polls were kept.`);
+      }
+      setPendingLeagueAction(null);
+    } catch (error) {
+      setStatusMsg(error instanceof Error ? error.message : 'Could not complete the league action.');
+    } finally {
+      setChargingLeagueId('');
+      setLeagueActionBusy(false);
+    }
+  };
 
   const updateModeration = async (leagueId: string, changes: { featured?: boolean; unpublished?: boolean; reason?: string }) => {
     setModerationBusy(leagueId);
@@ -1161,43 +1215,7 @@ h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300
                           <button
                             type="button"
                             disabled={chargingLeagueId === lg.id}
-                            onClick={async () => {
-                              if (
-                                !window.confirm(
-                                  `Start ${lg.name} and charge the saved payment methods for the remaining balances of teams that meet the roster minimum?`
-                                )
-                              ) {
-                                return;
-                              }
-                              setChargingLeagueId(lg.id);
-                              try {
-                                const token = await account.getToken();
-                                if (!token) throw new Error('Sign in with an authorized admin account first.');
-                                const response = await fetch(`/api/admin/leagues/${lg.id}/charge-team-balances`, {
-                                  method: 'POST',
-                                  headers: { Authorization: `Bearer ${token}` },
-                                });
-                                const result = await response.json();
-                                if (!response.ok) throw new Error(result.error || 'Season payment collection failed.');
-                                const stateResponse = await fetch('/api/state');
-                                if (!stateResponse.ok) throw new Error('Payments ran, but the updated league state could not be loaded.');
-                                onDatabaseUpdate(await stateResponse.json());
-                                const chargedCount = result.results.filter(
-                                  (item: { status: string }) => item.status === 'charged'
-                                ).length;
-                                const failedCount = result.results.filter(
-                                  (item: { status: string }) =>
-                                    item.status === 'payment-failed' || item.status === 'payment-method-missing'
-                                ).length;
-                                setStatusMsg(
-                                  `Season start processed: ${chargedCount} team balance(s) charged; ${failedCount} require attention.${waitlistNotificationMessage(result.waitlistNotification)}`
-                                );
-                              } catch (error) {
-                                setStatusMsg(error instanceof Error ? error.message : 'Season payment collection failed.');
-                              } finally {
-                                setChargingLeagueId('');
-                              }
-                            }}
+                            onClick={() => setPendingLeagueAction({ type: 'start', id: lg.id, name: lg.name })}
                             className="min-h-[38px] rounded-lg border border-amber-400/40 bg-amber-400/10 px-3 py-1.5 text-xs font-semibold text-amber-200 disabled:opacity-50"
                           >
                             {chargingLeagueId === lg.id ? 'Processing…' : 'Start Season & Collect Balances'}
@@ -1207,29 +1225,7 @@ h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300
                         <button
                           type="button"
                           title="Delete League"
-                          onClick={async () => {
-                            const confirmed = window.confirm(
-                              `Permanently delete "${lg.name}" and its teams, players, matches, Clubhouse polls, and other league data? Community posts and polls will be kept in the Community section.`
-                            );
-                            if (!confirmed) return;
-                            try {
-                              const token = await account.getToken();
-                              if (!token) {
-                                account.openSignIn();
-                                throw new Error('Sign in with the administrator account to delete a league.');
-                              }
-                              const res = await fetch(`/api/leagues/${lg.id}`, {
-                                method: 'DELETE',
-                                headers: { Authorization: `Bearer ${token}` },
-                              });
-                              const data = (await res.json()) as LeagueDatabase & { error?: string };
-                              if (!res.ok) throw new Error(data.error || 'Could not delete the league.');
-                              onDatabaseUpdate(data);
-                              setStatusMsg(`Deleted league "${lg.name}". Community posts and polls were kept.`);
-                            } catch (error) {
-                              setStatusMsg(error instanceof Error ? error.message : 'Could not delete the league.');
-                            }
-                          }}
+                          onClick={() => setPendingLeagueAction({ type: 'delete', id: lg.id, name: lg.name })}
                           className="min-h-[38px] inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs text-rose-300 hover:bg-rose-500/20 cursor-pointer"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -2131,6 +2127,32 @@ h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300
               })
             )}
           </div>
+          <StandardModal
+            open={pendingLeagueAction !== null}
+            title={pendingLeagueAction?.type === 'delete' ? 'Delete league?' : 'Start season and collect balances?'}
+            description="Review the consequences before confirming this action."
+            onClose={() => {
+              if (!leagueActionBusy) setPendingLeagueAction(null);
+            }}
+            footer={
+              <div className="flex justify-end gap-2">
+                <button type="button" disabled={leagueActionBusy} onClick={() => setPendingLeagueAction(null)} className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300 disabled:opacity-50">Cancel</button>
+                <button type="button" disabled={leagueActionBusy} onClick={() => void confirmLeagueAction()} className={`min-h-10 rounded-lg px-4 text-xs font-bold disabled:opacity-50 ${pendingLeagueAction?.type === 'delete' ? 'bg-rose-500 text-white' : 'bg-amber-400 text-slate-950'}`}>
+                  {leagueActionBusy ? 'Working…' : pendingLeagueAction?.type === 'delete' ? 'Delete League' : 'Start Season'}
+                </button>
+              </div>
+            }
+          >
+            {pendingLeagueAction?.type === 'delete' ? (
+              <p className="text-sm text-slate-300">
+                Permanently delete <strong className="text-white">{pendingLeagueAction.name}</strong> and its teams, players, matches, Clubhouse polls, and other league data? Community posts and polls will be kept.
+              </p>
+            ) : pendingLeagueAction ? (
+              <p className="text-sm text-slate-300">
+                Start <strong className="text-white">{pendingLeagueAction.name}</strong> and charge saved payment methods for the remaining balances of eligible teams?
+              </p>
+            ) : null}
+          </StandardModal>
         </div>
   );
 }

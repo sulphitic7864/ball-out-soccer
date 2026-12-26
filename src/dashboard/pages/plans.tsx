@@ -44,6 +44,9 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
   const [promoMonthsDraft, setPromoMonthsDraft] = useState(1);
   const [promoBusy, setPromoBusy] = useState(false);
   const [promoStatus, setPromoStatus] = useState('');
+  const [catalogOpen, setCatalogOpen] = useState(false);
+  const [promoOpen, setPromoOpen] = useState(false);
+  const [pendingPromoChange, setPendingPromoChange] = useState<{ id: string; code: string; active: boolean } | null>(null);
   useEffect(() => {
     setFeatureDrafts(hostingFeaturesDraft);
     setAddonDrafts(db.hostingAddons?.length ? db.hostingAddons : DEFAULT_HOSTING_ADDONS);
@@ -71,6 +74,7 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
       if (!response.ok) throw new Error(data.error || 'Could not save organizer plans.');
       onDatabaseUpdate(data);
       setStatusMsg('Organizer plans, feature matrix, and add-ons saved.');
+      setCatalogOpen(false);
     } catch (error) {
       setStatusMsg(error instanceof Error ? error.message : 'Could not save organizer plans.');
     } finally {
@@ -98,6 +102,7 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
       if (!response.ok) throw new Error(data.error || 'Could not create the organizer promo code.');
       onDatabaseUpdate(data);
       setPromoCodeDraft('');
+      setPromoOpen(false);
       setPromoStatus('Organizer promo code issued.');
     } catch (error) {
       setPromoStatus(error instanceof Error ? error.message : 'Could not create the organizer promo code.');
@@ -128,7 +133,29 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
   };
   return (
     <div className="space-y-6">
-        <section className="space-y-5 rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
+        <button
+          type="button"
+          onClick={() => setCatalogOpen(true)}
+          className="min-h-11 rounded-lg border border-emerald-400/25 bg-[#111821] px-4 text-sm font-semibold text-emerald-200 hover:bg-emerald-500/10"
+        >
+          Edit organizer plan catalog
+        </button>
+        <scope.StandardModal
+          open={catalogOpen}
+          title="Organizer Plans & Pricing"
+          description="Update plan prices, feature availability, and add-ons. Changes take effect when saved."
+          size="wide"
+          onClose={() => setCatalogOpen(false)}
+          footer={
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setCatalogOpen(false)} className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300 hover:bg-white/5">Close</button>
+              <button type="button" disabled={savingCatalog} onClick={() => void saveCatalog()} className="min-h-10 rounded-lg bg-emerald-500 px-4 text-xs font-semibold text-slate-950 disabled:opacity-50">
+                {savingCatalog ? 'Saving…' : 'Save plan catalog'}
+              </button>
+            </div>
+          }
+        >
+        <section className="space-y-5">
     <div>
             <h2 className="font-display text-2xl font-bold text-white">Organizer Plans &amp; Pricing</h2>
             <p className="mt-1 text-sm text-slate-400">
@@ -375,15 +402,8 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
               ))}
             </div>
           </section>
-          <button
-            type="button"
-            disabled={savingCatalog}
-            onClick={() => void saveCatalog()}
-            className="min-h-11 rounded-lg bg-emerald-500 px-5 py-2.5 text-sm font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
-          >
-            {savingCatalog ? 'Saving…' : 'Save plan catalog'}
-          </button>
         </section>
+        </scope.StandardModal>
         <section className="space-y-4 rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
           <div>
             <h2 className="font-display text-2xl font-bold text-white">Organizer promo codes</h2>
@@ -391,7 +411,24 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
               Codes apply to monthly subscriptions only, are redeemable once per host, and cannot stack with an existing host discount.
             </p>
           </div>
-          <form onSubmit={(event) => void createPromo(event)} className="grid gap-3 md:grid-cols-[1fr_10rem_10rem_auto]">
+          <button type="button" onClick={() => setPromoOpen(true)} className="min-h-10 rounded-lg bg-emerald-500 px-4 text-sm font-bold text-slate-950">
+            Issue organizer promo code
+          </button>
+          <scope.StandardModal
+            open={promoOpen}
+            title="Issue Organizer Promo Code"
+            description="Create a code for a fixed discount period."
+            onClose={() => setPromoOpen(false)}
+            footer={
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setPromoOpen(false)} className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300 hover:bg-white/5">Cancel</button>
+                <button type="submit" form="organizer-promo-form" disabled={promoBusy} className="min-h-10 rounded-lg bg-emerald-500 px-4 text-xs font-bold text-slate-950 disabled:opacity-50">
+                  {promoBusy ? 'Issuing…' : 'Issue code'}
+                </button>
+              </div>
+            }
+          >
+          <form id="organizer-promo-form" onSubmit={(event) => void createPromo(event)} className="grid gap-3 md:grid-cols-3">
             <label className="text-xs text-slate-400">
               Promo code
               <input
@@ -426,10 +463,8 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                 className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white"
               />
             </label>
-            <button type="submit" disabled={promoBusy} className="min-h-10 self-end rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50">
-              Issue code
-            </button>
           </form>
+          </scope.StandardModal>
           {promoStatus && <p role="status" className="text-xs text-slate-300">{promoStatus}</p>}
           <div className="divide-y divide-white/10">
             {(db.hostingPromoCodes || []).map((promo) => (
@@ -443,7 +478,7 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                 <button
                   type="button"
                   disabled={promoBusy}
-                  onClick={() => void togglePromo(promo.id, !promo.active)}
+                  onClick={() => setPendingPromoChange({ id: promo.id, code: promo.code, active: !promo.active })}
                   className={`min-h-9 rounded-lg border px-3 py-1 text-xs font-semibold ${
                     promo.active ? 'border-emerald-400/30 text-emerald-200' : 'border-white/15 text-slate-300'
                   }`}
@@ -457,6 +492,25 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
             )}
           </div>
         </section>
+        <scope.StandardModal
+          open={pendingPromoChange !== null}
+          title={pendingPromoChange?.active ? 'Activate promo code?' : 'Pause promo code?'}
+          description="Confirm this promo-code status change."
+          onClose={() => setPendingPromoChange(null)}
+          footer={
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setPendingPromoChange(null)} className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300 hover:bg-white/5">Cancel</button>
+              <button type="button" disabled={promoBusy} onClick={() => {
+                if (!pendingPromoChange) return;
+                void togglePromo(pendingPromoChange.id, pendingPromoChange.active).then(() => setPendingPromoChange(null));
+              }} className="min-h-10 rounded-lg bg-emerald-500 px-4 text-xs font-bold text-slate-950 disabled:opacity-50">
+                {promoBusy ? 'Saving…' : pendingPromoChange?.active ? 'Activate' : 'Pause'}
+              </button>
+            </div>
+          }
+        >
+          {pendingPromoChange && <p className="text-sm text-slate-300">{pendingPromoChange.active ? 'Activate' : 'Pause'} <strong className="text-white">{pendingPromoChange.code}</strong>?</p>}
+        </scope.StandardModal>
         <section className="space-y-4 rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
           <div>
             <h2 className="font-display text-2xl font-bold text-white">Hosting conversion activity</h2>

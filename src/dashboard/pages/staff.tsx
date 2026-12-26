@@ -21,10 +21,75 @@ import type {
 import type { AdminDashboardPageScope } from '../useAdminDashboardState.tsx';
 
 export function StaffPage({ scope }: { scope: AdminDashboardPageScope }) {
-  const { Handshake, Lock, UserPlus, account, adminSecurityBusy, adminSecurityMessage, confirmOwnAdminPassword, currentAdminPassword, db, handleChangeAdminPassword, handleGrantAdminAccess, newAdminEmail, newAdminName, newAdminPassword, newOwnAdminPassword, onDatabaseUpdate, ptCategory, ptName, ptTagline, ptUrl, section, setConfirmOwnAdminPassword, setCurrentAdminPassword, setNewAdminEmail, setNewAdminName, setNewAdminPassword, setNewOwnAdminPassword, setPtCategory, setPtName, setPtTagline, setPtUrl, setStaffEmail, setStaffName, setStaffPerms, setStaffRole, setStatusMsg, staffEmail, staffName, staffPerms, staffRole } = scope;
+  const { Handshake, Lock, StandardModal, UserPlus, account, adminSecurityBusy, adminSecurityMessage, confirmOwnAdminPassword, currentAdminPassword, db, handleChangeAdminPassword, handleGrantAdminAccess, newAdminEmail, newAdminName, newAdminPassword, newOwnAdminPassword, onDatabaseUpdate, ptCategory, ptName, ptTagline, ptUrl, section, setConfirmOwnAdminPassword, setCurrentAdminPassword, setNewAdminEmail, setNewAdminName, setNewAdminPassword, setNewOwnAdminPassword, setPtCategory, setPtName, setPtTagline, setPtUrl, setStaffEmail, setStaffName, setStaffPerms, setStaffRole, setStatusMsg, staffEmail, staffName, staffPerms, staffRole, useState } = scope;
+  const [accessModalOpen, setAccessModalOpen] = useState(false);
+  const [staffModalOpen, setStaffModalOpen] = useState(false);
+  const [partnerModalOpen, setPartnerModalOpen] = useState(false);
+  const [pendingAction, setPendingAction] = useState<
+    | { kind: 'staff-remove'; id: string; name: string }
+    | { kind: 'partner-approve' | 'partner-delete'; id: string; name: string }
+    | null
+  >(null);
+  const [actionBusy, setActionBusy] = useState(false);
+
+  const confirmPendingAction = async () => {
+    if (!pendingAction || actionBusy) return;
+    const action = pendingAction;
+    setActionBusy(true);
+    try {
+      const response = await fetch(
+        action.kind === 'staff-remove'
+          ? `/api/staff/${action.id}`
+          : `/api/partners/${action.id}`,
+        action.kind === 'partner-approve'
+          ? {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ status: 'Approved' }),
+            }
+          : { method: 'DELETE' }
+      );
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not complete this action.');
+      onDatabaseUpdate(data);
+      setStatusMsg(
+        action.kind === 'staff-remove'
+          ? `${action.name} removed from staff.`
+          : action.kind === 'partner-approve'
+            ? `${action.name} approved.`
+            : `${action.name} deleted.`
+      );
+      setPendingAction(null);
+    } catch (error) {
+      setStatusMsg(error instanceof Error ? error.message : 'Could not complete this action.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
   return (
+      <>
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <section className="lg:col-span-2 rounded-2xl border border-emerald-400/20 bg-[#111821] p-6 space-y-5">
+          <div className="lg:col-span-2">
+            <button type="button" onClick={() => setAccessModalOpen(true)} className="min-h-11 rounded-lg border border-emerald-400/25 bg-[#111821] px-4 text-sm font-semibold text-emerald-200 hover:bg-emerald-500/10">
+              Admin Access &amp; Passwords
+            </button>
+          </div>
+          <StandardModal
+            open={accessModalOpen}
+            title="Admin Access & Passwords"
+            description="Manage administrator access and account provisioning."
+            size="wide"
+            onClose={() => setAccessModalOpen(false)}
+            footer={
+              <div className="flex justify-end">
+                <button type="button" onClick={() => setAccessModalOpen(false)} className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300 hover:bg-white/5">
+                  Close
+                </button>
+              </div>
+            }
+          >
+          <section className="space-y-5">
             <div className="flex items-center gap-2">
               <Lock className="h-5 w-5 text-emerald-400" />
               <div>
@@ -136,6 +201,7 @@ export function StaffPage({ scope }: { scope: AdminDashboardPageScope }) {
               </p>
             )}
           </section>
+          </StandardModal>
 
           {/* Staff & Roles */}
           <div className="rounded-2xl border border-white/10 bg-[#111821] p-6 space-y-4">
@@ -146,6 +212,20 @@ export function StaffPage({ scope }: { scope: AdminDashboardPageScope }) {
               </h2>
             </div>
 
+            <button type="button" onClick={() => setStaffModalOpen(true)} className="min-h-10 rounded-lg bg-emerald-500 px-4 text-xs font-semibold text-slate-950">
+              Generate Staff Invite
+            </button>
+            <StandardModal
+              open={staffModalOpen}
+              title="Generate Staff Invite"
+              description="Create an invite for a staff member and assign their role."
+              onClose={() => setStaffModalOpen(false)}
+              footer={
+                <div className="flex justify-end">
+                  <button type="button" onClick={() => setStaffModalOpen(false)} className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300 hover:bg-white/5">Close</button>
+                </div>
+              }
+            >
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
@@ -164,6 +244,7 @@ export function StaffPage({ scope }: { scope: AdminDashboardPageScope }) {
                   setStaffName('');
                   setStaffEmail('');
                   setStatusMsg('Staff invite generated.');
+                  setStaffModalOpen(false);
                 }
               }}
               className="space-y-2.5 rounded-xl border border-white/10 bg-[#090D12] p-4"
@@ -213,6 +294,7 @@ export function StaffPage({ scope }: { scope: AdminDashboardPageScope }) {
                 Generate Staff Invite Link
               </button>
             </form>
+            </StandardModal>
 
             <div className="divide-y divide-white/10">
               {db.staff.map((st) => (
@@ -227,11 +309,7 @@ export function StaffPage({ scope }: { scope: AdminDashboardPageScope }) {
                   </div>
                   <button
                     type="button"
-                    onClick={async () => {
-                      if (!window.confirm(`Remove ${st.name} from staff? Their invite will no longer be valid.`)) return;
-                      const res = await fetch(`/api/staff/${st.id}`, { method: 'DELETE' });
-                      if (res.ok) onDatabaseUpdate(await res.json());
-                    }}
+                    onClick={() => setPendingAction({ kind: 'staff-remove', id: st.id, name: st.name })}
                     className="text-rose-400 hover:text-rose-300 cursor-pointer"
                   >
                     Remove
@@ -250,6 +328,20 @@ export function StaffPage({ scope }: { scope: AdminDashboardPageScope }) {
               </h2>
             </div>
 
+            <button type="button" onClick={() => setPartnerModalOpen(true)} className="min-h-10 rounded-lg bg-amber-400 px-4 text-xs font-semibold text-slate-950">
+              Add Approved Sponsor
+            </button>
+            <StandardModal
+              open={partnerModalOpen}
+              title="Add Approved Sponsor"
+              description="Add a partner or sponsor to the public listings."
+              onClose={() => setPartnerModalOpen(false)}
+              footer={
+                <div className="flex justify-end">
+                  <button type="button" onClick={() => setPartnerModalOpen(false)} className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300 hover:bg-white/5">Close</button>
+                </div>
+              }
+            >
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
@@ -269,6 +361,7 @@ export function StaffPage({ scope }: { scope: AdminDashboardPageScope }) {
                   setPtName('');
                   setPtTagline('');
                   setPtUrl('');
+                  setPartnerModalOpen(false);
                 }
               }}
               className="space-y-2.5 rounded-xl border border-white/10 bg-[#090D12] p-4"
@@ -308,6 +401,7 @@ export function StaffPage({ scope }: { scope: AdminDashboardPageScope }) {
                 Add Approved Sponsor
               </button>
             </form>
+            </StandardModal>
 
             <div className="divide-y divide-white/10">
               {db.partners.map((pt) => (
@@ -325,15 +419,7 @@ export function StaffPage({ scope }: { scope: AdminDashboardPageScope }) {
                     {pt.status === 'Pending' && (
                       <button
                         type="button"
-                        onClick={async () => {
-                          if (!window.confirm(`Approve ${pt.name} as a partner or sponsor?`)) return;
-                          const r = await fetch(`/api/partners/${pt.id}`, {
-                            method: 'PATCH',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ status: 'Approved' }),
-                          });
-                          if (r.ok) onDatabaseUpdate(await r.json());
-                        }}
+                        onClick={() => setPendingAction({ kind: 'partner-approve', id: pt.id, name: pt.name })}
                         className="rounded bg-emerald-500 px-2 py-1 text-[11px] font-semibold text-slate-950 cursor-pointer"
                       >
                         Approve
@@ -341,11 +427,7 @@ export function StaffPage({ scope }: { scope: AdminDashboardPageScope }) {
                     )}
                     <button
                       type="button"
-                      onClick={async () => {
-                        if (!window.confirm(`Delete ${pt.name} from partners and sponsors? This cannot be undone.`)) return;
-                        const r = await fetch(`/api/partners/${pt.id}`, { method: 'DELETE' });
-                        if (r.ok) onDatabaseUpdate(await r.json());
-                      }}
+                      onClick={() => setPendingAction({ kind: 'partner-delete', id: pt.id, name: pt.name })}
                       className="text-rose-400 cursor-pointer"
                     >
                       Delete
@@ -356,5 +438,24 @@ export function StaffPage({ scope }: { scope: AdminDashboardPageScope }) {
             </div>
           </div>
         </div>
+        <StandardModal
+          open={pendingAction !== null}
+          title={pendingAction?.kind === 'partner-approve' ? 'Approve partner?' : pendingAction?.kind === 'staff-remove' ? 'Remove staff member?' : 'Delete partner?'}
+          description="Confirm this action before it is applied."
+          onClose={() => {
+            if (!actionBusy) setPendingAction(null);
+          }}
+          footer={
+            <div className="flex justify-end gap-2">
+              <button type="button" disabled={actionBusy} onClick={() => setPendingAction(null)} className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300 disabled:opacity-50">Cancel</button>
+              <button type="button" disabled={actionBusy} onClick={() => void confirmPendingAction()} className={`min-h-10 rounded-lg px-4 text-xs font-bold disabled:opacity-50 ${pendingAction?.kind === 'partner-approve' ? 'bg-emerald-500 text-slate-950' : 'bg-rose-500 text-white'}`}>
+                {actionBusy ? 'Working…' : pendingAction?.kind === 'partner-approve' ? 'Approve' : pendingAction?.kind === 'staff-remove' ? 'Remove' : 'Delete'}
+              </button>
+            </div>
+          }
+        >
+          {pendingAction && <p className="text-sm text-slate-300">{pendingAction.kind === 'partner-approve' ? 'Approve' : pendingAction.kind === 'staff-remove' ? 'Remove' : 'Permanently delete'} <strong className="text-white">{pendingAction.name}</strong>{pendingAction.kind === 'staff-remove' ? '? Their invite will no longer be valid.' : pendingAction.kind === 'partner-delete' ? ' from sponsors and partners? This cannot be undone.' : ' as a public partner?'}</p>}
+        </StandardModal>
+      </>
   );
 }

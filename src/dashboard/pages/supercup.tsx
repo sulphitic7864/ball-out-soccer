@@ -21,13 +21,28 @@ import type {
 import type { AdminDashboardPageScope } from '../useAdminDashboardState.tsx';
 
 export function SupercupPage({ scope }: { scope: AdminDashboardPageScope }) {
-  const { GitBranch, Lock, Save, Trophy, awayScore, checkCoEdTeamCompliance, computeChampionsCupSeeds, cupBonusPrize, cupName, cupScores, cupSeasonLabel, db, homeScore, onDatabaseUpdate, setCupBonusPrize, setCupName, setCupScores, setCupSeasonLabel, setStatusMsg } = scope;
+  const { GitBranch, Lock, Save, StandardModal, Trophy, awayScore, checkCoEdTeamCompliance, computeChampionsCupSeeds, cupBonusPrize, cupName, cupScores, cupSeasonLabel, db, homeScore, onDatabaseUpdate, setCupBonusPrize, setCupName, setCupScores, setCupSeasonLabel, setStatusMsg, useState } = scope;
+  const [controlsModalOpen, setControlsModalOpen] = useState(false);
+  const [editingScoreMatchId, setEditingScoreMatchId] = useState('');
+  const [confirmScoreMatchId, setConfirmScoreMatchId] = useState('');
   return (
         <div className="space-y-6">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Link Divisions & Rules */}
-            <div className="lg:col-span-7 rounded-2xl border border-white/10 bg-[#111821] p-
-6 space-y-5">
+            <div className="lg:col-span-7">
+              <button type="button" onClick={() => setControlsModalOpen(true)} className="min-h-11 rounded-lg border border-amber-400/25 bg-[#111821] px-4 text-sm font-semibold text-amber-200 hover:bg-amber-400/10">
+                Edit Super Cup Controls
+              </button>
+            </div>
+            <StandardModal
+              open={controlsModalOpen}
+              title="Champion of Champions Super Cup Controls"
+              description="Configure visibility, competition rules, and linked leagues."
+              size="wide"
+              onClose={() => setControlsModalOpen(false)}
+              footer={<div className="flex justify-end"><button type="button" onClick={() => setControlsModalOpen(false)} className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300">Close</button></div>}
+            >
+            <div className="space-y-5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Trophy className="h-5 w-5 text-amber-400" />
@@ -234,6 +249,7 @@ export function SupercupPage({ scope }: { scope: AdminDashboardPageScope }) {
                 </div>
               </div>
             </div>
+            </StandardModal>
 
             {/* Live Seeds + Score Advancement */}
             <div className="lg:col-span-5 space-y-4">
@@ -298,56 +314,82 @@ export function SupercupPage({ scope }: { scope: AdminDashboardPageScope }) {
                               Final Score: {cm.homeScore} — {cm.awayScore}
                             </div>
                           ) : canScore ? (
-                            <div className="flex items-center gap-2 pt-1">
-                              <input
-                                type="number"
-                                min={0}
-                                value={sc.home}
-                                onChange={(e) =>
-                                  setCupScores((p) => ({
-                                    ...p,
-                                    [cm.id]: { ...sc, home: Number(e.target.value) },
-                                  }))
-                                }
-                                className="w-14 rounded border border-white/15 bg-[#111821] px-2 py-1 text-center font-mono-num text-white"
-                              />
-                              <span className="text-slate-500">—</span>
-                              <input
-                                type="number"
-                                min={0}
-                                value={sc.away}
-                                onChange={(e) =>
-                                  setCupScores((p) => ({
-                                    ...p,
-                                    [cm.id]: { ...sc, away: Number(e.target.value) },
-                                  }))
-                                }
-                                className="w-14 rounded border border-white/15 bg-[#111821] px-2 py-1 text-center font-mono-num text-white"
-                              />
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  const r = await fetch(`/api/super-cup/matches/${cm.id}/result`, {
+                            <button type="button" onClick={() => setEditingScoreMatchId(cm.id)} className="min-h-9 rounded-lg bg-emerald-500 px-3 py-1.5 font-semibold text-slate-950">
+                              Enter Score &amp; Advance
+                            </button>
+                          ) : (
+                            <div className="text-[11px] text-slate-500">Awaiting earlier round winner</div>
+                          )}
+                          <StandardModal
+                            open={editingScoreMatchId === cm.id}
+                            title={`Finalize ${cm.bracketSlot}`}
+                            description="Enter the final score. The winner will advance automatically."
+                            onClose={() => setEditingScoreMatchId('')}
+                            footer={
+                              <div className="flex justify-end gap-2">
+                                <button type="button" onClick={() => setEditingScoreMatchId('')} className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300">Cancel</button>
+                                <button type="button" onClick={() => setConfirmScoreMatchId(cm.id)} className="min-h-10 rounded-lg bg-emerald-500 px-4 text-xs font-bold text-slate-950">
+                                  Review Final Score
+                                </button>
+                              </div>
+                            }
+                          >
+                            <div className="grid grid-cols-2 gap-3">
+                              <label className="text-xs text-slate-300">
+                                {cm.homeTeamName}
+                                <input
+                                  type="number"
+                                  min={0}
+                                  value={sc.home}
+                                  onChange={(event) => setCupScores((current) => ({ ...current, [cm.id]: { ...sc, home: Number(event.target.value) } }))}
+                                  className="mt-1.5 min-h-10 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-center text-sm text-white"
+                                />
+                              </label>
+                              <label className="text-xs text-slate-300">
+                                {cm.awayTeamName}
+                                <input
+                                  type="number"
+                                  min={0}
+                                  value={sc.away}
+                                  onChange={(event) => setCupScores((current) => ({ ...current, [cm.id]: { ...sc, away: Number(event.target.value) } }))}
+                                  className="mt-1.5 min-h-10 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-center text-sm text-white"
+                                />
+                              </label>
+                            </div>
+                          </StandardModal>
+                          <StandardModal
+                            open={confirmScoreMatchId === cm.id}
+                            title="Confirm Final Score"
+                            description={`${cm.homeTeamName} ${sc.home} — ${sc.away} ${cm.awayTeamName}. This finalizes the result and advances the winner.`}
+                            onClose={() => setConfirmScoreMatchId('')}
+                            footer={
+                              <div className="flex justify-end gap-2">
+                                <button type="button" onClick={() => setConfirmScoreMatchId('')} className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300">Go Back</button>
+                                <button type="button" onClick={async () => {
+                                  const response = await fetch(`/api/super-cup/matches/${cm.id}/result`, {
                                     method: 'POST',
                                     headers: { 'Content-Type': 'application/json' },
                                     body: JSON.stringify({ homeScore: sc.home, awayScore: sc.away }),
                                   });
-                                  const data = await r.json();
-                                  if (r.ok) {
+                                  const data = await response.json();
+                                  if (response.ok) {
                                     onDatabaseUpdate(data);
                                     setStatusMsg(`${cm.bracketSlot} finalized & winner advanced.`);
+                                    setEditingScoreMatchId('');
+                                    setConfirmScoreMatchId('');
                                   } else {
                                     setStatusMsg(data.error || 'Could not save Cup match');
                                   }
-                                }}
-                                className="flex-1 rounded-lg bg-emerald-500 px-3 py-1.5 font-semibold text-slate-950 cursor-pointer"
-                              >
-                                Finalize & Advance
-                              </button>
-                            </div>
-                          ) : (
-                            <div className="text-[11px] text-slate-500">Awaiting earlier round winner</div>
-                          )}
+                                }} className="min-h-10 rounded-lg bg-emerald-500 px-4 text-xs font-bold text-slate-950">
+                                  Finalize &amp; Advance
+                                </button>
+                              </div>
+                            }
+                          >
+                            <p className="text-sm text-slate-200">
+                              Confirm {sc.home} — {sc.away} as the final score?
+                            </p>
+                          </StandardModal>
                         </div>
                       );
                     })}

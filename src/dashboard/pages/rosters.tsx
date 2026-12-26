@@ -21,7 +21,15 @@ import type {
 import type { AdminDashboardPageScope } from '../useAdminDashboardState.tsx';
 
 export function RostersPage({ scope }: { scope: AdminDashboardPageScope }) {
-  const { Plus, StandardModal, Trash2, UserPlus, account, adminTeamCaptainEmail, adminTeamCaptainGender, adminTeamCaptainName, adminTeamCaptainPosition, adminTeamGenderOptions, adminTeamLeague, adminTeamLeagueId, adminTeamName, busy, db, deletingTeamId, handleAdminAddRosterPlayer, handleAdminCreateTeam, handleAdminDeleteTeam, isPickupTournamentFormat, removingParticipantId, rosterGenderOptions, rosterLeagueId, rosterLeagueParticipants, rosterManagerLeague, rosterManagerPlayers, rosterManagerTeam, rosterManagerTeams, rosterNotice, rosterPlayerEmail, rosterPlayerGender, rosterPlayerName, rosterPlayerPosition, rosterTeamId, setAdminTeamCaptainEmail, setAdminTeamCaptainGender, setAdminTeamCaptainName, setAdminTeamCaptainPosition, setAdminTeamLeagueId, setAdminTeamName, setParticipantPendingRemoval, setRosterLeagueId, setRosterNotice, setRosterPlayerEmail, setRosterPlayerGender, setRosterPlayerName, setRosterPlayerPosition, setRosterTeamId, setTeamPendingRemoval, teamPendingRemoval } = scope;
+  const { Plus, StandardModal, Trash2, UserPlus, account, adminTeamCaptainEmail, adminTeamCaptainGender, adminTeamCaptainName, adminTeamCaptainPosition, adminTeamGenderOptions, adminTeamLeague, adminTeamLeagueId, adminTeamName, busy, db, deletingTeamId, handleAdminAddRosterPlayer, handleAdminCreateTeam, handleAdminDeleteTeam, isPickupTournamentFormat, removingParticipantId, rosterGenderOptions, rosterLeagueId, rosterLeagueParticipants, rosterManagerLeague, rosterManagerPlayers, rosterManagerTeam, rosterManagerTeams, rosterNotice, rosterPlayerEmail, rosterPlayerGender, rosterPlayerName, rosterPlayerPosition, rosterTeamId, setAdminTeamCaptainEmail, setAdminTeamCaptainGender, setAdminTeamCaptainName, setAdminTeamCaptainPosition, setAdminTeamLeagueId, setAdminTeamName, setParticipantPendingRemoval, setRosterLeagueId, setRosterNotice, setRosterPlayerEmail, setRosterPlayerGender, setRosterPlayerName, setRosterPlayerPosition, setRosterTeamId, setTeamPendingRemoval, teamPendingRemoval, useEffect, useState } = scope;
+  const [createTeamModalOpen, setCreateTeamModalOpen] = useState(false);
+  const [addPlayerModalOpen, setAddPlayerModalOpen] = useState(false);
+  useEffect(() => {
+    if (rosterNotice?.type === 'success') {
+      setCreateTeamModalOpen(false);
+      setAddPlayerModalOpen(false);
+    }
+  }, [rosterNotice]);
   return (
         <div className="space-y-5">
           {rosterNotice && (
@@ -132,6 +140,19 @@ export function RostersPage({ scope }: { scope: AdminDashboardPageScope }) {
                 Choose any league, create the team, and link its captain by email. This does not record payment or sign a waiver.
               </p>
             </div>
+            <button type="button" onClick={() => setCreateTeamModalOpen(true)} className="min-h-11 rounded-lg bg-emerald-500 px-4 text-xs font-semibold text-slate-950">
+              Create Team &amp; Add Captain
+            </button>
+            <StandardModal
+              open={createTeamModalOpen}
+              title="Create a Team and Add Its Captain"
+              description="Create the team and link its captain. This does not record payment or sign a waiver."
+              size="wide"
+              onClose={() => {
+                if (!busy) setCreateTeamModalOpen(false);
+              }}
+              footer={<div className="flex justify-end"><button type="button" disabled={busy} onClick={() => setCreateTeamModalOpen(false)} className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300 disabled:opacity-50">Close</button></div>}
+            >
             <form onSubmit={handleAdminCreateTeam} className="grid gap-4 sm:grid-cols-2">
               <label className="space-y-1.5 text-xs font-medium text-slate-300">
                 <span>League</span>
@@ -234,6 +255,7 @@ export function RostersPage({ scope }: { scope: AdminDashboardPageScope }) {
                 </button>
               </div>
             </form>
+            </StandardModal>
           </div>
 
           <div className="rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
@@ -259,6 +281,19 @@ export function RostersPage({ scope }: { scope: AdminDashboardPageScope }) {
               </div>
             ) : null}
 
+            <button type="button" onClick={() => setAddPlayerModalOpen(true)} disabled={!account.isSignedIn || !account.emailVerified} className="min-h-11 rounded-lg bg-emerald-500 px-4 text-xs font-semibold text-slate-950 disabled:opacity-50">
+              Add Player to Team
+            </button>
+            <StandardModal
+              open={addPlayerModalOpen}
+              title="Add a Player to a Team"
+              description="Add a player to a league roster. Payment and waiver remain incomplete."
+              size="wide"
+              onClose={() => {
+                if (!busy) setAddPlayerModalOpen(false);
+              }}
+              footer={<div className="flex justify-end"><button type="button" disabled={busy} onClick={() => setAddPlayerModalOpen(false)} className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300 disabled:opacity-50">Close</button></div>}
+            >
             <form onSubmit={handleAdminAddRosterPlayer} className="grid gap-4 sm:grid-cols-2">
               <label className="space-y-1.5 text-xs font-medium text-slate-300">
                 <span>League</span>
@@ -365,6 +400,7 @@ export function RostersPage({ scope }: { scope: AdminDashboardPageScope }) {
                 </button>
               </div>
             </form>
+            </StandardModal>
           </div>
 
           {rosterManagerTeam && (

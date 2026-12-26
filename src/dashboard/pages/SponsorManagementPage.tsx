@@ -4,9 +4,16 @@ import type { AdminDashboardPageScope } from '../useAdminDashboardState.tsx';
 
 export function SponsorManagementPage({ scope }: { scope: AdminDashboardPageScope }) {
   const [message, setMessage] = useState('');
+  const [pendingAction, setPendingAction] = useState<{
+    partnerId: string;
+    partnerName: string;
+    action: 'approve' | 'delete';
+  } | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
 
   const updatePartner = async (partnerId: string, method: 'PATCH' | 'DELETE') => {
     setMessage('');
+    setActionBusy(true);
     try {
       const response = await fetch(`/api/partners/${partnerId}`, {
         method,
@@ -22,6 +29,9 @@ export function SponsorManagementPage({ scope }: { scope: AdminDashboardPageScop
       setMessage(method === 'PATCH' ? 'Partner approved.' : 'Partner removed.');
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not update this partner.');
+    } finally {
+      setActionBusy(false);
+      setPendingAction(null);
     }
   };
 
@@ -64,7 +74,11 @@ export function SponsorManagementPage({ scope }: { scope: AdminDashboardPageScop
                 {partner.status === 'Pending' && (
                   <button
                     type="button"
-                    onClick={() => void updatePartner(partner.id, 'PATCH')}
+                    onClick={() => setPendingAction({
+                      partnerId: partner.id,
+                      partnerName: partner.name,
+                      action: 'approve',
+                    })}
                     className="min-h-9 rounded-lg bg-emerald-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
                   >
                     Approve
@@ -72,7 +86,11 @@ export function SponsorManagementPage({ scope }: { scope: AdminDashboardPageScop
                 )}
                 <button
                   type="button"
-                  onClick={() => void updatePartner(partner.id, 'DELETE')}
+                  onClick={() => setPendingAction({
+                    partnerId: partner.id,
+                    partnerName: partner.name,
+                    action: 'delete',
+                  })}
                   className="min-h-9 rounded-lg border border-rose-400/30 px-3 py-2 text-xs font-semibold text-rose-300 hover:bg-rose-500/10"
                 >
                   Delete
@@ -82,6 +100,52 @@ export function SponsorManagementPage({ scope }: { scope: AdminDashboardPageScop
           ))}
         </div>
       )}
+      <scope.StandardModal
+        open={pendingAction !== null}
+        title={pendingAction?.action === 'approve' ? 'Approve partner?' : 'Delete partner?'}
+        description="Review this action before applying it."
+        onClose={() => {
+          if (!actionBusy) setPendingAction(null);
+        }}
+        footer={
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              disabled={actionBusy}
+              onClick={() => setPendingAction(null)}
+              className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-200 hover:bg-white/5 disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={actionBusy}
+              onClick={() => {
+                if (!pendingAction) return;
+                void updatePartner(
+                  pendingAction.partnerId,
+                  pendingAction.action === 'approve' ? 'PATCH' : 'DELETE'
+                );
+              }}
+              className={`min-h-10 rounded-lg px-4 text-xs font-bold disabled:opacity-50 ${
+                pendingAction?.action === 'delete'
+                  ? 'bg-rose-500 text-white'
+                  : 'bg-emerald-500 text-slate-950'
+              }`}
+            >
+              {actionBusy ? 'Working…' : pendingAction?.action === 'approve' ? 'Approve' : 'Delete'}
+            </button>
+          </div>
+        }
+      >
+        {pendingAction && (
+          <p className="text-sm text-slate-300">
+            {pendingAction.action === 'approve' ? 'Approve' : 'Permanently delete'}{' '}
+            <strong className="text-white">{pendingAction.partnerName}</strong>
+            {pendingAction.action === 'delete' ? ' from sponsors and partners?' : ' as a public partner?'}
+          </p>
+        )}
+      </scope.StandardModal>
     </section>
   );
 }
