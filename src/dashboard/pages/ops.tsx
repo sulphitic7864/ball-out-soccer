@@ -243,6 +243,9 @@ export function OpsPage({ scope }: { scope: AdminDashboardPageScope }) {
                   setPaymentLinkStatus(
                     data.emailSent ? 'Payment link emailed successfully.' : 'Payment link ready to copy and share.'
                   );
+                  setPaymentLinkAmount('');
+                  setPaymentLinkEmail('');
+                  setPaymentLinkDescription('');
                   setPaymentLinkModalOpen(false);
                 } catch (error) {
                   setPaymentLinkStatus(error instanceof Error ? error.message : 'Could not create the payment link.');
