@@ -21,7 +21,7 @@ import type {
 import type { AdminDashboardPageScope } from '../useAdminDashboardState.tsx';
 
 export function OpsPage({ scope }: { scope: AdminDashboardPageScope }) {
-  const { Copy, CreditCard, Megaphone, StandardModal, Tag, Trash2, blastTemplate, blastType, copiedBlast, copiedPaymentLink, createdPaymentLink, db, onDatabaseUpdate, paymentLinkAmount, paymentLinkBusy, paymentLinkDescription, paymentLinkEmail, paymentLinkStatus, promoBusy, promoCodeInput, promoDesc, promoDiscountPercent, promoStatus, setBlastType, setCopiedBlast, setCopiedPaymentLink, setCreatedPaymentLink, setPaymentLinkAmount, setPaymentLinkBusy, setPaymentLinkDescription, setPaymentLinkEmail, setPaymentLinkStatus, setPromoBusy, setPromoCodeInput, setPromoDiscountPercent, setPromoStatus, setStatusMsg, suspendedPlayers, useState } = scope;
+  const { Copy, CreditCard, Megaphone, StandardModal, Tag, Trash2, account, blastTemplate, blastType, copiedBlast, copiedPaymentLink, createdPaymentLink, db, onDatabaseUpdate, paymentLinkAmount, paymentLinkBusy, paymentLinkDescription, paymentLinkEmail, paymentLinkStatus, promoBusy, promoCodeInput, promoDesc, promoDiscountPercent, promoStatus, setBlastType, setCopiedBlast, setCopiedPaymentLink, setCreatedPaymentLink, setPaymentLinkAmount, setPaymentLinkBusy, setPaymentLinkDescription, setPaymentLinkEmail, setPaymentLinkStatus, setPromoBusy, setPromoCodeInput, setPromoDiscountPercent, setPromoStatus, setStatusMsg, suspendedPlayers, useState } = scope;
   const [promoModalOpen, setPromoModalOpen] = useState(false);
   const [paymentLinkModalOpen, setPaymentLinkModalOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<
@@ -217,9 +217,17 @@ export function OpsPage({ scope }: { scope: AdminDashboardPageScope }) {
                 setPaymentLinkStatus('');
                 setCreatedPaymentLink('');
                 try {
+                  const token = await account.getToken();
+                  if (!token) {
+                    account.openSignIn();
+                    throw new Error('Sign in with a verified account to create a payment link.');
+                  }
                   const response = await fetch('/api/admin/payment-links', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: {
+                      'Content-Type': 'application/json',
+                      Authorization: `Bearer ${token}`,
+                    },
                     body: JSON.stringify({
                       amount: Number(paymentLinkAmount),
                       email: paymentLinkEmail,
@@ -236,8 +244,8 @@ export function OpsPage({ scope }: { scope: AdminDashboardPageScope }) {
                     data.emailSent ? 'Payment link emailed successfully.' : 'Payment link ready to copy and share.'
                   );
                   setPaymentLinkModalOpen(false);
-                } catch {
-                  setPaymentLinkStatus('Could not reach the server. Please try again.');
+                } catch (error) {
+                  setPaymentLinkStatus(error instanceof Error ? error.message : 'Could not create the payment link.');
                 } finally {
                   setPaymentLinkBusy(false);
                 }
