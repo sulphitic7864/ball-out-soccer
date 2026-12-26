@@ -21,9 +21,18 @@ import type {
 import type { AdminDashboardPageScope } from '../useAdminDashboardState.tsx';
 
 export function RostersPage({ scope }: { scope: AdminDashboardPageScope }) {
-  const { Plus, StandardModal, Trash2, UserPlus, account, adminTeamCaptainEmail, adminTeamCaptainGender, adminTeamCaptainName, adminTeamCaptainPosition, adminTeamGenderOptions, adminTeamLeague, adminTeamLeagueId, adminTeamName, busy, db, deletingTeamId, handleAdminAddRosterPlayer, handleAdminCreateTeam, handleAdminDeleteTeam, isPickupTournamentFormat, removingParticipantId, rosterGenderOptions, rosterLeagueId, rosterLeagueParticipants, rosterManagerLeague, rosterManagerPlayers, rosterManagerTeam, rosterManagerTeams, rosterNotice, rosterPlayerEmail, rosterPlayerGender, rosterPlayerName, rosterPlayerPosition, rosterTeamId, setAdminTeamCaptainEmail, setAdminTeamCaptainGender, setAdminTeamCaptainName, setAdminTeamCaptainPosition, setAdminTeamLeagueId, setAdminTeamName, setParticipantPendingRemoval, setRosterLeagueId, setRosterNotice, setRosterPlayerEmail, setRosterPlayerGender, setRosterPlayerName, setRosterPlayerPosition, setRosterTeamId, setTeamPendingRemoval, teamPendingRemoval, useEffect, useState } = scope;
+  const { CreditCard, Plus, Search, ShieldCheck, StandardModal, Trash2, UserPlus, account, adminTeamCaptainEmail, adminTeamCaptainGender, adminTeamCaptainName, adminTeamCaptainPosition, adminTeamGenderOptions, adminTeamLeague, adminTeamLeagueId, adminTeamName, busy, db, deletingTeamId, handleAdminAddRosterPlayer, handleAdminCreateTeam, handleAdminDeleteTeam, isPickupTournamentFormat, removingParticipantId, rosterGenderOptions, rosterLeagueId, rosterLeagueParticipants, rosterManagerLeague, rosterManagerPlayers, rosterManagerTeam, rosterManagerTeams, rosterNotice, rosterPlayerEmail, rosterPlayerGender, rosterPlayerName, rosterPlayerPosition, rosterTeamId, setAdminTeamCaptainEmail, setAdminTeamCaptainGender, setAdminTeamCaptainName, setAdminTeamCaptainPosition, setAdminTeamLeagueId, setAdminTeamName, setParticipantPendingRemoval, setRosterLeagueId, setRosterNotice, setRosterPlayerEmail, setRosterPlayerGender, setRosterPlayerName, setRosterPlayerPosition, setRosterTeamId, setTeamPendingRemoval, teamPendingRemoval, useEffect, useState } = scope;
   const [createTeamModalOpen, setCreateTeamModalOpen] = useState(false);
   const [addPlayerModalOpen, setAddPlayerModalOpen] = useState(false);
+  const [participantSearch, setParticipantSearch] = useState('');
+  const normalizedParticipantSearch = participantSearch.trim().toLowerCase();
+  const visibleRosterParticipants = rosterLeagueParticipants.filter((player) => {
+    if (!normalizedParticipantSearch) return true;
+    const teamName = db.teams.find((team) => team.id === player.teamId)?.name || 'Unassigned';
+    return `${player.name} ${player.email} ${teamName}`.toLowerCase().includes(normalizedParticipantSearch);
+  });
+  const pendingPaymentCount = rosterLeagueParticipants.filter((player) => player.registrationStatus !== 'Complete').length;
+  const pendingWaiverCount = rosterLeagueParticipants.filter((player) => !player.waiverSigned).length;
   useEffect(() => {
     if (rosterNotice?.type === 'success') {
       setCreateTeamModalOpen(false);
@@ -31,7 +40,7 @@ export function RostersPage({ scope }: { scope: AdminDashboardPageScope }) {
     }
   }, [rosterNotice]);
   return (
-        <div className="space-y-5">
+        <div className="space-y-6">
           {rosterNotice && (
             <div
               role="status"
@@ -44,88 +53,196 @@ export function RostersPage({ scope }: { scope: AdminDashboardPageScope }) {
               {rosterNotice.message}
             </div>
           )}
+          <section className="relative overflow-hidden rounded-2xl border border-emerald-400/20 bg-gradient-to-br from-emerald-500/10 via-[#111821] to-[#111821] p-5 sm:p-6">
+            <div className="pointer-events-none absolute -right-12 -top-16 h-48 w-48 rounded-full bg-emerald-400/10 blur-3xl" />
+            <div className="relative flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-3">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-emerald-400/20 bg-emerald-500/10 text-emerald-300">
+                  <UserPlus className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-emerald-300">League operations</p>
+                  <h2 className="mt-1 font-display text-2xl font-bold text-white sm:text-3xl">Team rosters</h2>
+                  <p className="mt-1 max-w-2xl text-xs leading-relaxed text-slate-400">
+                    Find players, check payment and waiver status, and manage teams from one place.
+                  </p>
+                </div>
+              </div>
+              {rosterManagerLeague && (
+                <span className="inline-flex w-fit items-center gap-2 rounded-full border border-white/10 bg-black/20 px-3 py-1.5 text-xs font-medium text-slate-300">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                  {rosterManagerLeague.name}
+                </span>
+              )}
+            </div>
+          </section>
+
+          <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+            {[
+              { label: 'Registered players', value: rosterLeagueParticipants.length, icon: UserPlus, tone: 'text-emerald-300 bg-emerald-500/10 border-emerald-400/15' },
+              { label: 'Teams', value: rosterManagerTeams.length, icon: ShieldCheck, tone: 'text-sky-300 bg-sky-500/10 border-sky-400/15' },
+              { label: 'Payment pending', value: pendingPaymentCount, icon: CreditCard, tone: 'text-amber-300 bg-amber-500/10 border-amber-400/15' },
+              { label: 'Waiver pending', value: pendingWaiverCount, icon: ShieldCheck, tone: 'text-violet-300 bg-violet-500/10 border-violet-400/15' },
+            ].map(({ label, value, icon: Icon, tone }) => (
+              <div key={label} className="rounded-2xl border border-white/10 bg-[#111821] p-4 sm:p-5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-slate-400">{label}</span>
+                  <span className={`flex h-8 w-8 items-center justify-center rounded-lg border ${tone}`}>
+                    <Icon className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                </div>
+                <div className="mt-3 font-display text-2xl font-bold text-white">{value}</div>
+              </div>
+            ))}
+          </div>
+
           <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#111821]">
-            <div className="flex flex-col gap-3 border-b border-white/10 p-5 sm:flex-row sm:items-end sm:justify-between">
+            <div className="space-y-4 border-b border-white/10 p-5 sm:p-6">
               <div>
-                <h2 className="font-display text-xl font-bold text-white">Registered Participants</h2>
-                <p className="mt-1 text-xs text-slate
--400">
-                  View everyone registered in a league, tournament, pickup session, or event. Removing a person does not automatically refund payments.
+                <div className="flex items-center gap-2">
+                  <h2 className="font-display text-xl font-bold text-white">Participant directory</h2>
+                  <span className="rounded-md border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] font-mono-num text-slate-300">
+                    {visibleRosterParticipants.length} / {rosterLeagueParticipants.length}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-slate-400">
+                  Check each player&apos;s team, payment, and waiver status. Removing someone does not automatically refund payments.
                 </p>
               </div>
-              <label className="w-full text-xs text-slate-400 sm:max-w-xs">
-                Competition
-                <select
-                  value={rosterLeagueId}
-                  onChange={(event) => {
-                    const nextLeagueId = event.target.value;
-                    setRosterLeagueId(nextLeagueId);
-                    setRosterTeamId(db.teams.find((team) => team.leagueId === nextLeagueId)?.id || '');
-                  }}
-                  className="mt-1 min-h-10 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-white"
-                >
-                  {db.leagues.map((league) => {
-                    const category =
-                      league.leagueType === 'League'
-                        ? 'League'
-                        : isPickupTournamentFormat(league.tournamentEventFormat)
-                          ? `Pickup ${league.sport || 'Soccer'}`
-                          : league.tournamentEventFormat === 'two-team-event'
-                            ? 'Event'
-                            : 'Tournament';
-                    return (
-                      <option key={league.id} value={league.id}>
-                        {league.name} · {category}
-                      </option>
-                    );
-                  })}
-                </select>
-              </label>
+              <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                <label className="text-[11px] font-medium text-slate-400">
+                  Competition
+                  <select
+                    value={rosterLeagueId}
+                    onChange={(event) => {
+                      const nextLeagueId = event.target.value;
+                      setRosterLeagueId(nextLeagueId);
+                      setRosterTeamId(db.teams.find((team) => team.leagueId === nextLeagueId)?.id || '');
+                      setParticipantSearch('');
+                    }}
+                    className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-xs text-white focus:border-emerald-400/50 focus:outline-none focus:ring-2 focus:ring-emerald-400/10"
+                  >
+                    {db.leagues.map((league) => {
+                      const category =
+                        league.leagueType === 'League'
+                          ? 'League'
+                          : isPickupTournamentFormat(league.tournamentEventFormat)
+                            ? `Pickup ${league.sport || 'Soccer'}`
+                            : league.tournamentEventFormat === 'two-team-event'
+                              ? 'Event'
+                              : 'Tournament';
+                      return (
+                        <option key={league.id} value={league.id}>
+                          {league.name} · {category}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </label>
+                <label className="text-[11px] font-medium text-slate-400">
+                  Team roster
+                  <select
+                    value={rosterTeamId}
+                    onChange={(event) => setRosterTeamId(event.target.value)}
+                    disabled={rosterManagerTeams.length === 0}
+                    className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-xs text-white focus:border-emerald-400/50 focus:outline-none focus:ring-2 focus:ring-emerald-400/10 disabled:opacity-50"
+                  >
+                    {rosterManagerTeams.length === 0 ? (
+                      <option value="">No teams in this competition</option>
+                    ) : (
+                      rosterManagerTeams.map((team) => (
+                        <option key={team.id} value={team.id}>{team.name}</option>
+                      ))
+                    )}
+                  </select>
+                </label>
+                <label className="text-[11px] font-medium text-slate-400">
+                  Search participants
+                  <span className="relative mt-1.5 block">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" aria-hidden="true" />
+                    <input
+                      type="search"
+                      value={participantSearch}
+                      onChange={(event) => setParticipantSearch(event.target.value)}
+                      placeholder="Name, email, or team"
+                      className="min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] py-2 pl-9 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-emerald-400/50 focus:outline-none focus:ring-2 focus:ring-emerald-400/10"
+                    />
+                  </span>
+                </label>
+              </div>
             </div>
             {!rosterManagerLeague ? (
               <p className="p-5 text-xs text-slate-400">No competitions are available.</p>
             ) : rosterLeagueParticipants.length === 0 ? (
-              <p className="p-5 text-xs text-slate-400">
-                No participants are currently registered in {rosterManagerLeague.name}.
-              </p>
+              <div className="p-8 text-center">
+                <span className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-slate-400">
+                  <UserPlus className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <p className="mt-3 text-sm font-semibold text-white">No participants yet</p>
+                <p className="mt-1 text-xs text-slate-400">Registrations for {rosterManagerLeague.name} will appear here.</p>
+              </div>
+            ) : visibleRosterParticipants.length === 0 ? (
+              <div className="p-8 text-center">
+                <p className="text-sm font-semibold text-white">No matching participants</p>
+                <p className="mt-1 text-xs text-slate-400">Try searching by a different name, email, or team.</p>
+              </div>
             ) : (
               <ul className="divide-y divide-white/5">
-                {rosterLeagueParticipants.map((player) => {
+                {visibleRosterParticipants.map((player) => {
                   const playerTeam = db.teams.find((team) => team.id === player.teamId);
                   return (
                     <li
                       key={player.id}
-                      className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between"
+                      className="flex flex-col gap-3 px-5 py-4 transition-colors hover:bg-white/[0.025] sm:flex-row sm:items-center sm:justify-between sm:px-6"
                     >
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-semibold text-white">{player.name}</span>
-                          {player.isCaptain && (
-                            <span className="rounded border border-emerald-500/20 bg-emerald-500/5 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
-                              Captain
-                            </span>
-                          )}
+                      <div className="flex min-w-0 items-start gap-3">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-xs font-bold text-slate-300">
+                          {player.name.split(/\s+/).slice(0, 2).map((part) => part.charAt(0)).join('').toUpperCase()}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-semibold text-white">{player.name}</span>
+                            {player.isCaptain && (
+                              <span className="rounded-full border border-emerald-400/20 bg-emerald-400/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-200">
+                                Captain
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-1 break-all text-xs text-slate-400">{player.email}</p>
+                          <p className="mt-1 text-[11px] text-slate-500">
+                            {playerTeam?.name || 'Unassigned'} · {player.position} · {player.gender || 'Male'}
+                          </p>
                         </div>
-                        <p className="mt-1 break-all text-xs text-slate-400">
-                          {player.email} · {playerTeam?.name || 'Unassigned'} · {player.position} · {player.gender || 'Male'}
-                        </p>
-                        <p className="mt-1 text-[10px] text-slate-500">
-                          {player.registrationStatus || 'Pending Payment'} · ${player.registrationPaidAmount || 0} paid ·{' '}
-                          {player.waiverSigned ? 'Waiver signed' : 'Waiver pending'}
-                        </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRosterNotice(null);
-                          setParticipantPendingRemoval(player);
-                        }}
-                        disabled={removingParticipantId !== ''}
-                        aria-label={`Remove ${player.name} from ${rosterManagerLeague.name}`}
-                        className="min-h-9 shrink-0 rounded-lg border border-rose-400/25 px-3 py-2 text-xs font-semibold text-rose-200 hover:bg-rose-500/10 disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        {removingParticipantId === player.id ? 'Removing…' : 'Remove participant'}
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2 pl-12 sm:justify-end sm:pl-0">
+                        <span className={`rounded-full border px-2.5 py-1 text-[10px] font-semibold ${
+                          player.registrationStatus === 'Complete'
+                            ? 'border-emerald-400/20 bg-emerald-400/10 text-emerald-200'
+                            : 'border-amber-400/20 bg-amber-400/10 text-amber-200'
+                        }`}>
+                          {player.registrationStatus || 'Pending Payment'}
+                        </span>
+                        <span className={`rounded-full border px-2.5 py-1 text-[10px] font-semibold ${
+                          player.waiverSigned
+                            ? 'border-sky-400/20 bg-sky-400/10 text-sky-200'
+                            : 'border-slate-500/30 bg-white/5 text-slate-400'
+                        }`}>
+                          {player.waiverSigned ? 'Waiver signed' : 'Waiver pending'}
+                        </span>
+                        <span className="mr-auto text-[11px] text-slate-500 sm:mr-1">${player.registrationPaidAmount || 0} paid</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRosterNotice(null);
+                            setParticipantPendingRemoval(player);
+                          }}
+                          disabled={removingParticipantId !== ''}
+                          aria-label={`Remove ${player.name} from ${rosterManagerLeague.name}`}
+                          className="min-h-9 shrink-0 rounded-lg border border-rose-400/20 px-3 py-2 text-[11px] font-semibold text-rose-200 transition-colors hover:border-rose-400/40 hover:bg-rose-500/10 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {removingParticipantId === player.id ? 'Removing…' : 'Remove'}
+                        </button>
+                      </div>
                     </li>
                   );
                 })}
@@ -133,15 +250,22 @@ export function RostersPage({ scope }: { scope: AdminDashboardPageScope }) {
             )}
           </div>
 
+          <div className="grid gap-4 xl:grid-cols-2">
           <div className="rounded-2xl border border-emerald-500/25 bg-[#111821] p-5 sm:p-6">
-            <div className="mb-5">
-              <h2 className="font-display text-xl font-bold text-white">Create a Team and Add Its Captain</h2>
+            <div className="mb-5 flex items-start gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-400/20 bg-emerald-500/10 text-emerald-300">
+                <Plus className="h-5 w-5" aria-hidden="true" />
+              </span>
+              <div>
+              <h2 className="font-display text-xl font-bold text-white">Create a team</h2>
               <p className="mt-1 text-xs text-slate-400">
-                Choose any league, create the team, and link its captain by email. This does not record payment or sign a waiver.
+                Add a team and its captain to a competition. Payment and waiver stay pending.
               </p>
+              </div>
             </div>
-            <button type="button" onClick={() => setCreateTeamModalOpen(true)} className="min-h-11 rounded-lg bg-emerald-500 px-4 text-xs font-semibold text-slate-950">
-              Create Team &amp; Add Captain
+            <button type="button" onClick={() => setCreateTeamModalOpen(true)} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-emerald-500 px-4 text-xs font-semibold text-slate-950 transition-colors hover:bg-emerald-400">
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Create team &amp; add captain
             </button>
             <StandardModal
               open={createTeamModalOpen}
@@ -259,11 +383,16 @@ export function RostersPage({ scope }: { scope: AdminDashboardPageScope }) {
           </div>
 
           <div className="rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
-            <div className="mb-5">
-              <h2 className="font-display text-xl font-bold text-white">Add a Player to a Team</h2>
+            <div className="mb-5 flex items-start gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-sky-400/20 bg-sky-500/10 text-sky-300">
+                <UserPlus className="h-5 w-5" aria-hidden="true" />
+              </span>
+              <div>
+              <h2 className="font-display text-xl font-bold text-white">Add a player</h2>
               <p className="mt-1 text-xs text-slate-400">
-                Add a player to any league roster. Existing player emails are blocked; use the transfer process for roster changes.
+                Add an unpaid, waiver-pending player to a team roster.
               </p>
+              </div>
             </div>
 
             {!account.isSignedIn ? (
@@ -281,8 +410,9 @@ export function RostersPage({ scope }: { scope: AdminDashboardPageScope }) {
               </div>
             ) : null}
 
-            <button type="button" onClick={() => setAddPlayerModalOpen(true)} disabled={!account.isSignedIn || !account.emailVerified} className="min-h-11 rounded-lg bg-emerald-500 px-4 text-xs font-semibold text-slate-950 disabled:opacity-50">
-              Add Player to Team
+            <button type="button" onClick={() => setAddPlayerModalOpen(true)} disabled={!account.isSignedIn || !account.emailVerified} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-emerald-500 px-4 text-xs font-semibold text-slate-950 transition-colors hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50">
+              <UserPlus className="h-4 w-4" aria-hidden="true" />
+              Add player to team
             </button>
             <StandardModal
               open={addPlayerModalOpen}
@@ -402,6 +532,7 @@ export function RostersPage({ scope }: { scope: AdminDashboardPageScope }) {
             </form>
             </StandardModal>
           </div>
+          </div>
 
           {rosterManagerTeam && (
             <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#111821]">
@@ -409,7 +540,7 @@ export function RostersPage({ scope }: { scope: AdminDashboardPageScope }) {
                 <div>
                   <h3 className="font-display text-lg font-bold text-white">{rosterManagerTeam.name} Roster</h3>
                   <p className="mt-1 text-xs text-slate-400">
-                    {rosterManagerLeague?.name} · {rosterManagerPlayers.length} player{rosterManagerPlayers.length === 1 ? '' : 's'}
+                    {rosterManagerLeague?.name} · {rosterManagerPlayers.length} of {rosterManagerTeam.rosterLimit} roster spots filled
                   </p>
                 </div>
                 <button
@@ -426,7 +557,10 @@ export function RostersPage({ scope }: { scope: AdminDashboardPageScope }) {
                 </button>
               </div>
               {rosterManagerPlayers.length === 0 ? (
-                <p className="p-5 text-xs text-slate-400">No players are currently assigned to this team.</p>
+                <div className="p-8 text-center">
+                  <p className="text-sm font-semibold text-white">This roster is empty</p>
+                  <p className="mt-1 text-xs text-slate-400">Add players to {rosterManagerTeam.name} using the action above.</p>
+                </div>
               ) : (
                 <ul className="divide-y divide-white/5">
                   {rosterManagerPlayers.map((player) => (
@@ -451,6 +585,14 @@ export function RostersPage({ scope }: { scope: AdminDashboardPageScope }) {
                   ))}
                 </ul>
               )}
+            </div>
+          )}
+          {!rosterManagerTeam && rosterManagerLeague && (
+            <div className="rounded-2xl border border-dashed border-white/15 bg-[#111821]/70 p-6 text-center">
+              <p className="text-sm font-semibold text-white">No team selected</p>
+              <p className="mt-1 text-xs text-slate-400">
+                Choose a team above to view its roster, or create a team for {rosterManagerLeague.name}.
+              </p>
             </div>
           )}
 
