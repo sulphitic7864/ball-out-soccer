@@ -228,6 +228,7 @@ export function StaffPage({ scope }: { scope: AdminDashboardPageScope }) {
                   <button
                     type="button"
                     onClick={async () => {
+                      if (!window.confirm(`Remove ${st.name} from staff? Their invite will no longer be valid.`)) return;
                       const res = await fetch(`/api/staff/${st.id}`, { method: 'DELETE' });
                       if (res.ok) onDatabaseUpdate(await res.json());
                     }}
@@ -325,6 +326,7 @@ export function StaffPage({ scope }: { scope: AdminDashboardPageScope }) {
                       <button
                         type="button"
                         onClick={async () => {
+                          if (!window.confirm(`Approve ${pt.name} as a partner or sponsor?`)) return;
                           const r = await fetch(`/api/partners/${pt.id}`, {
                             method: 'PATCH',
                             headers: { 'Content-Type': 'application/json' },
@@ -340,6 +342,7 @@ export function StaffPage({ scope }: { scope: AdminDashboardPageScope }) {
                     <button
                       type="button"
                       onClick={async () => {
+                        if (!window.confirm(`Delete ${pt.name} from partners and sponsors? This cannot be undone.`)) return;
                         const r = await fetch(`/api/partners/${pt.id}`, { method: 'DELETE' });
                         if (r.ok) onDatabaseUpdate(await r.json());
                       }}
