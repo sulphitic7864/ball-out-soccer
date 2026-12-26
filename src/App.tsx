@@ -842,7 +842,7 @@ export default function App() {
   }, [auth.isSignedIn, auth.userId]);
 
   useEffect(() => {
-    if (activeTab !== 'admin' || !auth.isSignedIn) return;
+    if (activeTab !== 'admin' || !auth.isSignedIn || auth.role !== 'user') return;
     let active = true;
     void (async () => {
       try {
@@ -890,7 +890,7 @@ export default function App() {
       }
     })();
     return () => { active = false; };
-  }, [activeTab, auth.isSignedIn, auth.getToken]);
+  }, [activeTab, auth.isSignedIn, auth.getToken, auth.role]);
 
   if (loading) {
     return (
@@ -1034,7 +1034,7 @@ export default function App() {
         </section>
       )}
 
-      {activeTab === 'admin' && auth.isSignedIn && (
+      {activeTab === 'admin' && auth.isSignedIn && !auth.isAdmin && (
         auth.isHostAdmin ? null : auth.role === 'user' && adminPasswordGateConfigured === null ? (
           <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#090D12]/95 p-4">
             <div className="w-full max-w-md rounded-2xl border border-amber-400/30 bg-[#111821] p-6 text-center">

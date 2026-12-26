@@ -3190,48 +3190,22 @@ export async function createApp() {
     if (identity.role !== 'admin') {
       return res.status(403).json({ error: 'Platform-owner access is required.' });
     }
-    if (!MARIADB_CONFIGURED || !pool) {
-      return res.status(503).json({ error: 'Administrator authentication is unavailable.' });
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+      const requestPath = req.originalUrl.split('?')[0];
+      const pathSegments = requestPath.split('/').filter(Boolean);
+      res.locals.superAdminAuditEntry = {
+        id: randomBytes(16).toString('hex'),
+        adminUserId: identity.userId,
+        adminEmail: identity.email,
+        action: `${req.method} ${requestPath}`,
+        target: req.params.userId || req.params.leagueId || req.params.id ||
+          (pathSegments[2] === 'hosts' && pathSegments[3] !== 'export.csv'
+            ? pathSegments[3]
+            : requestPath),
+        createdAt: new Date().toISOString(),
+      } satisfies SuperAdminAuditEntry;
     }
-
-    const token = getAdminSessionToken(req);
-    if (!token) {
-      return res.status(401).json({ error: 'A dedicated administrator password is required.' });
-    }
-
-    try {
-      const tokenHash = createHash('sha256').update(token).digest('hex');
-      const [sessions] = await pool.execute<RowDataPacket[]>(
-        `SELECT user_id FROM ball_out_admin_auth_sessions
-         WHERE token_hash = ? AND user_id = ? AND expires_at > UTC_TIMESTAMP()
-         LIMIT 1`,
-        [tokenHash, identity.userId]
-      );
-      if (sessions.length === 0) {
-        clearAdminSessionCookie(res);
-        return res.status(401).json({ error: 'Administrator session expired. Verify your dedicated password again.' });
-      }
-
-      if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
-        const requestPath = req.originalUrl.split('?')[0];
-        const pathSegments = requestPath.split('/').filter(Boolean);
-        res.locals.superAdminAuditEntry = {
-          id: randomBytes(16).toString('hex'),
-          adminUserId: identity.userId,
-          adminEmail: identity.email,
-          action: `${req.method} ${requestPath}`,
-          target: req.params.userId || req.params.leagueId || req.params.id ||
-            (pathSegments[2] === 'hosts' && pathSegments[3] !== 'export.csv'
-              ? pathSegments[3]
-              : requestPath),
-          createdAt: new Date().toISOString(),
-        } satisfies SuperAdminAuditEntry;
-      }
-      next();
-    } catch (error) {
-      console.error('Failed to verify administrator session:', error);
-      return res.status(503).json({ error: 'Could not verify administrator access.' });
-    }
+    next();
   };
   app.use('/api/admin', requireSuperAdminSession);
 
@@ -6681,8 +6655,53 @@ export async function createApp() {
       saveDatabase(db);
       return res.json({ checkoutUrl: checkout.url });
     } catch (error) {
-      console.error(`Unable to create organizer checkout for ${identity.userId}.`, error);
-      return res.status(502).json({ error: 'Could not start hosting checkout. Please try again.' });
+      const referenceId = randomBytes(6).toString('hex');
+      const stripeError =
+        typeof error === 'object' && error !== null
+          ? error as { type?: unknown; code?: unknown; requestId?: unknown; message?: unknown }
+          : undefined;
+      const stripeType = typeof stripeError?.type === 'string' ? stripeError.type : '';
+      const stripeCode = typeof stripeError?.code === 'string' ? stripeError.code : '';
+      const stripeMessage =
+        typeof stripeError?.message === 'string'
+          ? stripeError.message
+              .replace(/\b(?:sk|rk)_(?:test|live)_[A-Za-z0-9_*]+\b/g, '[redacted]')
+              .replace(/\bwhsec_[A-Za-z0-9_*]+\b/g, '[redacted]')
+              .split(identity.email)
+              .join('[account email]')
+          : '';
+      const stripeRequestId =
+        typeof stripeError?.requestId === 'string' ? stripeError.requestId : undefined;
+      const isStripeAuthenticationError = stripeType === 'StripeAuthenticationError';
+      const guidance = isStripeAuthenticationError
+        ? 'Stripe rejected the server secret key. Set STRIPE_SECRET_KEY to a valid key from your Stripe Dashboard (test mode locally, live mode in production), then restart the server.'
+        : stripeType === 'StripeInvalidRequestError'
+          ? `Stripe rejected the checkout configuration${stripeCode ? ` (${stripeCode})` : ''}.`
+          : stripeType === 'StripeConnectionError'
+            ? 'The server could not connect to Stripe. Check network access and try again.'
+            : stripeType === 'StripeRateLimitError'
+              ? 'Stripe is temporarily rate-limiting checkout requests. Wait a moment and retry.'
+              : stripeType
+                ? 'Stripe could not create the checkout session. Contact support with the reference ID.'
+                : 'The server could not finish setting up checkout. Contact support with the reference ID.';
+      console.error(
+        `Unable to create organizer checkout (reference ${referenceId}) for ${identity.userId}.`,
+        {
+          errorType: stripeType || (error instanceof Error ? error.name : 'UnknownError'),
+          stripeCode: stripeCode || undefined,
+          stripeRequestId,
+          message: stripeMessage || (error instanceof Error ? error.message : 'Unknown checkout error.'),
+        }
+      );
+      return res.status(isStripeAuthenticationError ? 503 : 502).json({
+        error: isStripeAuthenticationError
+          ? guidance
+          : stripeMessage && stripeType
+            ? `${guidance} ${stripeMessage}`
+            : guidance,
+        referenceId,
+        ...(stripeRequestId ? { stripeRequestId } : {}),
+      });
     }
   });
 
