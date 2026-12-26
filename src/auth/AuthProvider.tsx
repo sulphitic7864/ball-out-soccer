@@ -273,6 +273,10 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({ children }) =>
     setConfigured(true);
     setUser(result.user);
     setToken(result.token);
+    setPassword('');
+    setError('');
+    setMessage('');
+    setDialogOpen(false);
     return result.user;
   }, []);
 

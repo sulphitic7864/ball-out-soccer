@@ -185,15 +185,6 @@ export default function App() {
   const [db, setDb] = useState<LeagueDatabase | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
-  const [adminPasswordGateUnlocked, setAdminPasswordGateUnlocked] = useState(false);
-  const [adminPasswordGateInput, setAdminPasswordGateInput] = useState('');
-  const [adminCurrentPasswordGateInput, setAdminCurrentPasswordGateInput] = useState('');
-  const [adminConfirmPasswordGateInput, setAdminConfirmPasswordGateInput] = useState('');
-  const [adminPasswordGateConfigured, setAdminPasswordGateConfigured] = useState<boolean | null>(null);
-  const [adminPasswordGateBootstrapEligible, setAdminPasswordGateBootstrapEligible] = useState(false);
-  const [adminPasswordGateMessage, setAdminPasswordGateMessage] = useState('');
-  const [adminPasswordGateStatusFailed, setAdminPasswordGateStatusFailed] = useState(false);
-  const [adminPasswordGateBusy, setAdminPasswordGateBusy] = useState(false);
   const [hostActivationBusy, setHostActivationBusy] = useState(false);
   const [hostActivationMessage, setHostActivationMessage] = useState('');
 
@@ -276,7 +267,6 @@ export default function App() {
   };
 
   const navigateToTab = (tab: AppTab) => {
-    if (tab !== 'admin') setAdminPasswordGateUnlocked(false);
     const routes: Record<AppTab, string> = {
       leagues:
         selectedLeagueType === 'Pickup Runs'
@@ -833,65 +823,6 @@ export default function App() {
     }
   }, [currentPath, loading]);
 
-  useEffect(() => {
-    setAdminPasswordGateUnlocked(false);
-    setAdminPasswordGateConfigured(null);
-    setAdminPasswordGateBootstrapEligible(false);
-    setAdminPasswordGateMessage('');
-    setAdminPasswordGateStatusFailed(false);
-  }, [auth.isSignedIn, auth.userId]);
-
-  useEffect(() => {
-    if (activeTab !== 'admin' || !auth.isSignedIn || auth.role !== 'user') return;
-    let active = true;
-    void (async () => {
-      try {
-        const token = await auth.getToken();
-        if (!token) {
-          if (active) {
-            setAdminPasswordGateConfigured(false);
-            setAdminPasswordGateStatusFailed(true);
-            setAdminPasswordGateMessage('Your sign-in session is unavailable. Sign in again and retry.');
-          }
-          return;
-        }
-        const response = await fetch('/api/admin/account/password-status', {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        const result = await response.json();
-        if (active && response.ok) {
-          setAdminPasswordGateStatusFailed(false);
-          setAdminPasswordGateBootstrapEligible(Boolean(result.bootstrapEligible));
-          setAdminPasswordGateConfigured(Boolean(result.hasDedicatedPassword));
-          if (result.hasDedicatedPassword) {
-            const accessResponse = await fetch('/api/admin/account/access-status', {
-              headers: { Authorization: `Bearer ${token}` },
-            });
-            const access = await accessResponse.json();
-            if (active && accessResponse.ok) setAdminPasswordGateUnlocked(Boolean(access.authenticated));
-          }
-        } else if (active) {
-          setAdminPasswordGateBootstrapEligible(false);
-          setAdminPasswordGateConfigured(false);
-          setAdminPasswordGateStatusFailed(response.status !== 403);
-          setAdminPasswordGateMessage(
-            result.error || 'This account does not have platform-owner access.'
-          );
-        }
-      } catch (error) {
-        if (active) {
-          setAdminPasswordGateConfigured(false);
-          setAdminPasswordGateBootstrapEligible(false);
-          setAdminPasswordGateStatusFailed(true);
-          setAdminPasswordGateMessage(
-            error instanceof Error ? error.message : 'Could not verify platform-owner access.'
-          );
-        }
-      }
-    })();
-    return () => { active = false; };
-  }, [activeTab, auth.isSignedIn, auth.getToken, auth.role]);
-
   if (loading) {
     return (
       <div className="min-h-screen bg-[#090D12] text-slate-100">
@@ -1034,152 +965,22 @@ export default function App() {
         </section>
       )}
 
-      {activeTab === 'admin' && auth.isSignedIn && !auth.isAdmin && (
-        auth.isHostAdmin ? null : auth.role === 'user' && adminPasswordGateConfigured === null ? (
-          <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#090D12]/95 p-4">
-            <div className="w-full max-w-md rounded-2xl border border-amber-400/30 bg-[#111821] p-6 text-center">
-              <p className="text-sm text-slate-300">Checking account access…</p>
-            </div>
-          </div>
-        ) : auth.role === 'user' && adminPasswordGateStatusFailed ? (
-          <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#090D12]/95 p-4">
-            <div className="w-full max-w-md rounded-2xl border border-rose-400/30 bg-[#111821] p-6 text-center">
-              <h1 className="font-display text-xl font-bold text-white">Could not verify account access</h1>
-              <p role="alert" className="mt-2 text-sm text-slate-300">
-                {adminPasswordGateMessage}
-              </p>
-              <button
-                type="button"
-                onClick={() => window.location.reload()}
-                className="mt-5 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950"
-              >
-                Retry
-              </button>
-            </div>
-          </div>
-        ) : auth.role === 'user' && !adminPasswordGateBootstrapEligible ? (
-          <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#090D12]/95 p-4">
-            <div className="w-full max-w-md rounded-2xl border border-emerald-400/20 bg-[#111821] p-6 text-center">
-              <h1 className="font-display text-xl font-bold text-white">Continue as a host</h1>
-              <p className="mt-2 text-sm text-slate-300">
-                This sign-in is currently a player account. Enable hosting to choose a plan and set up your organizer profile. Host access does not grant platform-owner permissions.
-              </p>
-              {hostActivationMessage && (
-                <p role="alert" className="mt-4 rounded-lg border border-rose-400/25 bg-rose-500/10 px-3 py-2 text-sm text-rose-200">
-                  {hostActivationMessage}
-                </p>
-              )}
-              <button
-                type="button"
-                onClick={() => void enableHostAccount()}
-                disabled={hostActivationBusy}
-                className="mt-5 w-full rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 disabled:cursor-wait disabled:opacity-50"
-              >
-                {hostActivationBusy ? 'Enabling hosting…' : 'Enable hosting for this account'}
-              </button>
-              <button
-                type="button"
-                onClick={() => navigateToPage('/')}
-                className="mt-3 rounded-lg px-4 py-2 text-sm font-semibold text-slate-300 hover:text-white"
-              >
-                Return to site
-              </button>
-            </div>
-          </div>
-        ) : !adminPasswordGateUnlocked ? (
-          <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#090D12]/95 p-4">
-            <form
-              className="w-full max-w-md rounded-2xl border border-emerald-400/20 bg-[#111821] p-6"
-              onSubmit={async (event) => {
-                event.preventDefault();
-                setAdminPasswordGateBusy(true);
-                setAdminPasswordGateMessage('');
-                try {
-                  const token = await auth.getToken();
-                  if (!token) throw new Error('Sign in again before opening Admin.');
-                  if (adminPasswordGateConfigured) {
-                    const response = await fetch('/api/admin/account/verify-password', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-                      body: JSON.stringify({ adminPassword: adminPasswordGateInput }),
-                    });
-                    const result = await response.json();
-                    if (!response.ok) throw new Error(result.error || 'Admin password was rejected.');
-                    setAdminPasswordGateUnlocked(true);
-                    setAdminPasswordGateInput('');
-                  } else {
-                    if (adminPasswordGateInput.length < 12 || adminPasswordGateInput !== adminConfirmPasswordGateInput) {
-                      throw new Error('Use 12+ characters and confirm the dedicated admin password.');
-                    }
-                    if (!adminCurrentPasswordGateInput) throw new Error('Enter your standard account password to set the dedicated admin password.');
-                    const response = await fetch('/api/admin/account/change-password', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-                      body: JSON.stringify({
-                        currentPassword: adminCurrentPasswordGateInput,
-                        newPassword: adminPasswordGateInput,
-                        confirmPassword: adminConfirmPasswordGateInput,
-                      }),
-                    });
-                    const result = await response.json();
-                    if (!response.ok) throw new Error(result.error || 'Could not set the dedicated admin password.');
-                    const verifyResponse = await fetch('/api/admin/account/verify-password', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-                      body: JSON.stringify({ adminPassword: adminPasswordGateInput }),
-                    });
-                    const verifyResult = await verifyResponse.json();
-                    if (!verifyResponse.ok) throw new Error(verifyResult.error || 'Could not open Admin with the new password.');
-                    if (result.bootstrapCompleted) {
-                      window.location.reload();
-                      return;
-                    }
-                    setAdminPasswordGateConfigured(true);
-                    setAdminPasswordGateUnlocked(true);
-                    setAdminPasswordGateInput('');
-                    setAdminCurrentPasswordGateInput('');
-                    setAdminConfirmPasswordGateInput('');
-                  }
-                } catch (error) {
-                  setAdminPasswordGateMessage(error instanceof Error ? error.message : 'Could not verify Admin access.');
-                } finally {
-                  setAdminPasswordGateBusy(false);
-                }
-              }}
+      {activeTab === 'admin' && auth.isSignedIn && !auth.isAdmin && !auth.isHostAdmin && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#090D12]/95 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-amber-400/30 bg-[#111821] p-6 text-center">
+            <h1 className="font-display text-xl font-bold text-white">Administrator access required</h1>
+            <p role="alert" className="mt-2 text-sm text-slate-300">
+              This account does not have the administrator role. Sign in with an authorized administrator account to continue.
+            </p>
+            <button
+              type="button"
+              onClick={() => navigateToPage('/')}
+              className="mt-5 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950"
             >
-              <h1 className="font-display text-xl font-bold text-white">
-                {adminPasswordGateConfigured ? 'Dedicated Admin Password' : 'Set Dedicated Admin Password'}
-              </h1>
-              <p className="mt-2 text-sm text-slate-400">
-                {adminPasswordGateConfigured
-                  ? 'Enter the separate password required to open Admin tools.'
-                  : adminPasswordGateBootstrapEligible
-                    ? 'Verify your regular account password, then choose a separate 12+ character password. Only the configured platform-owner email can initialize the first Admin account.'
-                    : 'Create a separate password for your administrator account.'}
-              </p>
-              {!adminPasswordGateConfigured && (
-                <label className="mt-4 block text-xs text-slate-300">
-                  Standard account password
-                  <input type="password" value={adminCurrentPasswordGateInput} onChange={(event) => setAdminCurrentPasswordGateInput(event.target.value)} className="mt-1.5 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2.5 text-sm text-white" />
-                </label>
-              )}
-              <label className="mt-4 block text-xs text-slate-300">
-                {adminPasswordGateConfigured ? 'Dedicated admin password' : 'New dedicated admin password'}
-                <input type="password" value={adminPasswordGateInput} onChange={(event) => setAdminPasswordGateInput(event.target.value)} className="mt-1.5 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2.5 text-sm text-white" />
-              </label>
-              {!adminPasswordGateConfigured && (
-                <label className="mt-4 block text-xs text-slate-300">
-                  Confirm dedicated admin password
-                  <input type="password" value={adminConfirmPasswordGateInput} onChange={(event) => setAdminConfirmPasswordGateInput(event.target.value)} className="mt-1.5 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2.5 text-sm text-white" />
-                </label>
-              )}
-              {adminPasswordGateMessage && <p className="mt-3 rounded-lg border border-rose-400/25 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">{adminPasswordGateMessage}</p>}
-              <button type="submit" disabled={adminPasswordGateBusy} className="mt-5 w-full rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 disabled:opacity-50">
-                {adminPasswordGateBusy ? 'Checking…' : adminPasswordGateConfigured ? 'Open Admin' : 'Set Password & Open Admin'}
-              </button>
-            </form>
+              Return to site
+            </button>
           </div>
-        ) : null
+        </div>
       )}
 
       <main

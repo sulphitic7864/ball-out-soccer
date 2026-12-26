@@ -21,7 +21,7 @@ import type {
 import type { AdminDashboardPageScope } from '../useAdminDashboardState.tsx';
 
 export function StaffPage({ scope }: { scope: AdminDashboardPageScope }) {
-  const { Handshake, Lock, StandardModal, UserPlus, account, adminSecurityBusy, adminSecurityMessage, confirmOwnAdminPassword, currentAdminPassword, db, handleChangeAdminPassword, handleGrantAdminAccess, newAdminEmail, newAdminName, newAdminPassword, newOwnAdminPassword, onDatabaseUpdate, ptCategory, ptName, ptTagline, ptUrl, section, setConfirmOwnAdminPassword, setCurrentAdminPassword, setNewAdminEmail, setNewAdminName, setNewAdminPassword, setNewOwnAdminPassword, setPtCategory, setPtName, setPtTagline, setPtUrl, setStaffEmail, setStaffName, setStaffPerms, setStaffRole, setStatusMsg, staffEmail, staffName, staffPerms, staffRole, useState } = scope;
+  const { Handshake, Lock, StandardModal, UserPlus, account, adminSecurityBusy, adminSecurityMessage, db, handleGrantAdminAccess, newAdminEmail, newAdminName, newAdminPassword, onDatabaseUpdate, ptCategory, ptName, ptTagline, ptUrl, section, setNewAdminEmail, setNewAdminName, setNewAdminPassword, setPtCategory, setPtName, setPtTagline, setPtUrl, setStaffEmail, setStaffName, setStaffPerms, setStaffRole, setStatusMsg, staffEmail, staffName, staffPerms, staffRole, useState } = scope;
   const [accessModalOpen, setAccessModalOpen] = useState(false);
   const [staffModalOpen, setStaffModalOpen] = useState(false);
   const [partnerModalOpen, setPartnerModalOpen] = useState(false);
@@ -72,13 +72,13 @@ export function StaffPage({ scope }: { scope: AdminDashboardPageScope }) {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="lg:col-span-2">
             <button type="button" onClick={() => setAccessModalOpen(true)} className="min-h-11 rounded-lg border border-emerald-400/25 bg-[#111821] px-4 text-sm font-semibold text-emerald-200 hover:bg-emerald-500/10">
-              Admin Access &amp; Passwords
+              Admin Access
             </button>
           </div>
           <StandardModal
             open={accessModalOpen}
-            title="Admin Access & Passwords"
-            description="Manage administrator access and account provisioning."
+            title="Admin Access"
+            description="Provision administrator accounts."
             size="wide"
             onClose={() => setAccessModalOpen(false)}
             footer={
@@ -93,60 +93,14 @@ export function StaffPage({ scope }: { scope: AdminDashboardPageScope }) {
             <div className="flex items-center gap-2">
               <Lock className="h-5 w-5 text-emerald-400" />
               <div>
-                <h2 className="font-display text-xl font-bold text-white">Admin Access & Passwords</h2>
+                <h2 className="font-display text-xl font-bold text-white">Admin Access</h2>
                 <p className="mt-1 text-xs text-slate-400">
-                  Manage your password or provision an admin account. Passwords are stored as secure hashes.
+                  Provision administrator accounts. Each administrator signs in with their account password.
          </p>
               </div>
             </div>
 
-            <div className="grid gap-5 md:grid-cols-2">
-              <form onSubmit={handleChangeAdminPassword} className="space-y-3 rounded-xl border border-white/10 bg-[#090D12] p-4">
-                <h3 className="text-sm font-semibold text-white">Change your admin password</h3>
-                <input
-                  type="password"
-                  required
-                  maxLength={128}
-                  autoComplete="current-password"
-                  placeholder="Current dedicated admin password"
-                  aria-label="Current dedicated admin password"
-                  value={currentAdminPassword}
-                  onChange={(event) => setCurrentAdminPassword(event.target.value)}
-                  className="w-full rounded-lg border border-white/15 bg-[#111821] px-3 py-2.5 text-sm text-white"
-                />
-                <input
-                  type="password"
-                  required
-                  minLength={12}
-                  maxLength={128}
-                  autoComplete="new-password"
-                  placeholder="New password (12–128 characters)"
-                  aria-label="New admin password"
-                  value={newOwnAdminPassword}
-                  onChange={(event) => setNewOwnAdminPassword(event.target.value)}
-                  className="w-full rounded-lg border border-white/15 bg-[#111821] px-3 py-2.5 text-sm text-white"
-                />
-                <input
-                  type="password"
-                  required
-                  minLength={12}
-                  maxLength={128}
-                  autoComplete="new-password"
-                  placeholder="Confirm new password"
-                  aria-label="Confirm new admin password"
-                  value={confirmOwnAdminPassword}
-                  onChange={(event) => setConfirmOwnAdminPassword(event.target.value)}
-                  className="w-full rounded-lg border border-white/15 bg-[#111821] px-3 py-2.5 text-sm text-white"
-                />
-                <button
-                  type="submit"
-                  disabled={adminSecurityBusy}
-                  className="w-full rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 disabled:opacity-50 cursor-pointer"
-                >
-                  Change Password
-                </button>
-              </form>
-
+            <div className="grid gap-5">
               <form onSubmit={handleGrantAdminAccess} className="space-y-3 rounded-xl border border-white/10 bg-[#090D12] p-4">
                 <h3 className="text-sm font-semibold text-white">Provision a Super Admin</h3>
                 <input
