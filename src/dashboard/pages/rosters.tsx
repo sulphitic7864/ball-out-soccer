@@ -140,19 +140,34 @@ export function RostersPage({ scope }: { scope: AdminDashboardPageScope }) {
                   </select>
                 </label>
                 <label className="text-[11px] font-medium text-slate-400">
-                  Team roster
+                  Team roster (all competitions)
                   <select
                     value={rosterTeamId}
-                    onChange={(event) => setRosterTeamId(event.target.value)}
-                    disabled={rosterManagerTeams.length === 0}
+                    onChange={(event) => {
+                      const selectedTeam = db.teams.find((team) => team.id === event.target.value);
+                      if (!selectedTeam) return;
+                      setRosterTeamId(selectedTeam.id);
+                      setRosterLeagueId(selectedTeam.leagueId);
+                      setParticipantSearch('');
+                      const selectedLeague = db.leagues.find((league) => league.id === selectedTeam.leagueId);
+                      setRosterPlayerGender(selectedLeague?.division === 'Female' ? 'Female' : 'Male');
+                    }}
+                    disabled={db.teams.length === 0}
                     className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-xs text-white focus:border-emerald-400/50 focus:outline-none focus:ring-2 focus:ring-emerald-400/10 disabled:opacity-50"
                   >
-                    {rosterManagerTeams.length === 0 ? (
-                      <option value="">No teams in this competition</option>
+                    {db.teams.length === 0 ? (
+                      <option value="">No teams in the database</option>
                     ) : (
-                      rosterManagerTeams.map((team) => (
-                        <option key={team.id} value={team.id}>{team.name}</option>
-                      ))
+                      db.leagues.map((league) => {
+                        const leagueTeams = db.teams.filter((team) => team.leagueId === league.id);
+                        return leagueTeams.length > 0 ? (
+                          <optgroup key={league.id} label={league.name}>
+                            {leagueTeams.map((team) => (
+                              <option key={team.id} value={team.id}>{team.name}</option>
+                            ))}
+                          </optgroup>
+                        ) : null;
+                      })
                     )}
                   </select>
                 </label>
@@ -187,7 +202,13 @@ export function RostersPage({ scope }: { scope: AdminDashboardPageScope }) {
                 <p className="mt-1 text-xs text-slate-400">Try searching by a different name, email, or team.</p>
               </div>
             ) : (
-              <ul className="divide-y divide-white/5">
+              <div
+                role="region"
+                aria-label="Participant records"
+                tabIndex={0}
+                className="max-h-[55vh] overflow-y-auto overscroll-contain focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-400/40 sm:max-h-[32rem]"
+              >
+                <ul className="divide-y divide-white/5">
                 {visibleRosterParticipants.map((player) => {
                   const playerTeam = db.teams.find((team) => team.id === player.teamId);
                   return (
@@ -246,7 +267,8 @@ export function RostersPage({ scope }: { scope: AdminDashboardPageScope }) {
                     </li>
                   );
                 })}
-              </ul>
+                </ul>
+              </div>
             )}
           </div>
 
