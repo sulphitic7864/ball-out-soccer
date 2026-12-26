@@ -136,7 +136,7 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
         <button
           type="button"
           onClick={() => setCatalogOpen(true)}
-          className="min-h-11 rounded-lg border border-emerald-400/25 bg-[#111821] px-4 text-sm font-semibold text-emerald-200 hover:bg-emerald-500/10"
+          className="min-h-11 rounded-lg border border-emerald-400/25 bg-[#111821] px-4 text-sm font-semibold text-white transition-colors hover:bg-slate-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-300 focus-visible:outline-offset-2"
         >
           Edit organizer plan catalog
         </button>
