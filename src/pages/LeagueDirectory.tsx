@@ -720,7 +720,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
                 onClick={() => setIsFilterMenuOpen((open) => !open)}
                 aria-haspopup="dialog"
                 aria-expanded={isFilterMenuOpen}
-                className={`min-h-[42px] inline-flex items-center gap-2 rounded-full border px-4 py-2 text-sm font-medium cursor-pointer transition-colors ${
+                className={`min-h-[42px] inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-4 py-2 text-sm font-medium cursor-pointer transition-colors ${
                   hasActiveFilters
                     ? 'border-emerald-400 text-emerald-300'
                     : 'border-white/20 text-slate-200 hover:border-emerald-400/70 hover:text-emerald-300'
