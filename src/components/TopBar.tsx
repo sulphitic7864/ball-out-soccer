@@ -4,7 +4,7 @@ import type { BrandConfig } from '../types.ts';
 import { useAppAuth } from '../auth/AuthProvider.tsx';
 import { notifyToastFromMessage } from '../utils/toastNotifications.ts';
 
-export type AppTab = 'leagues' | 'hub' | 'market' | 'clubhouse' | 'community' | 'account' | 'admin';
+export type AppTab = 'leagues' | 'hub' | 'market' | 'clubhouse' | 'community' | 'player-leagues' | 'account' | 'admin';
 
 interface TopBarProps {
   brand: BrandConfig;
@@ -101,8 +101,14 @@ export const TopBar: React.FC<TopBarProps> = ({
   const isPlayerWorkspace =
     auth.isSignedIn &&
     playerLeagues.length > 0 &&
-    ['/schedule', '/market', '/teams', '/community', '/dashboard', '/player'].includes(activePath);
+    ['/schedule', '/market', '/teams', '/community', '/dashboard', '/player', '/player-leagues'].includes(activePath);
   const playerNavItems: typeof publicNavItems = [
+    {
+      label: 'My Leagues',
+      href: '/player-leagues',
+      isActive: activePath === '/player-leagues',
+      onClick: () => onNavigateToPage('/player-leagues'),
+    },
     {
       label: 'Overview',
       href: '/dashboard',
@@ -130,16 +136,28 @@ export const TopBar: React.FC<TopBarProps> = ({
     {
       label: 'Community',
       href: '/community',
-      isActive: activeTab === 'community',
+      isActive: activePath === '/community',
       onClick: () => onSelectTab('community'),
     },
   ];
-  const navItems = isPlayerWorkspace ? playerNavItems : publicNavItems;
+  const myLeaguesNavItem = {
+    label: 'My Leagues',
+    href: '/player-leagues',
+    isActive: activePath === '/player-leagues',
+    onClick: () => onNavigateToPage('/player-leagues'),
+  };
+  const navItems = isPlayerWorkspace
+    ? playerNavItems
+    : auth.isSignedIn
+      ? [...publicNavItems, myLeaguesNavItem]
+      : publicNavItems;
   const isSelectedTeamWorkspace =
     isPlayerWorkspace && activeTab === 'clubhouse' && Boolean(selectedTeamId);
   const mobileNavItems =
     isPlayerWorkspace && !isSelectedTeamWorkspace
-      ? playerNavItems.filter((item) => item.label === 'Overview' || item.label === 'Clubhouse')
+      ? playerNavItems.filter((item) =>
+          ['My Leagues', 'Overview', 'Clubhouse', 'Community'].includes(item.label)
+        )
       : navItems;
   const activeLeague = playerLeagues.find((league) => league.id === selectedLeagueId);
   const displayedLeague =
@@ -472,11 +490,13 @@ export const MobileBottomBar: React.FC<{
     playerWorkspace && !teamWorkspace
       ? [
           { id: 'account', label: 'Overview', icon: <Trophy className="h-5 w-5" />, href: '/dashboard' },
+          { id: 'player-leagues', label: 'My Leagues', icon: <Users className="h-5 w-5" />, href: '/player-leagues' },
           { id: 'clubhouse', label: 'My Teams', icon: <Users className="h-5 w-5" />, href: '/teams' },
         ]
       : playerWorkspace
       ? [
           { id: 'account', label: 'Overview', icon: <Trophy className="h-5 w-5" />, href: '/dashboard' },
+          { id: 'player-leagues', label: 'My Leagues', icon: <Users className="h-5 w-5" />, href: '/player-leagues' },
           { id: 'hub', label: 'Hub', icon: <Calendar className="h-5 w-5" />, href: '/schedule' },
           { id: 'market', label: 'Market', icon: <ArrowLeftRight className="h-5 w-5" />, href: '/market' },
           { id: 'clubhouse', label: 'Clubhouse', icon: <MessageSquare className="h-5 w-5" />, href: '/teams' },
@@ -495,7 +515,10 @@ export const MobileBottomBar: React.FC<{
       className="lg:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-white/10 bg-[#090D12]/95 backdrop-blur-md"
       aria-label="Mobile Navigation"
     >
-      <div className={`grid h-14 ${items.length === 2 ? 'grid-cols-2' : 'grid-cols-5'}`}>
+      <div
+        className="grid h-14"
+        style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}
+      >
         {items.map((item) => {
           const isActive = activeTab === item.id;
           return (

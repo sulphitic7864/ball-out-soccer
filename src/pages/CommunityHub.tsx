@@ -17,6 +17,8 @@ import { getPrivateAccessHeaders } from '../utils/privateLeagueAccess.ts';
 
 export type CommunitySection = 'my-leagues' | 'scout' | 'rosters' | 'subs' | 'chat' | 'messages' | 'rides' | 'ticker';
 
+const playerWideSectionIds = new Set<CommunitySection>(['my-leagues', 'scout', 'rosters']);
+
 interface CommunityHubProps {
   db: LeagueDatabase;
   selectedLeagueId: string;
@@ -27,10 +29,11 @@ interface CommunityHubProps {
   onOpenMarket: (tab: 'deals', leagueId: string) => void;
   initialSection?: CommunitySection;
   lockToActiveLeague?: boolean;
+  playerWideOnly?: boolean;
 }
 
 const sections: { id: CommunitySection; label: string; description: string }[] = [
-  { id: 'my-leagues', label: 'My Leagues', description: 'Switch between leagues where you are registered.' },
+  { id: 'my-leagues', label: 'My Leagues', description: 'Open leagues where you play or host.' },
   { id: 'scout', label: 'Scout Your League', description: 'Follow public leagues and get alerts when they post updates.' },
   { id: 'rosters', label: 'Open Roster Spots', description: 'Find available permanent roster spots and respond to team invitations.' },
   { id: 'subs', label: 'Sub Requests', description: 'Browse in-league and open-network matchday substitute requests.' },
@@ -78,6 +81,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   onOpenMarket,
   initialSection = 'chat',
   lockToActiveLeague = false,
+  playerWideOnly = false,
 }) => {
   const auth = useAppAuth();
   const [section, setSection] = useState<CommunitySection>(initialSection);
@@ -114,9 +118,30 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   const setFeedback = (message: string) => notifyToastFromMessage(message);
   const [busy, setBusy] = useState(false);
 
+  useEffect(() => {
+    if (playerWideOnly) {
+      setSection(
+        playerWideSectionIds.has(initialSection) ? initialSection : 'my-leagues'
+      );
+    } else {
+      setSection((current) =>
+        playerWideSectionIds.has(current)
+          ? playerWideSectionIds.has(initialSection)
+            ? 'chat'
+            : initialSection
+          : current
+      );
+    }
+  }, [initialSection, playerWideOnly]);
+
   const league = db.leagues.find((entry) => entry.id === leagueId);
   const hasLiveEvent = db.leagues.some((entry) => entry.status === 'LIVE');
-  const sectionInfo = sections.find((entry) => entry.id === section);
+  const visibleSections = sections.filter((entry) =>
+    playerWideOnly
+      ? playerWideSectionIds.has(entry.id)
+      : !playerWideSectionIds.has(entry.id)
+  );
+  const sectionInfo = visibleSections.find((entry) => entry.id === section);
   const accountPlayers = db.players.filter(
     (entry) =>
       auth.email &&
@@ -188,6 +213,11 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
         accountPlayerIds.has(entry.captainId)
     )
     .map((entry) => entry.leagueId);
+  const hostedLeagueIds = new Set(
+    db.leagues
+      .filter((entry) => entry.ownerUserId === auth.userId)
+      .map((entry) => entry.id)
+  );
   const subLeagueIds = new Set([
     ...myLeagueIds,
     ...captainTeamLeagueIds,
@@ -207,7 +237,9 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   );
   const myLeagues = db.leagues.filter(
     (entry) =>
-      myLeagueIds.has(entry.id) &&
+      (myLeagueIds.has(entry.id) ||
+        captainTeamLeagueIds.includes(entry.id) ||
+        hostedLeagueIds.has(entry.id)) &&
       (!lockToActiveLeague || entry.id === selectedLeagueId)
   );
   const today = new Date();
@@ -274,8 +306,8 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   const selectedPublicOpening = publicOpenings.find((entry) => entry.opening.id === selectedOpeningId);
   const incomingInvites = db.teamInvites.filter(
     (invite) =>
-      invite.leagueId === league?.id &&
-      invite.invitedEmail?.trim().toLowerCase() === player?.email.trim().toLowerCase() &&
+      Boolean(accountEmail) &&
+      invite.invitedEmail?.trim().toLowerCase() === accountEmail &&
       invite.status === 'Pending' &&
       invite.source !== 'program-registration' &&
       invite.source !== 'open-roster' &&
@@ -305,6 +337,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   }, [db.leagues, leagueId, selectedLeagueId]);
 
   useEffect(() => {
+    if (!playerWideOnly) return;
     let active = true;
     const loadOpenings = async () => {
       try {
@@ -335,7 +368,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     return () => {
       active = false;
     };
-  }, [auth.email, auth.isSignedIn, db.rosterOpenings, db.teamInvites, db.leagues]);
+  }, [auth.email, auth.isSignedIn, db.rosterOpenings, db.teamInvites, db.leagues, playerWideOnly]);
 
   useEffect(() => {
     if (section !== 'subs') return;
@@ -546,6 +579,103 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     }
   };
 
+  const rosterSpotsSection = (
+    <div className="grid gap-5 lg:grid-cols-2">
+      <section className="space-y-3">
+        <div className="rounded-2xl border border-white/10 bg-[#111821] p-5">
+          <div className="flex items-center gap-2">
+            <Users className="h-5 w-5 text-emerald-400" />
+            <h2 className="font-display text-xl font-bold text-white">Open Roster Spots</h2>
+          </div>
+          <p className="mt-1 text-xs text-slate-400">
+            Apply to a public replacement spot from any league. Private leagues appear only when their host allows public applications or you have invite access.
+          </p>
+        </div>
+        {publicOpenings.length ? publicOpenings.map(({ opening, league: openingLeague }) => (
+          <article key={opening.id} className="w-full rounded-xl border border-white/10 bg-[#111821] p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <span className="block font-semibold text-white">{opening.teamName} · {opening.position}</span>
+                <span className="mt-1 block text-xs text-emerald-200">{openingLeague.name} · {openingLeague.city} · {openingLeague.division}</span>
+                <span className="mt-1 block text-xs text-slate-400">
+                  {opening.gender} · {Math.max(0, (opening.playersNeeded ?? 1) - (opening.playersJoined ?? 0))} opening(s) · {opening.gamesRemaining} games remain
+                </span>
+                <span className="mt-1 block text-xs text-slate-300">
+                  {opening.feeHandling === 'free' || opening.fee === 0
+                    ? 'Free replacement — previous player covered the team fee'
+                    : `Replacement takes over $${opening.fee.toFixed(2)} remaining balance`}
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => startRosterApplication({ opening, league: openingLeague })}
+                className="rounded-lg border border-emerald-400/30 px-3 py-2 text-xs font-semibold text-emerald-300 disabled:opacity-50"
+              >
+                Apply for spot
+              </button>
+            </div>
+          </article>
+        )) : (
+          <p className="rounded-xl border border-white/10 bg-[#111821] p-6 text-center text-sm text-slate-400">
+            {openingsError || 'No open roster spots are available right now.'}
+          </p>
+        )}
+        {selectedPublicOpening && (
+          <form onSubmit={submitRosterApplication} className="space-y-3 rounded-xl border border-emerald-400/20 bg-[#111821] p-4">
+            <h3 className="font-semibold text-white">Apply to {selectedPublicOpening.opening.teamName}</h3>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="text-xs text-slate-300">Full name
+                <input required maxLength={80} value={applicationName} onChange={(event) => setApplicationName(event.target.value)} className="mt-1 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-sm text-white" />
+              </label>
+              <label className="text-xs text-slate-300">Date of birth
+                <input required type="date" value={applicationDateOfBirth} onChange={(event) => setApplicationDateOfBirth(event.target.value)} className="mt-1 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-sm text-white" />
+              </label>
+            </div>
+            <label className="flex items-start gap-2 text-xs text-slate-300">
+              <input type="checkbox" checked={applicationWaiverSigned} onChange={(event) => setApplicationWaiverSigned(event.target.checked)} className="mt-0.5" />
+              <span>I have read and agree to the league waiver and eligibility requirements.</span>
+            </label>
+            <label className="block text-xs text-slate-300">Electronic signature
+              <input required maxLength={120} value={applicationSignature} onChange={(event) => setApplicationSignature(event.target.value)} className="mt-1 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-sm text-white" />
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <button type="submit" disabled={busy || !applicationWaiverSigned} className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 disabled:opacity-50">Send application</button>
+              <button type="button" onClick={() => setSelectedOpeningId('')} className="rounded-lg border border-white/15 px-4 py-2 text-xs font-semibold text-slate-300">Cancel</button>
+            </div>
+          </form>
+        )}
+        <a href="/teams" className="inline-flex min-h-10 items-center rounded-lg border border-white/15 px-4 py-2 text-xs font-semibold text-slate-200 hover:text-white">
+          Manage team recruitment in Clubhouse
+        </a>
+      </section>
+      <section className="rounded-2xl border border-white/10 bg-[#111821] p-5">
+        <div className="mb-3 flex items-center gap-2">
+          <MessageCircle className="h-5 w-5 text-emerald-400" />
+          <h2 className="font-display text-xl font-bold text-white">Team Invitations</h2>
+        </div>
+        {incomingInvites.length ? incomingInvites.map((invite) => (
+          <article key={invite.id} className="mb-3 rounded-xl border border-white/10 bg-[#090D12] p-4">
+            <p className="font-semibold text-white">{invite.teamName}</p>
+            <p className="mt-1 text-xs text-slate-400">{invite.leagueName} · {invite.position} · {invite.feeDue ? `$${invite.feeDue} due` : 'No fee due'}</p>
+            <div className="mt-3 flex gap-2">
+              <button type="button" disabled={busy} onClick={() => void respondToInvite(invite.id, 'accept')} className="rounded-lg bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950 disabled:opacity-50 cursor-pointer">Accept</button>
+              <button type="button" disabled={busy} onClick={() => void respondToInvite(invite.id, 'decline')} className="rounded-lg border border-white/15 px-3 py-2 text-xs text-slate-300 disabled:opacity-50 cursor-pointer">Decline</button>
+            </div>
+          </article>
+        )) : <p className="text-sm text-slate-400">No pending team invitations.</p>}
+        <div className="mt-4 border-t border-white/10 pt-4">
+          <TeamRegistrationInvites
+            onDatabaseUpdate={onDatabaseUpdate}
+            rulesSummary={db.brand.rulesSummary}
+            waiverDocumentUrl={db.brand.waiverDocumentUrl}
+            waiverDocumentName={db.brand.waiverDocumentName}
+          />
+        </div>
+      </section>
+    </div>
+  );
+
   const respondToSubApplication = async (
     sub: SubRequest,
     applicantId: string,
@@ -670,15 +800,23 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       <header className="rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
         <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wide text-emerald-400">Community</p>
+            <p className="text-xs font-semibold uppercase tracking-wide text-emerald-400">
+              {playerWideOnly ? 'Player workspace' : 'Community'}
+            </p>
             <h1 className="mt-1 font-display text-3xl font-bold text-white">
-              {league ? 'Your league community' : 'Ball Out Multi-Sport Community'}
+              {playerWideOnly
+                ? 'My Leagues & Player Tools'
+                : league
+                  ? 'Your league community'
+                  : 'Ball Out Multi-Sport Community'}
             </h1>
             <p className="mt-2 max-w-2xl text-sm text-slate-400">
-              Soccer, Basketball, and Volleyball share the Players Community; each league keeps its own separate conversation, alongside polls, private messages, rides, sub requests, and open roster spots.
+              {playerWideOnly
+                ? 'See every league you host or play in, scout public leagues, and find open roster spots.'
+                : 'Soccer, Basketball, and Volleyball share the Players Community; each league keeps its own separate conversation, alongside polls, private messages, rides, and sub requests.'}
             </p>
           </div>
-          {lockToActiveLeague ? (
+          {!playerWideOnly && lockToActiveLeague ? (
             <div className="flex flex-wrap gap-2">
               {selectedLeagueId && (
                 <button
@@ -707,7 +845,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                 Players Community
               </button>
             </div>
-          ) : db.leagues.length > 0 ? (
+          ) : !playerWideOnly && db.leagues.length > 0 ? (
             <label className="text-xs font-semibold text-slate-300">
               Browse league community
               <select
@@ -729,7 +867,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
           ) : null}
         </div>
         <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {sections.map((item) => {
+          {visibleSections.map((item) => {
             const label =
               item.id === 'chat' && !hasLiveEvent ? 'Community Chat' : item.label;
             const description =
@@ -756,7 +894,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
         </div>
       </header>
 
-      {section === 'my-leagues' && (
+      {playerWideOnly && section === 'my-leagues' && (
         <section className="space-y-3">
           <div>
             <h2 className="font-display text-xl font-bold text-white">My Leagues</h2>
@@ -764,6 +902,9 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
           </div>
           {myLeagues.length ? myLeagues.map((myLeague) => {
             const memberships = accountPlayers.filter((entry) => entry.leagueId === myLeague.id);
+            const isHost = hostedLeagueIds.has(myLeague.id);
+            const isPlayer =
+              memberships.length > 0 || captainTeamLeagueIds.includes(myLeague.id);
             const teamNames = Array.from(new Set(
               memberships
                 .map((membership) => db.teams.find((entry) => entry.id === membership.teamId)?.name)
@@ -772,8 +913,22 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
             return (
               <article key={myLeague.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#111821] p-4">
                 <div>
-                  <h3 className="font-semibold text-white">{myLeague.name}</h3>
-                  <p className="mt-1 text-xs text-slate-400">{myLeague.city} · {teamNames.join(', ') || 'Free agent registration'}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-semibold text-white">{myLeague.name}</h3>
+                    {isHost && (
+                      <span className="rounded-full border border-emerald-300/25 bg-emerald-300/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-200">
+                        Host
+                      </span>
+                    )}
+                    {isPlayer && (
+                      <span className="rounded-full border border-sky-300/25 bg-sky-300/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-sky-200">
+                        Player
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1 text-xs text-slate-400">
+                    {[myLeague.city, teamNames.join(', ') || (isHost ? 'Hosted by you' : 'Player membership')].filter(Boolean).join(' · ')}
+                  </p>
                 </div>
                 <button type="button" onClick={() => onOpenLeague(myLeague.id)} className="min-h-10 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950">
                   Open league hub
@@ -782,13 +937,16 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
             );
           }) : (
             <p className="rounded-xl border border-white/10 bg-[#111821] p-6 text-center text-sm text-slate-400">
-              You are not registered in a league yet. <button type="button" onClick={onBrowseLeagues} className="font-semibold text-emerald-300 underline">Browse leagues and events.</button>
+              {auth.isHostAdmin
+                ? 'No leagues are connected to your host account yet. You can still browse public leagues and events.'
+                : 'You are not registered in a league yet.'}{' '}
+              <button type="button" onClick={onBrowseLeagues} className="font-semibold text-emerald-300 underline">Browse leagues and events.</button>
             </p>
           )}
         </section>
       )}
 
-      {section === 'scout' && (
+      {playerWideOnly && section === 'scout' && (
         <section className="space-y-3 rounded-2xl border border-white/10 bg-[#111821] p-5">
           <div className="flex items-start gap-3">
             <Bell className="mt-1 h-5 w-5 shrink-0 text-emerald-400" />
@@ -841,7 +999,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
         </section>
       )}
 
-      {section === 'scout' ? null : !league && section === 'chat' ? (
+      {playerWideSectionIds.has(section) ? null : !league && section === 'chat' ? (
         <LeagueNewsBoard
           db={db}
           leagueId=""
@@ -1226,101 +1384,9 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
             </div>
           )}
 
-          {section === 'rosters' && (
-            <div className="grid gap-5 lg:grid-cols-2">
-              <section className="space-y-3">
-                <div className="rounded-2xl border border-white/10 bg-[#111821] p-5">
-                  <div className="flex items-center gap-2">
-                    <Users className="h-5 w-5 text-emerald-400" />
-                    <h2 className="font-display text-xl font-bold text-white">Open Roster Spots</h2>
-                  </div>
-                  <p className="mt-1 text-xs text-slate-400">Apply to a public replacement spot from any league. Private leagues appear only when their host allows public applications or you have invite access.</p>
-                </div>
-                {publicOpenings.length ? publicOpenings.map(({ opening, league: openingLeague }) => (
-                  <article key={opening.id} className="w-full rounded-xl border border-white/10 bg-[#111821] p-4">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div>
-                        <span className="block font-semibold text-white">{opening.teamName} · {opening.position}</span>
-                        <span className="mt-1 block text-xs text-emerald-200">{openingLeague.name} · {openingLeague.city} · {openingLeague.division}</span>
-                        <span className="mt-1 block text-xs text-slate-400">
-                          {opening.gender} · {Math.max(0, (opening.playersNeeded ?? 1) - (opening.playersJoined ?? 0))} opening(s) · {opening.gamesRemaining} games remain
-                        </span>
-                        <span className="mt-1 block text-xs text-slate-300">
-                          {opening.feeHandling === 'free' || opening.fee === 0
-                            ? 'Free replacement — previous player covered the team fee'
-                            : `Replacement takes over $${opening.fee.toFixed(2)} remaining balance`}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => startRosterApplication({ opening, league: openingLeague })}
-                        className="rounded-lg border border-emerald-400/30 px-3 py-2 text-xs font-semibold text-emerald-300 disabled:opacity-50"
-                      >
-                        Apply for spot
-                      </button>
-                    </div>
-                  </article>
-                )) : (
-                  !openingsError && <p className="rounded-xl border border-white/10 bg-[#111821] p-6 text-center text-sm text-slate-400">No open roster spots are available right now.</p>
-                )}
-                {selectedPublicOpening && (
-                  <form onSubmit={submitRosterApplication} className="space-y-3 rounded-xl border border-emerald-400/20 bg-[#111821] p-4">
-                    <h3 className="font-semibold text-white">Apply to {selectedPublicOpening.opening.teamName}</h3>
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <label className="text-xs text-slate-300">Full name
-                        <input required maxLength={80} value={applicationName} onChange={(event) => setApplicationName(event.target.value)} className="mt-1 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-sm text-white" />
-                      </label>
-                      <label className="text-xs text-slate-300">Date of birth
-                        <input required type="date" value={applicationDateOfBirth} onChange={(event) => setApplicationDateOfBirth(event.target.value)} className="mt-1 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-sm text-white" />
-                      </label>
-                    </div>
-                    <label className="flex items-start gap-2 text-xs text-slate-300">
-                      <input type="checkbox" checked={applicationWaiverSigned} onChange={(event) => setApplicationWaiverSigned(event.target.checked)} className="mt-0.5" />
-                      <span>I have read and agree to the league waiver and eligibility requirements.</span>
-                    </label>
-                    <label className="block text-xs text-slate-300">Electronic signature
-                      <input required maxLength={120} value={applicationSignature} onChange={(event) => setApplicationSignature(event.target.value)} className="mt-1 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-sm text-white" />
-                    </label>
-                    <div className="flex flex-wrap gap-2">
-                      <button type="submit" disabled={busy || !applicationWaiverSigned} className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 disabled:opacity-50">Send application</button>
-                      <button type="button" onClick={() => setSelectedOpeningId('')} className="rounded-lg border border-white/15 px-4 py-2 text-xs font-semibold text-slate-300">Cancel</button>
-                    </div>
-                  </form>
-                )}
-                <a href="/teams" className="inline-flex min-h-10 items-center rounded-lg border border-white/15 px-4 py-2 text-xs font-semibold text-slate-200 hover:text-white">
-                  Manage team recruitment in Clubhouse
-                </a>
-              </section>
-              <section className="rounded-2xl border border-white/10 bg-[#111821] p-5">
-                <div className="mb-3 flex items-center gap-2">
-                  <MessageCircle className="h-5 w-5 text-emerald-400" />
-                  <h2 className="font-display text-xl font-bold text-white">Team Invitations</h2>
-                </div>
-                {incomingInvites.length ? incomingInvites.map((invite) => (
-                  <article key={invite.id} className="mb-3 rounded-xl border border-white/10 bg-[#090D12] p-4">
-                    <p className="font-semibold text-white">{invite.teamName}</p>
-                    <p className="mt-1 text-xs text-slate-400">{invite.leagueName} · {invite.position} · {invite.feeDue ? `$${invite.feeDue} due` : 'No fee due'}</p>
-                    <div className="mt-3 flex gap-2">
-                      <button type="button" disabled={busy} onClick={() => void respondToInvite(invite.id, 'accept')} className="rounded-lg bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950 disabled:opacity-50 cursor-pointer">Accept</button>
-                      <button type="button" disabled={busy} onClick={() => void respondToInvite(invite.id, 'decline')} className="rounded-lg border border-white/15 px-3 py-2 text-xs text-slate-300 disabled:opacity-50 cursor-pointer">Decline</button>
-                    </div>
-                  </article>
-                )) : <p className="text-sm text-slate-400">No pending team invitations for the selected league.</p>}
-                <div className="mt-4 border-t border-white/10 pt-4">
-                  <TeamRegistrationInvites
-                    onDatabaseUpdate={onDatabaseUpdate}
-                    rulesSummary={db.brand.rulesSummary}
-                    waiverDocumentUrl={db.brand.waiverDocumentUrl}
-                    waiverDocumentName={db.brand.waiverDocumentName}
-                  />
-                </div>
-              </section>
-            </div>
-          )}
-
         </>
       )}
+      {playerWideOnly && section === 'rosters' && rosterSpotsSection}
     </div>
   );
 };
