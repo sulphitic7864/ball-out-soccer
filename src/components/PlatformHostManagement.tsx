@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAppAuth } from '../auth/AuthProvider.tsx';
 import { StandardModal } from './StandardModal.tsx';
-import type { HostPerk, HostSetupProfile } from '../types.ts';
+import type { HostPerk, HostSetupProfile, HostingPlan } from '../types.ts';
 import { notifyToastFromMessage } from '../utils/toastNotifications.ts';
 
 interface HostRow {
@@ -10,6 +10,13 @@ interface HostRow {
   createdAt: string;
   profile?: HostSetupProfile;
   perks: Array<HostPerk & { monthsRemaining?: number }>;
+  activeSubscription?: {
+    planId: HostingPlan['id'];
+    billingTermMonths?: 4 | 8 | 12;
+    billingCycle: 'monthly' | 'season' | 'event';
+    currentPeriodEnd?: string;
+    hasStripeSubscription: boolean;
+  };
   planTier: string;
   stripeStatus: string;
   paymentStatus: 'paid' | 'complimentary' | 'past_due' | 'pending' | 'cancelled' | 'unpaid';
@@ -30,6 +37,7 @@ interface HostRow {
 
 interface HostsResult {
   hosts?: HostRow[];
+  plans?: HostingPlan[];
   metrics?: {
     totalHosts: number;
     organizationBreakdown: { business: number; personal: number; school: number };
@@ -58,6 +66,7 @@ function newHostCode(): string {
 export const PlatformHostManagement: React.FC = () => {
   const auth = useAppAuth();
   const [hosts, setHosts] = useState<HostRow[]>([]);
+  const [hostingPlans, setHostingPlans] = useState<HostingPlan[]>([]);
   const [selectedUserId, setSelectedUserId] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState('');
@@ -72,12 +81,16 @@ export const PlatformHostManagement: React.FC = () => {
   const [organizationFilter, setOrganizationFilter] = useState('all');
   const [tierFilter, setTierFilter] = useState('all');
   const [paymentFilter, setPaymentFilter] = useState('all');
+  const [planTierDraft, setPlanTierDraft] = useState<HostingPlan['id']>('starter');
+  const [planTermDraft, setPlanTermDraft] = useState<4 | 8 | 12>(4);
   const [metrics, setMetrics] = useState<HostsResult['metrics']>();
   const [hostControlsOpen, setHostControlsOpen] = useState(false);
   const [perkModalOpen, setPerkModalOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<
     | { kind: 'grant'; host: HostRow; months: 1 | 4 }
     | { kind: 'revoke'; host: HostRow; perk: HostPerk }
+    | { kind: 'change-plan'; host: HostRow; plan: HostingPlan; termMonths: 4 | 8 | 12; amountCad: number }
+    | { kind: 'deactivate'; host: HostRow }
     | null
   >(null);
 
@@ -105,6 +118,12 @@ export const PlatformHostManagement: React.FC = () => {
     });
   }, [hosts, hostSearch, organizationFilter, tierFilter, paymentFilter]);
 
+  useEffect(() => {
+    if (!selectedHost) return;
+    setPlanTierDraft(selectedHost.activeSubscription?.planId || 'starter');
+    setPlanTermDraft(selectedHost.activeSubscription?.billingTermMonths || 4);
+  }, [selectedHost]);
+
   const loadHosts = useCallback(async () => {
     const token = await auth.getToken();
     if (!token) throw new Error('Sign in with the platform-owner account to manage hosts.');
@@ -114,6 +133,7 @@ export const PlatformHostManagement: React.FC = () => {
     const result = await responseJson<HostsResult>(response);
     const nextHosts = result.hosts || [];
     setHosts(nextHosts);
+    setHostingPlans(result.plans || []);
     setMetrics(result.metrics);
     setSelectedUserId((current) =>
       nextHosts.some((host) => host.userId === current) ? current : nextHosts[0]?.userId || ''
@@ -252,13 +272,58 @@ export const PlatformHostManagement: React.FC = () => {
     }
   };
 
+  const changeHostingPlan = async (
+    host: HostRow,
+    plan: HostingPlan,
+    termMonths: 4 | 8 | 12
+  ) => {
+    setBusy(`${host.userId}:plan`);
+    setStatus('');
+    try {
+      await send(`/api/admin/hosts/${host.userId}/plan`, 'PATCH', {
+        planId: plan.id,
+        termMonths,
+      });
+      await loadHosts();
+      setStatus(`${plan.name} was set to renew every ${termMonths} months.`);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : 'Could not change the host plan.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const deactivateHost = async (host: HostRow) => {
+    setBusy(`${host.userId}:deactivate`);
+    setStatus('');
+    try {
+      await send(`/api/admin/hosts/${host.userId}`, 'DELETE');
+      await loadHosts();
+      setStatus(`Host access for ${host.email} was deactivated. Hosted records were preserved.`);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : 'Could not deactivate the host account.');
+    } finally {
+      setBusy('');
+    }
+  };
+
   const confirmPendingAction = async () => {
     if (!pendingAction) return;
     const action = pendingAction;
     if (action.kind === 'grant') await grantTierPass(action.host, action.months);
-    else await revokePerk(action.perk);
+    else if (action.kind === 'revoke') await revokePerk(action.perk);
+    else if (action.kind === 'change-plan') {
+      await changeHostingPlan(action.host, action.plan, action.termMonths);
+    } else await deactivateHost(action.host);
     setPendingAction(null);
   };
+
+  const selectedPlanDraft = hostingPlans.find((plan) => plan.id === planTierDraft);
+  const planAssignmentAmount =
+    typeof selectedPlanDraft?.monthlyPriceCad !== 'number' ||
+    !Number.isFinite(selectedPlanDraft.monthlyPriceCad)
+      ? null
+      : selectedPlanDraft.monthlyPriceCad * planTermDraft;
 
   return (
     <section className="space-y-5">
@@ -353,8 +418,10 @@ export const PlatformHostManagement: React.FC = () => {
               <tbody className="divide-y divide-white/5">
                 {filteredHosts.map((host) => {
                   const setupComplete = Boolean(host.profile?.setupCompletedAt);
-                  const hostStatus = host.profile?.status === 'paused'
-                    ? 'Paused'
+                  const hostStatus = host.profile?.deactivatedAt
+                    ? 'Deactivation pending'
+                    : host.profile?.status === 'paused'
+                      ? 'Paused'
                     : setupComplete
                       ? 'Active'
                       : 'Setup incomplete';
@@ -390,7 +457,7 @@ export const PlatformHostManagement: React.FC = () => {
                         </span>
                       </td>
                       <td className="py-3 pr-3">
-                        <span className={hostStatus === 'Paused' ? 'text-rose-300' : hostStatus === 'Active' ? 'text-emerald-300' : 'text-amber-200'}>
+                        <span className={hostStatus === 'Paused' || hostStatus === 'Deactivation pending' ? 'text-rose-300' : hostStatus === 'Active' ? 'text-emerald-300' : 'text-amber-200'}>
                           {hostStatus}
                         </span>
                       </td>
@@ -426,7 +493,7 @@ export const PlatformHostManagement: React.FC = () => {
                 className={`w-full rounded-xl border p-4 text-left ${selectedUserId === host.userId ? 'border-emerald-400/50 bg-emerald-500/10' : 'border-white/10 bg-[#111821] hover:bg-white/5'}`}
               >
                 <span className="block break-all text-sm font-bold text-white">{host.email}</span>
-                <span className="mt-1 block text-xs text-slate-400">{host.profile?.status === 'paused' ? 'Paused' : host.planTier} · {host.stripeStatus}</span>
+                <span className="mt-1 block text-xs text-slate-400">{host.profile?.deactivatedAt ? 'Deactivation pending' : host.profile?.status === 'paused' ? 'Paused' : host.planTier} · {host.stripeStatus}</span>
                 {host.profile?.followUpRequired && <span className="mt-2 inline-block rounded-full bg-amber-400/10 px-2 py-1 text-[10px] font-bold text-amber-200">Follow-up</span>}
               </button>
             ))}
@@ -441,7 +508,7 @@ export const PlatformHostManagement: React.FC = () => {
                     <p className="mt-1 text-xs text-slate-400">Account created {displayDate(selectedHost.createdAt)}</p>
                   </div>
                   <span className={`rounded-full px-3 py-1 text-xs font-bold ${selectedHost.profile?.status === 'paused' ? 'bg-rose-400/10 text-rose-200' : 'bg-emerald-400/10 text-emerald-200'}`}>
-                    {selectedHost.profile?.status === 'paused' ? 'Paused' : 'Active'}
+                    {selectedHost.profile?.deactivatedAt ? 'Deactivation pending' : selectedHost.profile?.status === 'paused' ? 'Paused' : 'Active'}
                   </span>
                 </div>
                 <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -469,6 +536,89 @@ export const PlatformHostManagement: React.FC = () => {
                 <button type="button" onClick={() => setHostControlsOpen(true)} className="min-h-10 rounded-lg border border-white/15 px-3 text-sm font-semibold text-white hover:bg-white/5">
                   Edit host controls
                 </button>
+                <div className="rounded-lg border border-rose-400/20 bg-rose-400/5 p-4">
+                  <p className="text-sm font-semibold text-rose-100">Deactivate host access</p>
+                  <p className="mt-1 text-xs text-slate-400">
+                    Remove this account from the host directory, stop hosting access, and preserve its leagues, events, and payment history.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={busy !== ''}
+                    onClick={() => setPendingAction({ kind: 'deactivate', host: selectedHost })}
+                    className="mt-3 min-h-10 rounded-lg border border-rose-300/30 px-3 text-sm font-semibold text-rose-200 hover:bg-rose-400/10 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {busy === `${selectedHost.userId}:deactivate`
+                      ? 'Deactivating…'
+                      : selectedHost.profile?.deactivatedAt
+                        ? 'Retry deactivation'
+                        : 'Remove host'}
+                  </button>
+                </div>
+              </section>
+              <section className="space-y-4 rounded-xl border border-white/10 bg-[#111821] p-5">
+                <div>
+                  <h4 className="font-display text-lg font-bold text-white">Change paid hosting plan</h4>
+                  <p className="mt-1 text-xs text-slate-400">
+                    Replaces the active Stripe plan and bills the monthly list price multiplied by the selected term. Stripe applies the change immediately and renews on that term.
+                  </p>
+                </div>
+                {selectedHost.activeSubscription?.hasStripeSubscription ? (
+                  <form
+                    className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_160px_auto]"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      if (!selectedHost || !selectedPlanDraft || planAssignmentAmount === null) return;
+                      setPendingAction({
+                        kind: 'change-plan',
+                        host: selectedHost,
+                        plan: selectedPlanDraft,
+                        termMonths: planTermDraft,
+                        amountCad: planAssignmentAmount,
+                      });
+                    }}
+                  >
+                    <label className="text-xs text-slate-400">
+                      Plan tier
+                      <select
+                        value={planTierDraft}
+                        onChange={(event) => setPlanTierDraft(event.target.value as HostingPlan['id'])}
+                        className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white"
+                      >
+                        {hostingPlans.map((plan) => (
+                          <option key={plan.id} value={plan.id}>{plan.name}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="text-xs text-slate-400">
+                      Renewal term
+                      <select
+                        value={planTermDraft}
+                        onChange={(event) => setPlanTermDraft(Number(event.target.value) as 4 | 8 | 12)}
+                        className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white"
+                      >
+                        <option value={4}>4 months</option>
+                        <option value={8}>8 months</option>
+                        <option value={12}>1 year</option>
+                      </select>
+                    </label>
+                    <button
+                      type="submit"
+                      disabled={busy !== '' || !selectedPlanDraft || planAssignmentAmount === null}
+                      className="self-end min-h-10 rounded-lg bg-emerald-500 px-4 text-sm font-bold text-slate-950 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {busy === `${selectedHost.userId}:plan` ? 'Updating…' : 'Update plan'}
+                    </button>
+                    <p className="text-xs text-slate-400 sm:col-span-3">
+                      {planAssignmentAmount === null
+                        ? 'The selected plan has no configured monthly price.'
+                        : `Term charge: $${planAssignmentAmount.toFixed(2)} CAD. Any immediate Stripe proration is calculated by Stripe.`}
+                    </p>
+                  </form>
+                ) : (
+                  <p className="rounded-lg border border-white/5 bg-[#090D12] p-3 text-sm text-slate-400">
+                    No active recurring Stripe subscription is available to replace. Complimentary passes and one-time event plans cannot be changed here.
+                  </p>
+                )}
               </section>
               <StandardModal
                 open={hostControlsOpen}
@@ -606,16 +756,47 @@ export const PlatformHostManagement: React.FC = () => {
       )}
       <StandardModal
         open={pendingAction !== null}
-        title={pendingAction?.kind === 'grant' ? 'Grant tier pass?' : 'Revoke host perk?'}
-        description="This action will be recorded in the host audit history."
+        title={
+          pendingAction?.kind === 'grant'
+            ? 'Grant tier pass?'
+            : pendingAction?.kind === 'revoke'
+              ? 'Revoke host perk?'
+              : pendingAction?.kind === 'change-plan'
+                ? 'Change paid hosting plan?'
+                : 'Deactivate host access?'
+        }
+        description={
+          pendingAction?.kind === 'change-plan'
+            ? 'This updates the existing Stripe subscription immediately and applies any due proration.'
+            : pendingAction?.kind === 'deactivate'
+              ? 'This is immediate and does not issue a refund. Hosted records remain in the platform.'
+              : 'This action will be recorded in the host audit history.'
+        }
         onClose={() => {
           if (!busy) setPendingAction(null);
         }}
         footer={
           <div className="flex justify-end gap-2">
             <button type="button" disabled={busy !== ''} onClick={() => setPendingAction(null)} className="min-h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300 disabled:opacity-50">Cancel</button>
-            <button type="button" disabled={busy !== ''} onClick={() => void confirmPendingAction()} className={`min-h-10 rounded-lg px-4 text-xs font-bold disabled:opacity-50 ${pendingAction?.kind === 'grant' ? 'bg-emerald-500 text-slate-950' : 'bg-rose-500 text-white'}`}>
-              {busy !== '' ? 'Working…' : pendingAction?.kind === 'grant' ? 'Grant pass' : 'Revoke perk'}
+            <button
+              type="button"
+              disabled={busy !== ''}
+              onClick={() => void confirmPendingAction()}
+              className={`min-h-10 rounded-lg px-4 text-xs font-bold disabled:opacity-50 ${
+                pendingAction?.kind === 'grant' || pendingAction?.kind === 'change-plan'
+                  ? 'bg-emerald-500 text-slate-950'
+                  : 'bg-rose-500 text-white'
+              }`}
+            >
+              {busy !== ''
+                ? 'Working…'
+                : pendingAction?.kind === 'grant'
+                  ? 'Grant pass'
+                  : pendingAction?.kind === 'revoke'
+                    ? 'Revoke perk'
+                    : pendingAction?.kind === 'change-plan'
+                      ? 'Update plan'
+                      : 'Deactivate host'}
             </button>
           </div>
         }
@@ -624,6 +805,30 @@ export const PlatformHostManagement: React.FC = () => {
           <p className="text-sm text-slate-300">Grant a {pendingAction.months}-month tier pass to <strong className="text-white">{pendingAction.host.profile?.adminName || pendingAction.host.email}</strong>?</p>
         ) : pendingAction?.kind === 'revoke' ? (
           <p className="text-sm text-slate-300">Revoke <strong className="text-white">{pendingAction.perk.type === 'tier-pass' ? `${pendingAction.perk.monthsGranted}-month pass` : `${pendingAction.perk.discountPercent}% discount`}</strong> for <strong className="text-white">{pendingAction.host.profile?.adminName || pendingAction.host.email}</strong>?</p>
+        ) : pendingAction?.kind === 'change-plan' ? (
+          <div className="space-y-2 text-sm text-slate-300">
+            <p>
+              Change <strong className="text-white">{pendingAction.host.profile?.adminName || pendingAction.host.email}</strong> to{' '}
+              <strong className="text-white">{pendingAction.plan.name}</strong>, billed at{' '}
+              <strong className="text-white">${pendingAction.amountCad.toFixed(2)} CAD</strong> every{' '}
+              <strong className="text-white">{pendingAction.termMonths} months</strong>.
+            </p>
+            <p className="text-xs text-slate-400">
+              Stripe will invoice any immediate proration and then auto-renew at the selected term. If payment fails, no plan change is saved.
+            </p>
+          </div>
+        ) : pendingAction?.kind === 'deactivate' ? (
+          <div className="space-y-2 text-sm text-slate-300">
+            <p>
+              Deactivate <strong className="text-white">{pendingAction.host.profile?.adminName || pendingAction.host.email}</strong>?
+            </p>
+            <ul className="list-disc space-y-1 pl-5 text-xs text-slate-400">
+              <li>Cancel active and pending Stripe subscriptions immediately; no refund is issued.</li>
+              <li>Revoke host access, active perks, and sign-in sessions.</li>
+              <li>Preserve leagues, events, teams, players, payments, and audit history.</li>
+              <li>The account will no longer appear in the active host directory.</li>
+            </ul>
+          </div>
         ) : null}
       </StandardModal>
     </section>

@@ -918,7 +918,13 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                     ? 'Complimentary access'
                     : 'Plan required'}
               </strong>
-              {activeSubscription && <p className="mt-1 text-xs text-slate-400">{activeSubscription.billingCycle} billing</p>}
+              {activeSubscription && (
+                <p className="mt-1 text-xs text-slate-400">
+                  {activeSubscription.billingTermMonths
+                    ? `Renews every ${activeSubscription.billingTermMonths} months`
+                    : `${activeSubscription.billingCycle} billing`}
+                </p>
+              )}
             </div>
           </div>
           {(planTierDetails.maxEvents !== null && activeHostedLeagues.length >= planTierDetails.maxEvents) ||
@@ -1164,7 +1170,9 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
             {activeSubscription && (
               <p>
                 {db.hostingPlans.find((plan) => plan.id === activeSubscription.planId)?.name || 'Hosting plan'}
-                {' · '}{activeSubscription.billingCycle}
+                {' · '}{activeSubscription.billingTermMonths
+                  ? `every ${activeSubscription.billingTermMonths} months`
+                  : activeSubscription.billingCycle}
                 {(activeSubscription.currentPeriodEnd || activeSubscription.expiresAt) &&
                   ` · ${activeSubscription.billingCycle === 'monthly' ? 'Next renewal' : 'Access through'} ${new Date(activeSubscription.currentPeriodEnd || activeSubscription.expiresAt || '').toLocaleDateString()}`}
               </p>

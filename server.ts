@@ -1311,7 +1311,7 @@ export async function createApp() {
   const hasActiveHostingEntitlement = (userId: string): boolean =>
     (() => {
       const profile = db.hostProfiles.find((entry) => entry.userId === userId);
-      if (profile?.status === 'paused') return false;
+      if (profile?.status === 'paused' || profile?.deactivatedAt) return false;
       const now = Date.now();
       const hasSubscription = db.hostingSubscriptions.some((subscription) => {
         if (subscription.userId !== userId || subscription.status !== 'active') return false;
@@ -4793,6 +4793,14 @@ export async function createApp() {
                 : stripeSubscription.status === 'past_due' || stripeSubscription.status === 'unpaid'
                   ? 'past_due'
                   : hostingSubscription.status;
+          const metadataPlanId = stripeSubscription.metadata.planId;
+          if (db.hostingPlans.some((plan) => plan.id === metadataPlanId)) {
+            hostingSubscription.planId = metadataPlanId as HostingPlan['id'];
+          }
+          const billingTermMonths = Number(stripeSubscription.metadata.billingTermMonths);
+          if (billingTermMonths === 4 || billingTermMonths === 8 || billingTermMonths === 12) {
+            hostingSubscription.billingTermMonths = billingTermMonths;
+          }
           const periodEnd = stripeSubscription.items.data
             .map((item) => item.current_period_end)
             .filter((timestamp) => timestamp > 0)
@@ -4861,6 +4869,9 @@ export async function createApp() {
     if (!identity) return;
     if (identity.role === 'admin') {
       return res.status(409).json({ error: 'Platform administrator accounts cannot be converted to host accounts.' });
+    }
+    if (db.hostProfiles.some((profile) => profile.userId === identity.userId && profile.deactivatedAt)) {
+      return res.status(403).json({ error: 'Host access was deactivated by the platform owner. Contact platform support to request reinstatement.' });
     }
     if (identity.role === 'host-admin') {
       return res.json({ ok: true, role: 'host-admin' });
@@ -6947,6 +6958,15 @@ export async function createApp() {
           email: String(row.email),
           createdAt: row.createdAt,
           profile,
+          activeSubscription: activeSubscription
+            ? {
+                planId: activeSubscription.planId,
+                billingTermMonths: activeSubscription.billingTermMonths,
+                billingCycle: activeSubscription.billingCycle,
+                currentPeriodEnd: activeSubscription.currentPeriodEnd,
+                hasStripeSubscription: Boolean(activeSubscription.stripeSubscriptionId),
+              }
+            : undefined,
           perks,
           auditHistory: (db.superAdminAuditLog || [])
             .filter((entry) => entry.target === userId)
@@ -6971,6 +6991,7 @@ export async function createApp() {
       };
       res.json({
         hosts,
+        plans: db.hostingPlans.filter((plan) => plan.active),
         metrics: {
           totalHosts: hosts.length,
           organizationBreakdown,
@@ -7079,6 +7100,9 @@ export async function createApp() {
       profile = { userId, status: 'active', followUpRequired: false };
       db.hostProfiles.push(profile);
     }
+    if (profile.deactivatedAt && req.body.paused === false) {
+      return res.status(409).json({ error: 'Deactivated host access cannot be resumed through this control.' });
+    }
     if (req.body.paused !== undefined) profile.status = req.body.paused ? 'paused' : 'active';
     if (req.body.followUpRequired !== undefined) profile.followUpRequired = req.body.followUpRequired;
     if (gracePeriodDays !== undefined) {
@@ -7091,6 +7115,251 @@ export async function createApp() {
     }
     saveDatabase(db);
     res.json({ profile });
+  });
+
+  app.patch('/api/admin/hosts/:userId/plan', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Platform-owner access is required.' });
+    }
+    const userId = String(req.params.userId || '');
+    const [hostRows] = await getMariaDbPool().execute<RowDataPacket[]>(
+      `SELECT id FROM ball_out_users
+       WHERE id = ? AND role = 'host-admin' AND email_verified_at IS NOT NULL
+       LIMIT 1`,
+      [userId]
+    );
+    if (hostRows.length === 0) return res.status(404).json({ error: 'Verified host account not found.' });
+    if (db.hostProfiles.some((profile) => profile.userId === userId && profile.deactivatedAt)) {
+      return res.status(409).json({ error: 'Deactivated host accounts cannot have their subscription changed.' });
+    }
+    if (db.hostProfiles.some((profile) => profile.userId === userId && profile.status === 'paused')) {
+      return res.status(409).json({ error: 'Paused host accounts cannot have their subscription changed.' });
+    }
+    const planId = String(req.body?.planId || '');
+    const plan = db.hostingPlans.find((entry) => entry.id === planId && entry.active);
+    const termMonthsValue = Number(req.body?.termMonths);
+    if (!plan || (termMonthsValue !== 4 && termMonthsValue !== 8 && termMonthsValue !== 12)) {
+      return res.status(400).json({ error: 'Choose an active hosting plan and a 4-, 8-, or 12-month renewal term.' });
+    }
+    if (!Number.isFinite(plan.monthlyPriceCad) || Number(plan.monthlyPriceCad) <= 0) {
+      return res.status(409).json({ error: 'The selected plan does not have a valid monthly price.' });
+    }
+    if (db.hostingSubscriptions.some((entry) => entry.userId === userId && entry.status === 'pending')) {
+      return res.status(409).json({ error: 'This host has a pending checkout. Resolve it before changing the active plan.' });
+    }
+    const activeSubscriptions = db.hostingSubscriptions.filter((entry) => {
+      if (entry.userId !== userId || entry.status !== 'active' || !entry.stripeSubscriptionId) return false;
+      const expiry = entry.expiresAt || entry.currentPeriodEnd;
+      return !expiry || Date.parse(expiry) > Date.now();
+    });
+    if (activeSubscriptions.length !== 1) {
+      return res.status(409).json({
+        error: activeSubscriptions.length === 0
+          ? 'This host does not have an active Stripe subscription to change.'
+          : 'This host has multiple active Stripe subscriptions. Resolve the subscriptions before changing a plan.',
+      });
+    }
+
+    const currentSubscription = activeSubscriptions[0];
+    if (!currentSubscription) {
+      return res.status(409).json({ error: 'The active Stripe subscription could not be loaded.' });
+    }
+    const currentStripeSubscriptionId = currentSubscription.stripeSubscriptionId;
+    if (!currentStripeSubscriptionId) {
+      return res.status(409).json({ error: 'This host does not have a Stripe subscription ID to update.' });
+    }
+    if (
+      currentSubscription.planId === plan.id &&
+      currentSubscription.billingTermMonths === termMonthsValue
+    ) {
+      return res.status(409).json({ error: 'This host already has the selected plan and renewal term.' });
+    }
+    const paymentClient = requireStripe(res);
+    if (!paymentClient) return;
+    try {
+      const stripeSubscription = await paymentClient.subscriptions.retrieve(
+        currentStripeSubscriptionId
+      );
+      if (!['active', 'trialing'].includes(stripeSubscription.status)) {
+        return res.status(409).json({ error: 'The Stripe subscription is not active and cannot be changed.' });
+      }
+      if (stripeSubscription.items.data.length !== 1) {
+        return res.status(409).json({ error: 'This subscription has multiple billing items. Contact platform support before changing it.' });
+      }
+      const existingItem = stripeSubscription.items.data[0];
+      if (!existingItem) {
+        return res.status(409).json({ error: 'The Stripe subscription has no billing item to update.' });
+      }
+      const termMonths = termMonthsValue as 4 | 8 | 12;
+      const product = await paymentClient.products.create({
+        name: `${plan.name} organizer hosting`,
+        metadata: { purpose: 'hosting_subscription', planId: plan.id },
+      });
+      const price = await paymentClient.prices.create({
+        product: product.id,
+        currency: 'cad',
+        unit_amount: Math.round(Number(plan.monthlyPriceCad) * termMonths * 100),
+        recurring: { interval: 'month', interval_count: termMonths },
+        nickname: `${plan.name} - ${termMonths} months`,
+      });
+      const updatedSubscription = await paymentClient.subscriptions.update(stripeSubscription.id, {
+        items: [{ id: existingItem.id, price: price.id }],
+        proration_behavior: 'always_invoice',
+        payment_behavior: 'error_if_incomplete',
+        metadata: {
+          purpose: 'hosting_subscription',
+          userId,
+          planId: plan.id,
+          billingCycle: 'monthly',
+          billingTermMonths: String(termMonths),
+        },
+      });
+      const periodEnd = updatedSubscription.items.data
+        .map((item) => item.current_period_end)
+        .filter((timestamp) => timestamp > 0)
+        .sort((left, right) => left - right)[0];
+      currentSubscription.planId = plan.id;
+      currentSubscription.billingCycle = 'monthly';
+      currentSubscription.billingTermMonths = termMonths;
+      if (periodEnd) {
+        currentSubscription.currentPeriodEnd = new Date(periodEnd * 1000).toISOString();
+        currentSubscription.expiresAt = currentSubscription.currentPeriodEnd;
+      }
+      db.superAdminAuditLog = db.superAdminAuditLog || [];
+      db.superAdminAuditLog.push({
+        id: uid('admin_audit'),
+        adminUserId: identity.userId,
+        adminEmail: identity.email,
+        action: `Changed hosting plan to ${plan.name} with a ${termMonths}-month auto-renewing term.`,
+        target: userId,
+        createdAt: new Date().toISOString(),
+      });
+      saveDatabase(db);
+      return res.json({
+        subscription: {
+          planId: currentSubscription.planId,
+          billingTermMonths: currentSubscription.billingTermMonths,
+          currentPeriodEnd: currentSubscription.currentPeriodEnd,
+        },
+      });
+    } catch (error) {
+      console.error(`Unable to change hosting subscription for host ${userId}.`, error);
+      return res.status(502).json({
+        error: error instanceof Error
+          ? `Stripe could not update this plan. ${error.message}`
+          : 'Stripe could not update this plan. No plan changes were saved.',
+      });
+    }
+  });
+
+  app.delete('/api/admin/hosts/:userId', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'admin') {
+      return res.status(403).json({ error: 'Platform-owner access is required.' });
+    }
+    const userId = String(req.params.userId || '');
+    const [hostRows] = await getMariaDbPool().execute<RowDataPacket[]>(
+      `SELECT id, email FROM ball_out_users
+       WHERE id = ? AND role = 'host-admin' AND email_verified_at IS NOT NULL
+       LIMIT 1`,
+      [userId]
+    );
+    if (hostRows.length === 0) return res.status(404).json({ error: 'Verified host account not found.' });
+
+    const now = new Date().toISOString();
+    let profile = db.hostProfiles.find((entry) => entry.userId === userId);
+    if (!profile) {
+      profile = { userId, status: 'paused', followUpRequired: false, deactivatedAt: now };
+      db.hostProfiles.push(profile);
+    } else {
+      profile.status = 'paused';
+      profile.deactivatedAt = now;
+    }
+    saveDatabase(db);
+
+    const paymentRecords = db.hostingSubscriptions.filter(
+      (entry) => entry.userId === userId && entry.status !== 'cancelled'
+    );
+    const needsStripe = paymentRecords.some(
+      (entry) =>
+        Boolean(entry.stripeSubscriptionId) ||
+        (entry.status === 'pending' && Boolean(entry.stripeCheckoutSessionId))
+    );
+    const paymentClient = needsStripe ? requireStripe(res) : undefined;
+    if (needsStripe && !paymentClient) return;
+
+    try {
+      for (const subscription of paymentRecords) {
+        let stripeSubscriptionId = subscription.stripeSubscriptionId;
+        if (subscription.status === 'pending' && subscription.stripeCheckoutSessionId && paymentClient) {
+          const session = await paymentClient.checkout.sessions.retrieve(subscription.stripeCheckoutSessionId);
+          if (session.status === 'open') {
+            await paymentClient.checkout.sessions.expire(session.id);
+          } else if (session.status === 'complete' && session.subscription) {
+            stripeSubscriptionId =
+              typeof session.subscription === 'string'
+                ? session.subscription
+                : session.subscription.id;
+            subscription.stripeSubscriptionId = stripeSubscriptionId;
+          }
+        }
+        if (stripeSubscriptionId && paymentClient) {
+          const stripeSubscription = await paymentClient.subscriptions.retrieve(stripeSubscriptionId);
+          if (stripeSubscription.status !== 'canceled') {
+            await paymentClient.subscriptions.cancel(stripeSubscriptionId, {
+              invoice_now: false,
+              prorate: false,
+            });
+          }
+        }
+        subscription.status = 'cancelled';
+        subscription.expiresAt = now;
+        saveDatabase(db);
+      }
+    } catch (error) {
+      console.error(`Unable to cancel all Stripe billing for host ${userId}.`, error);
+      return res.status(502).json({
+        error: 'Stripe could not cancel all billing records. Host event access is paused and some subscriptions may already be canceled. Verify billing and retry.',
+      });
+    }
+
+    try {
+      for (const perk of db.hostPerks.filter((entry) => entry.userId === userId && !entry.revokedAt)) {
+        perk.revokedAt = now;
+        perk.revokedByUserId = identity.userId;
+        perk.revocationReason = 'Host access deactivated by platform owner';
+      }
+      db.superAdminAuditLog = db.superAdminAuditLog || [];
+      db.superAdminAuditLog.push({
+        id: uid('admin_audit'),
+        adminUserId: identity.userId,
+        adminEmail: identity.email,
+        action: 'Deactivated host access, canceled hosting billing, and preserved hosted records.',
+        target: userId,
+        createdAt: now,
+      });
+      saveDatabase(db);
+      const [updateResult] = await getMariaDbPool().execute<ResultSetHeader>(
+        `UPDATE ball_out_users SET role = 'user' WHERE id = ? AND role = 'host-admin'`,
+        [userId]
+      );
+      if (updateResult.affectedRows === 0) {
+        return res.status(409).json({ error: 'The host account changed before deactivation could finish. Refresh the host directory.' });
+      }
+      await getMariaDbPool().execute(
+        'DELETE FROM ball_out_auth_sessions WHERE user_id = ?',
+        [userId]
+      );
+      return res.json({ ok: true });
+    } catch (error) {
+      console.error(`Unable to deactivate host account ${userId}.`, error);
+      return res.status(503).json({
+        error: 'Billing was canceled and host access is paused, but account finalization failed. Refresh the host directory, retry, or contact platform support.',
+      });
+    }
   });
 
   app.post('/api/admin/hosts/:userId/perks', async (req, res) => {

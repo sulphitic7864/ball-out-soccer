@@ -87,6 +87,7 @@ export interface HostingSubscription {
   userId: string;
   planId: HostingPlan['id'];
   billingCycle: 'monthly' | 'season' | 'event';
+  billingTermMonths?: 4 | 8 | 12;
   status: 'pending' | 'active' | 'past_due' | 'cancelled';
   stripeCustomerId?: string;
   stripeCheckoutSessionId?: string;
@@ -126,6 +127,7 @@ export interface HostSetupProfile {
   adminName?: string;
   leagueName?: string;
   organizationType?: HostOrganizationType;
+  deactivatedAt?: string;
   primarySport?: HostSport;
   defaultMode?: HostDefaultMode;
   schoolName?: string;
