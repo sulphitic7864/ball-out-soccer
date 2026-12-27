@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { LogOut, Trophy, Calendar, ArrowLeftRight, MessageSquare, Users, Menu, X } from 'lucide-react';
+import { LogOut, Menu, X } from 'lucide-react';
 import type { BrandConfig } from '../types.ts';
 import { useAppAuth } from '../auth/AuthProvider.tsx';
 import { notifyToastFromMessage } from '../utils/toastNotifications.ts';
@@ -16,6 +16,7 @@ interface TopBarProps {
   onOpenLogin: () => void;
   onGetStarted: () => void;
   onNavigateToDashboard: () => void;
+  playerNavigationUnlocked: boolean;
   playerLeagues: Array<{
     id: string;
     name: string;
@@ -38,6 +39,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenLogin,
   onGetStarted,
   onNavigateToDashboard,
+  playerNavigationUnlocked,
   playerLeagues,
   selectedLeagueId,
   onSelectLeague,
@@ -49,6 +51,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement>(null);
+  const mobileMenuCloseButtonRef = useRef<HTMLButtonElement>(null);
   const publicNavItems: {
     label: string;
     href: string;
@@ -100,8 +103,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   ];
   const isPlayerWorkspace =
     auth.isSignedIn &&
-    playerLeagues.length > 0 &&
-    ['/schedule', '/market', '/teams', '/community', '/dashboard', '/player', '/player-leagues'].includes(activePath);
+    (playerLeagues.length > 0 || activePath === '/player-leagues' || playerNavigationUnlocked) &&
+    (playerNavigationUnlocked ||
+      ['/schedule', '/market', '/teams', '/community', '/dashboard', '/player', '/player-leagues'].includes(activePath));
   const playerNavItems: typeof publicNavItems = [
     {
       label: 'My Leagues',
@@ -151,13 +155,12 @@ export const TopBar: React.FC<TopBarProps> = ({
     : auth.isSignedIn
       ? [...publicNavItems, myLeaguesNavItem]
       : publicNavItems;
-  const isSelectedTeamWorkspace =
-    isPlayerWorkspace && activeTab === 'clubhouse' && Boolean(selectedTeamId);
-  const mobileNavItems =
-    isPlayerWorkspace && !isSelectedTeamWorkspace
-      ? playerNavItems.filter((item) =>
-          ['My Leagues', 'Overview', 'Clubhouse', 'Community'].includes(item.label)
-        )
+  const mobileNavItems = isPlayerWorkspace
+    ? playerNavigationUnlocked
+      ? playerNavItems
+      : [playerNavItems[0]]
+    : auth.isSignedIn
+      ? navItems.filter((item) => item.label !== 'Community')
       : navItems;
   const activeLeague = playerLeagues.find((league) => league.id === selectedLeagueId);
   const displayedLeague =
@@ -215,11 +218,17 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   useEffect(() => {
     if (!mobileMenuOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    mobileMenuCloseButtonRef.current?.focus();
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setMobileMenuOpen(false);
     };
     document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener('keydown', handleKeyDown);
+    };
   }, [mobileMenuOpen]);
 
   useEffect(() => {
@@ -253,7 +262,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   const initials = auth.email?.trim().charAt(0).toUpperCase() || 'U';
 
   return (
-    <header className="sticky top-0 z-40 border-b border-white/10 bg-[#090D12]/95 backdrop-blur-md">
+    <>
+      <header className="sticky top-0 z-40 border-b border-white/10 bg-[#090D12]/95 backdrop-blur-md">
       <div className="mx-auto flex min-h-20 max-w-7xl flex-wrap items-center justify-between gap-3 px-4 sm:gap-5 sm:px-6">
         <a
           href="/"
@@ -362,7 +372,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                       Organizer portal
                     </a>
                   )}
-                  {auth.isAdmin && (
+                  {auth.isLoaded && auth.isSignedIn && auth.isAdmin && (
                     <a
                       href="/admin"
                       onClick={(event) => {
@@ -381,7 +391,11 @@ export const TopBar: React.FC<TopBarProps> = ({
                       setAccountMenuOpen(false);
                       onSelectTab('hub');
                     }}
-                    className="flex min-h-10 w-full items-center rounded-lg px-3 text-left text-sm font-medium text-slate-300 hover:bg-white/10 hover:text-white"
+                    className={`flex min-h-10 w-full items-center rounded-lg px-3 text-left text-sm font-medium text-slate-300 hover:bg-white/10 hover:text-white ${
+                      auth.isSignedIn && activePath !== '/player-leagues'
+                        ? 'hidden min-[1200px]:flex'
+                        : ''
+                    }`}
                   >
                     Schedule & standings
                   </button>
@@ -420,129 +434,87 @@ export const TopBar: React.FC<TopBarProps> = ({
           <div className="w-full pb-3 md:hidden">{playerContextControls}</div>
         )}
       </div>
+      </header>
       {mobileMenuOpen && (
-        <nav
-          id="mobile-primary-navigation"
-          className="border-t border-white/10 bg-[#090D12] px-4 py-3 min-[1200px]:hidden sm:px-6"
-          aria-label="Mobile Primary Navigation"
-        >
-          <div className="mx-auto grid max-w-7xl gap-1 sm:grid-cols-2">
-            {mobileNavItems.map((item) => (
-              <a
-                key={item.label}
-                href={item.href}
-                onClick={(event) => {
-                  event.preventDefault();
-                  item.onClick();
-                  setMobileMenuOpen(false);
-                }}
-                aria-current={item.isActive ? 'page' : undefined}
-                className={`flex min-h-11 items-center rounded-lg px-3 text-sm font-semibold transition-colors ${
-                  item.isActive
-                    ? 'bg-white/10 text-white'
-                    : 'text-slate-300 hover:bg-white/5 hover:text-white'
-                }`}
-              >
-                {item.label}
-              </a>
-            ))}
-            {!auth.isSignedIn && (
-              <div className="mt-2 flex w-full gap-2 border-t border-white/10 pt-3 sm:col-span-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onOpenLogin();
-                  }}
-                  className="min-h-10 flex-1 rounded-lg border border-white/15 px-3 py-2 text-sm font-semibold text-white hover:bg-white/5"
-                >
-                  Log In
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onGetStarted();
-                  }}
-                  style={{ backgroundColor: brand.primaryColor }}
-                  className="min-h-10 flex-1 rounded-lg px-3 py-2 text-sm font-semibold text-slate-950 hover:opacity-90"
-                >
-                  Get Started
-                </button>
-              </div>
-            )}
-          </div>
-        </nav>
-      )}
-    </header>
-  );
-};
-
-export const MobileBottomBar: React.FC<{
-  brand: BrandConfig;
-  activeTab: AppTab;
-  onSelectTab: (tab: AppTab) => void;
-  onSelectLeagueType: (type: 'All' | 'League' | 'Tournament' | 'Events' | 'Pickup Runs') => void;
-  playerWorkspace: boolean;
-  teamWorkspace: boolean;
-}> = ({ brand, activeTab, onSelectTab, onSelectLeagueType, playerWorkspace, teamWorkspace }) => {
-  const items: { id: AppTab; label: string; icon: React.ReactNode; href: string }[] =
-    playerWorkspace && !teamWorkspace
-      ? [
-          { id: 'account', label: 'Overview', icon: <Trophy className="h-5 w-5" />, href: '/dashboard' },
-          { id: 'player-leagues', label: 'My Leagues', icon: <Users className="h-5 w-5" />, href: '/player-leagues' },
-          { id: 'clubhouse', label: 'My Teams', icon: <Users className="h-5 w-5" />, href: '/teams' },
-        ]
-      : playerWorkspace
-      ? [
-          { id: 'account', label: 'Overview', icon: <Trophy className="h-5 w-5" />, href: '/dashboard' },
-          { id: 'player-leagues', label: 'My Leagues', icon: <Users className="h-5 w-5" />, href: '/player-leagues' },
-          { id: 'hub', label: 'Hub', icon: <Calendar className="h-5 w-5" />, href: '/schedule' },
-          { id: 'market', label: 'Market', icon: <ArrowLeftRight className="h-5 w-5" />, href: '/market' },
-          { id: 'clubhouse', label: 'Clubhouse', icon: <MessageSquare className="h-5 w-5" />, href: '/teams' },
-          { id: 'community', label: 'Community', icon: <Users className="h-5 w-5" />, href: '/community' },
-        ]
-      : [
-          { id: 'leagues', label: 'Players', icon: <Trophy className="h-5 w-5" />, href: '/players' },
-          { id: 'hub', label: 'Hub', icon: <Calendar className="h-5 w-5" />, href: '/schedule' },
-          { id: 'market', label: 'Market', icon: <ArrowLeftRight className="h-5 w-5" />, href: '/market' },
-          { id: 'clubhouse', label: 'Clubhouse', icon: <MessageSquare className="h-5 w-5" />, href: '/teams' },
-          { id: 'community', label: 'Community', icon: <Users className="h-5 w-5" />, href: '/community' },
-        ];
-
-  return (
-    <nav
-      className="lg:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-white/10 bg-[#090D12]/95 backdrop-blur-md"
-      aria-label="Mobile Navigation"
-    >
-      <div
-        className="grid h-14"
-        style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}
-      >
-        {items.map((item) => {
-          const isActive = activeTab === item.id;
-          return (
-            <a
-              key={item.id}
-              href={item.href}
-              onClick={(event) => {
-                event.preventDefault();
-                if (item.id === 'leagues') onSelectLeagueType('All');
-                else onSelectTab(item.id);
-              }}
-              style={isActive ? { color: brand.primaryColor } : undefined}
-              className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] transition-colors ${
-                isActive ? '' : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              {item.icon}
-              <span className="text-[10px] font-medium tracking-tight whitespace-nowrap">
-                {item.label}
+        <div className="fixed inset-0 z-[60] min-[1200px]:hidden" role="dialog" aria-modal="true" aria-label="Navigation menu">
+          <button
+            type="button"
+            className="absolute inset-0 cursor-default bg-black/60 backdrop-blur-[2px]"
+            aria-label="Close navigation menu"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <div
+            id="mobile-primary-navigation"
+            className="absolute inset-y-0 left-0 flex w-[min(88vw,340px)] flex-col border-r border-white/10 bg-[#090D12] shadow-2xl"
+          >
+            <div className="flex min-h-16 items-center justify-between border-b border-white/10 px-4">
+              <span className="font-display text-xl font-extrabold text-white">
+                {brand.siteName}
               </span>
-            </a>
-          );
-        })}
-      </div>
-    </nav>
+              <button
+                ref={mobileMenuCloseButtonRef}
+                type="button"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-white/15 text-slate-200 hover:bg-white/5"
+                aria-label="Close navigation menu"
+                onClick={() => setMobileMenuOpen(false)}
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <nav
+              className="flex-1 overflow-y-auto px-3 py-4"
+              aria-label="Mobile Primary Navigation"
+            >
+              <div className="flex flex-col gap-1">
+                {mobileNavItems.map((item) => (
+                  <a
+                    key={item.label}
+                    href={item.href}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      item.onClick();
+                      setMobileMenuOpen(false);
+                    }}
+                    aria-current={item.isActive ? 'page' : undefined}
+                    className={`flex min-h-11 items-center rounded-lg px-3 text-sm font-semibold transition-colors ${
+                      item.isActive
+                        ? 'bg-white/10 text-white'
+                        : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                    }`}
+                  >
+                    {item.label}
+                  </a>
+                ))}
+                {!auth.isSignedIn && (
+                  <div className="mt-3 flex w-full gap-2 border-t border-white/10 pt-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        onOpenLogin();
+                      }}
+                      className="min-h-10 flex-1 rounded-lg border border-white/15 px-3 py-2 text-sm font-semibold text-white hover:bg-white/5"
+                    >
+                      Log In
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        onGetStarted();
+                      }}
+                      style={{ backgroundColor: brand.primaryColor }}
+                      className="min-h-10 flex-1 rounded-lg px-3 py-2 text-sm font-semibold text-slate-950 hover:opacity-90"
+                    >
+                      Get Started
+                    </button>
+                  </div>
+                )}
+              </div>
+            </nav>
+          </div>
+        </div>
+      )}
+    </>
   );
 };

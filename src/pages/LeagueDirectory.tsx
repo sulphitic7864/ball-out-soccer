@@ -680,9 +680,9 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
             />
           </label>
 
-          <div className="flex items-center justify-between gap-3 sm:justify-end">
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 sm:justify-end">
             <div
-              className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-[#111821] p-1"
+              className="inline-flex min-w-0 max-w-full items-center gap-1 overflow-x-auto rounded-full border border-white/15 bg-[#111821] p-1"
               role="group"
               aria-label="Competition format filter"
             >
@@ -714,7 +714,7 @@ export const LeagueDirectory: React.FC<LeagueDirectoryProps> = ({
               ))}
             </div>
 
-            <div ref={filterMenuRef} className="relative">
+            <div ref={filterMenuRef} className="relative ml-auto">
               <button
                 type="button"
                 onClick={() => setIsFilterMenuOpen((open) => !open)}

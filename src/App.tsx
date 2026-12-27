@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { LeagueDatabase } from './types.ts';
-import { TopBar, MobileBottomBar, type AppTab } from './components/TopBar.tsx';
+import { TopBar, type AppTab } from './components/TopBar.tsx';
 import { LeagueDirectory } from './pages/LeagueDirectory.tsx';
 import { LiveLeagueHub } from './pages/LiveLeagueHub.tsx';
 import { TransferMarket } from './pages/TransferMarket.tsx';
@@ -194,6 +194,9 @@ export default function App() {
   const [selectedLeagueType, setSelectedLeagueType] = useState(initialRoute.leagueType);
   const [activeAdminSection, setActiveAdminSection] = useState<AdminSection>(initialRoute.adminSection);
   const [currentPath, setCurrentPath] = useState(window.location.pathname);
+  const [playerNavigationUnlocked, setPlayerNavigationUnlocked] = useState(
+    () => window.location.pathname === '/player-leagues'
+  );
   const organizerSlug = /^\/o\/([^/]+)$/i.exec(currentPath)?.[1]?.toLowerCase();
   const [communitySection, setCommunitySection] = useState<CommunitySection>('chat');
   const [marketSubTab, setMarketSubTab] = useState<
@@ -289,6 +292,7 @@ export default function App() {
       admin: '/admin',
     };
     const nextPath = routes[tab];
+    if (tab === 'player-leagues') setPlayerNavigationUnlocked(true);
     if (window.location.pathname !== nextPath) window.history.pushState({}, '', nextPath);
     setCurrentPath(nextPath);
     setActiveTab(tab);
@@ -413,6 +417,7 @@ export default function App() {
       setActiveTab('admin');
       setActiveAdminSection(section && validSections.includes(section) ? section : 'leagues');
     } else if (path === '/player-leagues') {
+      setPlayerNavigationUnlocked(true);
       setCommunitySection('my-leagues');
       setActiveTab('player-leagues');
     } else if (path === '/player' || path === '/dashboard') {
@@ -432,6 +437,12 @@ export default function App() {
     }
     window.scrollTo({ top: 0 });
   };
+
+  useEffect(() => {
+    if (!auth.isSignedIn) {
+      setPlayerNavigationUnlocked(currentPath === '/player-leagues');
+    }
+  }, [auth.isSignedIn, currentPath]);
 
   const navigateToPartnerships = () => {
     setActiveTab('leagues');
@@ -897,7 +908,7 @@ export default function App() {
     ['/schedule', '/market', '/teams', '/community', '/dashboard', '/player', '/player-leagues'].includes(currentPath);
   return (
     <div className="min-h-screen bg-[#090D12] text-slate-100 flex flex-col">
-      {activeTab !== 'admin' && (
+      {(activeTab !== 'admin' || auth.isHostAdmin) && (
         <TopBar
           brand={activeBrand}
           activeTab={activeTab}
@@ -908,6 +919,7 @@ export default function App() {
           onNavigateToDashboard={() => navigateToTab('account')}
           onOpenLogin={auth.openSignIn}
           onGetStarted={() => auth.openRegister('player')}
+          playerNavigationUnlocked={playerNavigationUnlocked}
           playerLeagues={auth.isSignedIn ? workspaceLeagues : []}
           selectedLeagueId={selectedLeagueId}
           onSelectLeague={selectActiveLeague}
@@ -975,7 +987,49 @@ export default function App() {
         </section>
       )}
 
-      {activeTab === 'admin' && auth.isSignedIn && !auth.isAdmin && !auth.isHostAdmin && (
+      {activeTab === 'admin' && !auth.isLoaded && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#090D12]/95 p-4">
+          <div className="rounded-2xl border border-white/10 bg-[#111821] px-6 py-5 text-center text-sm text-slate-300">
+            Checking administrator access…
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'admin' && auth.isLoaded && !auth.isSignedIn && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#090D12]/95 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-amber-400/30 bg-[#111821] p-6 text-center">
+            <h1 className="font-display text-xl font-bold text-white">Sign in required</h1>
+            <p className="mt-2 text-sm text-slate-300">
+              Sign in with an authorized admin or organizer account to continue.
+            </p>
+            <div className="mt-5 flex flex-wrap justify-center gap-2">
+              <button
+                type="button"
+                onClick={auth.openSignIn}
+                className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950"
+              >
+                Sign in
+              </button>
+              <button
+                type="button"
+                onClick={() => auth.openRegister('host')}
+                className="rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold text-white hover:bg-white/5"
+              >
+                Create host account
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateToPage('/')}
+                className="rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold text-white hover:bg-white/5"
+              >
+                Return to site
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'admin' && auth.isLoaded && auth.isSignedIn && !auth.isAdmin && !auth.isHostAdmin && (
         <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#090D12]/95 p-4">
           <div className="w-full max-w-md rounded-2xl border border-amber-400/30 bg-[#111821] p-6 text-center">
             <h1 className="font-display text-xl font-bold text-white">Administrator access required</h1>
@@ -1045,7 +1099,7 @@ export default function App() {
             }}
           />
         )}
-        {activeTab === 'admin' && auth.isHostAdmin && (
+        {activeTab === 'admin' && auth.isLoaded && auth.isHostAdmin && (
           <HostAdminPortal
             db={db}
             onDatabaseUpdate={handleDatabaseUpdate}
@@ -1189,7 +1243,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'admin' && !auth.isHostAdmin && (
+        {activeTab === 'admin' && auth.isLoaded && auth.isAdmin && (
           <AdminRefDashboard
             db={db}
             initialSection={activeAdminSection}
@@ -1236,17 +1290,6 @@ export default function App() {
             </div>
           </div>
         </footer>
-      )}
-
-      {activeTab !== 'admin' && (
-        <MobileBottomBar
-          brand={activeBrand}
-          activeTab={activeTab}
-          onSelectTab={navigateToTab}
-          onSelectLeagueType={navigateToLeagueType}
-          playerWorkspace={isTeamWorkspaceRoute}
-          teamWorkspace={activeTab === 'clubhouse' && Boolean(selectedTeamId)}
-        />
       )}
 
       <RegistrationModal
