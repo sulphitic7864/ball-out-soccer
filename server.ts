@@ -1737,6 +1737,134 @@ export async function createApp() {
     }
     return stripe;
   };
+  const activateHostingCheckout = async (
+    paymentClient: Stripe,
+    session: Stripe.Checkout.Session,
+    pending: HostingSubscription,
+    verifiedSubscription?: Stripe.Subscription
+  ): Promise<void> => {
+    let subscriptionId: string | undefined;
+    let currentPeriodEnd: string | undefined;
+    if (session.mode === 'subscription') {
+      subscriptionId =
+        typeof session.subscription === 'string'
+          ? session.subscription
+          : session.subscription?.id;
+      if (!subscriptionId) throw new Error('Organizer subscription checkout has no subscription.');
+      const stripeSubscription =
+        verifiedSubscription || await paymentClient.subscriptions.retrieve(subscriptionId);
+      if (!['active', 'trialing'].includes(stripeSubscription.status)) {
+        throw new Error('Organizer subscription is not active in Stripe.');
+      }
+      const periodEnd = stripeSubscription.items.data[0]?.current_period_end;
+      if (!periodEnd) throw new Error('Organizer subscription has no billing period end.');
+      currentPeriodEnd = new Date(periodEnd * 1000).toISOString();
+    } else if (session.mode !== 'payment' || session.payment_status !== 'paid') {
+      throw new Error('Organizer one-time checkout has not been paid.');
+    }
+
+    const customerId =
+      typeof session.customer === 'string' ? session.customer : session.customer?.id;
+    pending.status = 'active';
+    pending.stripeCustomerId = customerId;
+    pending.stripeSubscriptionId = subscriptionId;
+    pending.currentPeriodEnd = currentPeriodEnd;
+    pending.expiresAt =
+      pending.billingCycle === 'monthly'
+        ? currentPeriodEnd
+        : session.metadata?.expiresAt || pending.expiresAt;
+    if (pending.hostingPromoCodeId) {
+      const hostingPromo = db.hostingPromoCodes?.find(
+        (promo) => promo.id === pending.hostingPromoCodeId
+      );
+      if (!hostingPromo) throw new Error('Organizer checkout promo code no longer exists.');
+      if (!hostingPromo.redeemedByUserIds.includes(pending.userId)) {
+        hostingPromo.redeemedByUserIds.push(pending.userId);
+      }
+    }
+    const discountStartedAt = new Date().toISOString();
+    for (const perkId of pending.hostPerkIds || []) {
+      const perk = db.hostPerks.find(
+        (entry) =>
+          entry.id === perkId &&
+          entry.userId === pending.userId &&
+          entry.type === 'discount' &&
+          !entry.revokedAt &&
+          !entry.startsAt
+      );
+      if (!perk) continue;
+      const expiry = new Date(discountStartedAt);
+      expiry.setUTCMonth(expiry.getUTCMonth() + perk.monthsGranted);
+      perk.startsAt = discountStartedAt;
+      perk.expiresAt = expiry.toISOString();
+    }
+  };
+  const pendingCheckoutPaymentIsProcessing = async (
+    paymentClient: Stripe,
+    session: Stripe.Checkout.Session,
+    subscription?: Stripe.Subscription
+  ): Promise<boolean> => {
+    let paymentIntentId: string | undefined;
+    if (subscription) {
+      const latestInvoice = subscription.latest_invoice;
+      const invoiceId = typeof latestInvoice === 'string' ? latestInvoice : latestInvoice?.id;
+      if (invoiceId) {
+        const invoice = await paymentClient.invoices.retrieve(invoiceId, {
+          expand: ['payments.data.payment.payment_intent'],
+        });
+        const paymentIntent = invoice.payments?.data
+          .map((invoicePayment) => invoicePayment.payment.payment_intent)
+          .find((payment) => Boolean(payment));
+        paymentIntentId =
+          typeof paymentIntent === 'string' ? paymentIntent : paymentIntent?.id;
+      }
+    } else {
+      const paymentIntent = session.payment_intent;
+      paymentIntentId =
+        typeof paymentIntent === 'string' ? paymentIntent : paymentIntent?.id;
+    }
+    if (!paymentIntentId) return false;
+    const paymentIntent = await paymentClient.paymentIntents.retrieve(paymentIntentId);
+    return paymentIntent.status === 'processing';
+  };
+  const resolveCompletedHostingCheckout = async (
+    paymentClient: Stripe,
+    session: Stripe.Checkout.Session,
+    pending: HostingSubscription
+  ): Promise<'active' | 'processing' | 'retry'> => {
+    if (session.status === 'complete' && session.mode === 'subscription' && session.subscription) {
+      const stripeSubscriptionId =
+        typeof session.subscription === 'string'
+          ? session.subscription
+          : session.subscription.id;
+      const stripeSubscription = await paymentClient.subscriptions.retrieve(stripeSubscriptionId);
+      if (['active', 'trialing'].includes(stripeSubscription.status)) {
+        await activateHostingCheckout(paymentClient, session, pending, stripeSubscription);
+        return 'active';
+      }
+      if (await pendingCheckoutPaymentIsProcessing(paymentClient, session, stripeSubscription)) {
+        return 'processing';
+      }
+      if (!['canceled', 'incomplete_expired'].includes(stripeSubscription.status)) {
+        await paymentClient.subscriptions.cancel(stripeSubscriptionId, {
+          invoice_now: false,
+          prorate: false,
+        });
+      }
+      pending.stripeSubscriptionId = stripeSubscriptionId;
+    } else if (session.status === 'complete' && session.mode === 'payment') {
+      if (session.payment_status === 'paid') {
+        await activateHostingCheckout(paymentClient, session, pending);
+        return 'active';
+      }
+      if (await pendingCheckoutPaymentIsProcessing(paymentClient, session)) {
+        return 'processing';
+      }
+    }
+    pending.status = 'cancelled';
+    pending.expiresAt = new Date().toISOString();
+    return 'retry';
+  };
   const createFreeAgentCheckout = async (
     paymentClient: Stripe,
     player: Player,
@@ -4223,73 +4351,25 @@ export async function createApp() {
     }
 
     try {
-      if (event.type === 'checkout.session.completed') {
+      if (
+        event.type === 'checkout.session.completed' ||
+        event.type === 'checkout.session.async_payment_succeeded'
+      ) {
         const session = event.data.object as Stripe.Checkout.Session;
         const metadata = session.metadata || {};
         if (metadata.purpose === 'hosting_subscription') {
-          const pending = db.hostingSubscriptions.find(
+          const hostingSubscription = db.hostingSubscriptions.find(
             (entry) =>
               entry.userId === metadata.userId &&
               entry.planId === metadata.planId &&
               entry.billingCycle === metadata.billingCycle &&
-              entry.stripeCheckoutSessionId === session.id &&
-              entry.status === 'pending'
+              entry.stripeCheckoutSessionId === session.id
           );
-          if (!pending) throw new Error('Organizer checkout does not match an active pending purchase.');
-
-          let subscriptionId: string | undefined;
-          let currentPeriodEnd: string | undefined;
-          if (session.mode === 'subscription') {
-            subscriptionId =
-              typeof session.subscription === 'string'
-                ? session.subscription
-                : session.subscription?.id;
-            if (!subscriptionId) throw new Error('Organizer subscription checkout has no subscription.');
-            const stripeSubscription = await stripe.subscriptions.retrieve(subscriptionId);
-            if (!['active', 'trialing'].includes(stripeSubscription.status)) {
-              throw new Error('Organizer subscription is not active in Stripe.');
-            }
-            const periodEnd = stripeSubscription.items.data[0]?.current_period_end;
-            if (!periodEnd) throw new Error('Organizer subscription has no billing period end.');
-            currentPeriodEnd = new Date(periodEnd * 1000).toISOString();
-          } else if (session.mode !== 'payment' || session.payment_status !== 'paid') {
-            throw new Error('Organizer one-time checkout has not been paid.');
+          if (!hostingSubscription) {
+            throw new Error('Organizer checkout does not match a recorded purchase.');
           }
-
-          const customerId =
-            typeof session.customer === 'string' ? session.customer : session.customer?.id;
-          pending.status = 'active';
-          pending.stripeCustomerId = customerId;
-          pending.stripeSubscriptionId = subscriptionId;
-          pending.currentPeriodEnd = currentPeriodEnd;
-          pending.expiresAt =
-            pending.billingCycle === 'monthly'
-              ? currentPeriodEnd
-              : metadata.expiresAt || pending.expiresAt;
-          if (pending.hostingPromoCodeId) {
-            const hostingPromo = db.hostingPromoCodes?.find(
-              (promo) => promo.id === pending.hostingPromoCodeId
-            );
-            if (!hostingPromo) throw new Error('Organizer checkout promo code no longer exists.');
-            if (!hostingPromo.redeemedByUserIds.includes(pending.userId)) {
-              hostingPromo.redeemedByUserIds.push(pending.userId);
-            }
-          }
-          const discountStartedAt = new Date().toISOString();
-          for (const perkId of pending.hostPerkIds || []) {
-            const perk = db.hostPerks.find(
-              (entry) =>
-                entry.id === perkId &&
-                entry.userId === pending.userId &&
-                entry.type === 'discount' &&
-                !entry.revokedAt &&
-                !entry.startsAt
-            );
-            if (!perk) continue;
-            const expiry = new Date(discountStartedAt);
-            expiry.setUTCMonth(expiry.getUTCMonth() + perk.monthsGranted);
-            perk.startsAt = discountStartedAt;
-            perk.expiresAt = expiry.toISOString();
+          if (hostingSubscription.status !== 'cancelled' && hostingSubscription.status !== 'active') {
+            await activateHostingCheckout(stripe, session, hostingSubscription);
           }
         }
         if (metadata.purpose === 'captain_payment_method' && session.mode === 'setup') {
@@ -4777,6 +4857,19 @@ export async function createApp() {
               markTeamRosterChanged(team, nowIso);
               setTeamConfirmation(team, league);
             }
+          }
+        }
+      } else if (event.type === 'checkout.session.async_payment_failed') {
+        const session = event.data.object as Stripe.Checkout.Session;
+        if (session.metadata?.purpose === 'hosting_subscription') {
+          const pending = db.hostingSubscriptions.find(
+            (entry) =>
+              entry.stripeCheckoutSessionId === session.id &&
+              entry.status === 'pending'
+          );
+          if (pending) {
+            pending.status = 'cancelled';
+            pending.expiresAt = new Date().toISOString();
           }
         }
       } else if (event.type.startsWith('customer.subscription.')) {
@@ -6447,6 +6540,20 @@ export async function createApp() {
     if (!plan || !billingCycle || !['monthly', 'season', 'event'].includes(billingCycle)) {
       return res.status(400).json({ error: 'Choose an available organizer plan and billing cycle.' });
     }
+    const activeHostingSubscription = db.hostingSubscriptions.find((subscription) => {
+      if (subscription.userId !== identity.userId || subscription.status !== 'active') return false;
+      const expiry = subscription.expiresAt || subscription.currentPeriodEnd;
+      return !expiry || Date.parse(expiry) > Date.now();
+    });
+    if (activeHostingSubscription) {
+      const activePlanName =
+        db.hostingPlans.find((entry) => entry.id === activeHostingSubscription.planId)?.name ||
+        'hosting';
+      return res.json({
+        alreadyActive: true,
+        message: `You already have an active ${activePlanName} plan.`,
+      });
+    }
     const submittedPromoCode =
       typeof req.body?.promoCode === 'string' ? req.body.promoCode.trim().toUpperCase() : '';
     let hostingPromo: HostingPromoCode | undefined;
@@ -6522,26 +6629,15 @@ export async function createApp() {
 
     const paymentClient = requireStripe(res);
     if (!paymentClient) return;
-    if (hostingPromo) {
-      const pendingPromoCheckout = db.hostingSubscriptions.find(
+    const pendingPromoCheckout = hostingPromo
+      ? db.hostingSubscriptions.find(
         (subscription) =>
           subscription.userId === identity.userId &&
-          subscription.hostingPromoCodeId === hostingPromo?.id &&
+          subscription.hostingPromoCodeId === hostingPromo.id &&
           subscription.status === 'pending' &&
           subscription.stripeCheckoutSessionId
-      );
-      if (pendingPromoCheckout?.stripeCheckoutSessionId) {
-        const priorSession = await paymentClient.checkout.sessions.retrieve(
-          pendingPromoCheckout.stripeCheckoutSessionId
-        );
-        if (priorSession.status === 'open' && priorSession.url) {
-          return res.json({ checkoutUrl: priorSession.url });
-        }
-        if (priorSession.status === 'complete') {
-          return res.status(409).json({ error: 'Your payment is processing. Refresh the organizer portal shortly.' });
-        }
-      }
-    }
+      )
+      : undefined;
     const pending = db.hostingSubscriptions.find(
       (subscription) =>
         subscription.userId === identity.userId &&
@@ -6552,15 +6648,44 @@ export async function createApp() {
         subscription.hostingPromoCodeId === hostingPromo?.id &&
         subscription.stripeCheckoutSessionId
     );
-    if (pending?.stripeCheckoutSessionId) {
-      const priorSession = await paymentClient.checkout.sessions.retrieve(
-        pending.stripeCheckoutSessionId
-      );
+    const pendingCheckouts = [...new Set([pendingPromoCheckout, pending].filter(
+      (subscription): subscription is HostingSubscription => Boolean(subscription)
+    ))];
+    for (const pendingCheckout of pendingCheckouts) {
+      const sessionId = pendingCheckout.stripeCheckoutSessionId;
+      if (!sessionId) continue;
+      const priorSession = await paymentClient.checkout.sessions.retrieve(sessionId);
       if (priorSession.status === 'open' && priorSession.url) {
         return res.json({ checkoutUrl: priorSession.url });
       }
       if (priorSession.status === 'complete') {
-        return res.status(409).json({ error: 'Your payment is processing. Refresh the organizer portal shortly.' });
+        const resolution = await resolveCompletedHostingCheckout(
+          paymentClient,
+          priorSession,
+          pendingCheckout
+        );
+        saveDatabase(db);
+        if (resolution === 'active') {
+          const completedPlanName =
+            db.hostingPlans.find((entry) => entry.id === pendingCheckout.planId)?.name ||
+            'hosting';
+          return res.json({
+            alreadyActive: true,
+            message: `You already have an active ${completedPlanName} plan.`,
+          });
+        }
+        if (resolution === 'processing') {
+          return res.status(409).json({
+            error: 'Stripe confirms your payment is still processing. Please wait for confirmation before trying again.',
+          });
+        }
+      } else {
+        if (priorSession.status === 'open') {
+          await paymentClient.checkout.sessions.expire(priorSession.id);
+        }
+        pendingCheckout.status = 'cancelled';
+        pendingCheckout.expiresAt = new Date().toISOString();
+        saveDatabase(db);
       }
     }
 

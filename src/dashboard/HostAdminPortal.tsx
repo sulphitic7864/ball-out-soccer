@@ -35,6 +35,8 @@ interface ApiResult {
   error?: string;
   code?: string;
   checkoutUrl?: string;
+  alreadyActive?: boolean;
+  message?: string;
   db?: LeagueDatabase;
   leagueId?: string;
   leagues?: League[];
@@ -204,6 +206,16 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
   const [cityDraft, setCityDraft] = useState('');
   const [brandNameDraft, setBrandNameDraft] = useState(hostProfile?.brandName || '');
   const [logoUrlDraft, setLogoUrlDraft] = useState(hostProfile?.logoUrl || '');
+
+  useEffect(() => {
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        setBusyAction((current) => current === 'checkout' ? '' : current);
+      }
+    };
+    window.addEventListener('pageshow', handlePageShow);
+    return () => window.removeEventListener('pageshow', handlePageShow);
+  }, []);
 
   const activeSubscription = db.hostingSubscriptions.find((subscription) => {
     if (subscription.userId !== auth.userId || subscription.status !== 'active') return false;
@@ -529,6 +541,11 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
         promoCode: billingCycle === 'monthly' ? hostingPromoCode.trim() : '',
         ...(billingCycle === 'monthly' ? {} : { accessEndsAt }),
       });
+      if (result.alreadyActive) {
+        setFeedback(result.message || 'You already have an active hosting plan.');
+        setBusyAction('');
+        return;
+      }
       if (!result.checkoutUrl) throw new Error('Stripe did not return a checkout link.');
       window.location.assign(result.checkoutUrl);
     } catch (error) {
@@ -1319,11 +1336,15 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
             )}
             <button
               type="button"
-              disabled={busyAction === 'checkout' || !selectedPlan || planPrice(selectedPlan, billingCycle) === null || !hostingSafetyAcknowledged}
+              disabled={busyAction === 'checkout' || Boolean(activeSubscription) || !selectedPlan || planPrice(selectedPlan, billingCycle) === null || !hostingSafetyAcknowledged}
               onClick={() => void handleCheckout()}
               className="min-h-10 self-end rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50"
             >
-              {busyAction === 'checkout' ? 'Opening Stripe…' : `Pay ${formatPrice(selectedPlan ? planPrice(selectedPlan, billingCycle) : null)}`}
+              {busyAction === 'checkout'
+                ? 'Opening Stripe…'
+                : activeSubscription
+                  ? 'Plan already active'
+                  : `Pay ${formatPrice(selectedPlan ? planPrice(selectedPlan, billingCycle) : null)}`}
             </button>
           </div>
         </section>
