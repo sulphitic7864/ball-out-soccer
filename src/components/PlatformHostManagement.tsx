@@ -13,13 +13,13 @@ interface HostRow {
   activeSubscription?: {
     planId: HostingPlan['id'];
     billingTermMonths?: 4 | 8 | 12;
-    billingCycle: 'monthly' | 'season' | 'event';
+    billingCycle: 'monthly' | 'season' | 'promo' | 'event';
     currentPeriodEnd?: string;
     hasStripeSubscription: boolean;
   };
   planTier: string;
   stripeStatus: string;
-  paymentStatus: 'paid' | 'complimentary' | 'past_due' | 'pending' | 'cancelled' | 'unpaid';
+  paymentStatus: 'paid' | 'complimentary' | 'past_due' | 'cancelled' | 'unpaid';
   hasActiveEntitlement: boolean;
   teamCount: number;
   playerCount: number;
@@ -395,13 +395,12 @@ export const PlatformHostManagement: React.FC = () => {
                 <option value="paid">Paid subscription</option>
                 <option value="complimentary">Pass / grace access</option>
                 <option value="past_due">Past due</option>
-                <option value="pending">Pending</option>
                 <option value="cancelled">Cancelled</option>
                 <option value="unpaid">Unpaid</option>
               </select>
             </label>
           </div>
-          <div className="overflow-x-auto">
+          <div className="hidden overflow-x-auto lg:block">
             <table className="w-full min-w-[1050px] text-left text-xs">
               <thead className="text-slate-500">
                 <tr>
@@ -435,7 +434,6 @@ export const PlatformHostManagement: React.FC = () => {
                     paid: 'Paid',
                     complimentary: 'Pass / grace',
                     past_due: 'Past due',
-                    pending: 'Pending',
                     cancelled: 'Cancelled',
                     unpaid: 'Unpaid',
                   };
@@ -479,11 +477,103 @@ export const PlatformHostManagement: React.FC = () => {
                 )}
               </tbody>
             </table>
-            <p className="mt-3 text-[11px] text-slate-500">{filteredHosts.length} of {hosts.length} host accounts</p>
           </div>
+          <div className="space-y-3 lg:hidden">
+            {filteredHosts.map((host) => {
+              const tierLabel: Record<string, string> = {
+                none: 'No active plan',
+                starter: 'Starter',
+                league: 'Pro Club',
+                club: 'Enterprise',
+              };
+              const paymentLabel: Record<HostRow['paymentStatus'], string> = {
+                paid: 'Paid',
+                complimentary: 'Pass / grace',
+                past_due: 'Past due',
+                cancelled: 'Cancelled',
+                unpaid: 'Unpaid',
+              };
+              const hostStatus = host.profile?.deactivatedAt
+                ? 'Deactivation pending'
+                : host.profile?.status === 'paused'
+                  ? 'Paused'
+                  : host.profile?.setupCompletedAt
+                    ? 'Active'
+                    : 'Setup incomplete';
+              return (
+                <article key={host.userId} className="space-y-3 rounded-xl border border-white/10 bg-[#090D12] p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedUserId(host.userId)}
+                      className="min-w-0 text-left"
+                    >
+                      <span className="block break-words text-sm font-bold text-white">
+                        {host.profile?.adminName || 'Host admin not set'}
+                      </span>
+                      <span className="mt-1 block break-all text-xs text-slate-400">{host.email}</span>
+                    </button>
+                    <span className={`shrink-0 rounded-full px-2 py-1 text-[10px] font-bold ${
+                      host.hasActiveEntitlement ? 'bg-emerald-400/10 text-emerald-200' : 'bg-amber-400/10 text-amber-200'
+                    }`}>
+                      {paymentLabel[host.paymentStatus]}
+                    </span>
+                  </div>
+                  <dl className="grid grid-cols-2 gap-2 text-xs">
+                    <div className="rounded-lg border border-white/5 bg-[#111821] p-2.5">
+                      <dt className="text-slate-500">League</dt>
+                      <dd className="mt-1 break-words font-semibold text-slate-200">{host.profile?.leagueName || '—'}</dd>
+                    </div>
+                    <div className="rounded-lg border border-white/5 bg-[#111821] p-2.5">
+                      <dt className="text-slate-500">Tier</dt>
+                      <dd className="mt-1 font-semibold text-slate-200">{tierLabel[host.planTier] || host.planTier}</dd>
+                    </div>
+                    <div className="rounded-lg border border-white/5 bg-[#111821] p-2.5">
+                      <dt className="text-slate-500">Organization</dt>
+                      <dd className="mt-1 capitalize font-semibold text-slate-200">{host.profile?.organizationType || '—'}</dd>
+                    </div>
+                    <div className="rounded-lg border border-white/5 bg-[#111821] p-2.5">
+                      <dt className="text-slate-500">Status</dt>
+                      <dd className={`mt-1 font-semibold ${
+                        hostStatus === 'Paused' || hostStatus === 'Deactivation pending'
+                          ? 'text-rose-200'
+                          : hostStatus === 'Active'
+                            ? 'text-emerald-200'
+                            : 'text-amber-200'
+                      }`}>{hostStatus}</dd>
+                    </div>
+                  </dl>
+                  <div className="flex flex-wrap gap-2 border-t border-white/10 pt-3">
+                    <button
+                      type="button"
+                      disabled={busy !== ''}
+                      onClick={() => setPendingAction({ kind: 'grant', host, months: 1 })}
+                      className="min-h-9 flex-1 rounded-lg border border-emerald-400/30 px-3 text-xs font-semibold text-emerald-200 disabled:opacity-50"
+                    >
+                      {busy === `${host.userId}:tier-pass:1` ? 'Granting…' : 'Grant 1 month'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy !== ''}
+                      onClick={() => setPendingAction({ kind: 'grant', host, months: 4 })}
+                      className="min-h-9 flex-1 rounded-lg border border-emerald-400/30 px-3 text-xs font-semibold text-emerald-200 disabled:opacity-50"
+                    >
+                      {busy === `${host.userId}:tier-pass:4` ? 'Granting…' : 'Grant 4 months'}
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+            {filteredHosts.length === 0 && (
+              <p className="rounded-xl border border-dashed border-white/15 p-6 text-center text-sm text-slate-400">
+                No host accounts match these filters.
+              </p>
+            )}
+          </div>
+          <p className="mt-3 text-[11px] text-slate-500">{filteredHosts.length} of {hosts.length} host accounts</p>
         </section>
         <div className="grid gap-5 xl:grid-cols-[minmax(260px,0.8fr)_minmax(0,2fr)]">
-          <nav aria-label="Host accounts" className="space-y-2">
+          <nav aria-label="Host accounts" className="hidden space-y-2 xl:block">
             {filteredHosts.map((host) => (
               <button
                 key={host.userId}
@@ -616,7 +706,7 @@ export const PlatformHostManagement: React.FC = () => {
                   </form>
                 ) : (
                   <p className="rounded-lg border border-white/5 bg-[#090D12] p-3 text-sm text-slate-400">
-                    No active recurring Stripe subscription is available to replace. Complimentary passes and one-time event plans cannot be changed here.
+                    No active recurring Stripe subscription is available to replace. Complimentary passes and one-time season or promo access cannot be changed here.
                   </p>
                 )}
               </section>

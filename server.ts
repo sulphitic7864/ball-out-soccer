@@ -24,7 +24,6 @@ import type {
   HostingSubscription,
   HostingAddon,
   HostingPromoCode,
-  HostingConversionEvent,
   Match,
   MatchEvent,
   MatchScoreProposal,
@@ -349,7 +348,7 @@ function createEmptyDatabase(): LeagueDatabase {
     pressConferences,
     matchReactions,
     teamAchievements,
-    schemaVersion: 5,
+    schemaVersion: 6,
     communityRetentionDays: 0,
     communityPostingMode: 'everyone',
   };
@@ -421,6 +420,12 @@ function normalizeLeagueDatabase(state: LeagueDatabase): LeagueDatabase {
               plan.perSeasonPriceCad === undefined ? defaults.perSeasonPriceCad : plan.perSeasonPriceCad,
             perEventPriceCad:
               plan.perEventPriceCad === undefined ? defaults.perEventPriceCad : plan.perEventPriceCad,
+            promoPriceCad:
+              plan.promoPriceCad === undefined ? defaults.promoPriceCad : plan.promoPriceCad,
+            promoTargetPlanId:
+              plan.promoTargetPlanId === undefined ? defaults.promoTargetPlanId : plan.promoTargetPlanId,
+            promoTermMonths:
+              plan.promoTermMonths === undefined ? defaults.promoTermMonths : plan.promoTermMonths,
             featureIds: Array.isArray(plan.featureIds) ? plan.featureIds : defaults.featureIds,
             maxEvents: plan.maxEvents ?? defaults.maxEvents,
             maxTeams: plan.maxTeams ?? defaults.maxTeams,
@@ -430,9 +435,12 @@ function normalizeLeagueDatabase(state: LeagueDatabase): LeagueDatabase {
             annualPerk: plan.annualPerk ?? defaults.annualPerk,
           };
         });
-  if (!Array.isArray(state.hostingFeatures) || state.hostingFeatures.length === 0) {
-    state.hostingFeatures = createDefaultHostingFeatures();
-  }
+  const savedFeatures = Array.isArray(state.hostingFeatures) ? state.hostingFeatures : [];
+  const savedFeatureIds = new Set(savedFeatures.map((feature) => feature.id));
+  state.hostingFeatures = [
+    ...savedFeatures,
+    ...createDefaultHostingFeatures().filter((feature) => !savedFeatureIds.has(feature.id)),
+  ];
   const savedWhatAreWeCopy = state.brand.whatAreWeCopy || {};
   state.brand.whatAreWeCopy = Object.fromEntries(
     Object.entries(DEFAULT_WHAT_ARE_WE_COPY).map(([key, fallback]) => [
@@ -976,7 +984,9 @@ function scopeLeagueDatabase(
     matchReactions: (source.matchReactions || []).filter((entry) => matchIds.has(entry.matchId)),
     teamAchievements: (source.teamAchievements || []).filter((entry) => visibleLeagueIds.has(entry.leagueId)),
     hostingSubscriptions: source.hostingSubscriptions.filter(
-      (subscription) => subscription.userId === identity?.userId
+      (subscription) =>
+        subscription.userId === identity?.userId &&
+        (subscription.status === 'active' || subscription.status === 'past_due')
     ),
     hostProfiles: source.hostProfiles.filter((profile) => profile.userId === identity?.userId),
     hostPerks: source.hostPerks.filter((perk) => perk.userId === identity?.userId),
@@ -3704,7 +3714,6 @@ export async function createApp() {
         const path = apiRequestPath(req);
         const isHostingCheckout = path === '/api/hosting/checkout' && req.method === 'POST';
         const isHostingStatus = path === '/api/hosting/status' && req.method === 'GET';
-        const isHostingAnalytics = path === '/api/hosting/analytics' && req.method === 'POST';
         const isHostSetup = isHostSetupRoute(req);
         if ((isHostingCheckout || isHostingStatus) && identity?.role !== 'host-admin') {
           await finishTransaction(false);
@@ -3717,7 +3726,6 @@ export async function createApp() {
           if (
             isHostingCheckout ||
             isHostingStatus ||
-            isHostingAnalytics ||
             isHostSetup ||
             path === '/api/state' ||
             path === '/api/private-leagues/invite-access'
@@ -6306,6 +6314,7 @@ export async function createApp() {
         plan.monthlyPriceCad,
         plan.perSeasonPriceCad,
         plan.perEventPriceCad,
+        plan.promoPriceCad === undefined ? null : plan.promoPriceCad,
       ];
       if (
         prices.some(
@@ -6316,6 +6325,19 @@ export async function createApp() {
       ) {
         return res.status(400).json({ error: 'Plan prices must be between $0 and $100,000 CAD, or unset.' });
       }
+      if (
+        plan.promoTargetPlanId !== undefined &&
+        plan.promoTargetPlanId !== null &&
+        !['starter', 'league', 'club'].includes(String(plan.promoTargetPlanId))
+      ) {
+        return res.status(400).json({ error: 'Choose a valid plan for the promo unlock.' });
+      }
+      if (
+        plan.promoTermMonths !== undefined &&
+        ![4, 8, 12].includes(Number(plan.promoTermMonths))
+      ) {
+        return res.status(400).json({ error: 'Promo access terms must be 4, 8, or 12 months.' });
+      }
 
       normalizedPlans.push({
         id: plan.id,
@@ -6324,6 +6346,9 @@ export async function createApp() {
         monthlyPriceCad: plan.monthlyPriceCad,
         perSeasonPriceCad: plan.perSeasonPriceCad,
         perEventPriceCad: plan.perEventPriceCad,
+        promoPriceCad: plan.promoPriceCad === undefined ? null : plan.promoPriceCad,
+        promoTargetPlanId: plan.promoTargetPlanId || null,
+        promoTermMonths: plan.promoTermMonths === undefined ? 4 : Number(plan.promoTermMonths) as 4 | 8 | 12,
         features: plan.features.map((feature: string) => feature.trim()),
         featureIds: Array.isArray(plan.featureIds)
           ? plan.featureIds.filter((id: unknown) => typeof id === 'string')
@@ -6339,6 +6364,19 @@ export async function createApp() {
     }
     if (expectedIds.size > 0) {
       return res.status(400).json({ error: 'Submit each organizer plan exactly once.' });
+    }
+    for (const plan of normalizedPlans) {
+      if (plan.promoPriceCad === null || plan.promoPriceCad === undefined) continue;
+      const targetPlan = normalizedPlans.find((candidate) => candidate.id === plan.promoTargetPlanId);
+      if (
+        plan.promoPriceCad <= 0 ||
+        !targetPlan ||
+        targetPlan.id === plan.id
+      ) {
+        return res.status(400).json({
+          error: `Configure a positive promo price and a different unlock plan for ${plan.name}.`,
+        });
+      }
     }
 
     if (features !== undefined) {
@@ -6409,8 +6447,17 @@ export async function createApp() {
       }
       db.hostingAddons = normalizedAddons;
     }
+    if (features !== undefined) {
+      for (const plan of normalizedPlans) {
+        const selectedFeatures = (db.hostingFeatures || []).filter((feature) =>
+          feature.planIds.includes(plan.id)
+        );
+        plan.featureIds = selectedFeatures.map((feature) => feature.id);
+        plan.features = selectedFeatures.map((feature) => feature.title);
+      }
+    }
     db.hostingPlans = normalizedPlans;
-    db.schemaVersion = Math.max(db.schemaVersion || 0, 5);
+    db.schemaVersion = Math.max(db.schemaVersion || 0, 6);
     saveDatabase(db);
     res.json(db);
   });
@@ -6490,35 +6537,6 @@ export async function createApp() {
     return res.json(db);
   });
 
-  app.post('/api/hosting/analytics', async (req, res) => {
-    const identity = await optionalIdentity(req);
-    const hostIdentity = identity?.role === 'host-admin' ? identity : undefined;
-    const { type, planId, billingCycle, anonymousId } = req.body || {};
-    if (
-      !['plan_selected', 'billing_cycle_changed'].includes(type) ||
-      !['starter', 'league', 'club'].includes(planId) ||
-      (billingCycle !== undefined && !['monthly', 'season', 'event'].includes(billingCycle)) ||
-      (!hostIdentity && (typeof anonymousId !== 'string' || !/^[a-f0-9-]{16,64}$/i.test(anonymousId)))
-    ) {
-      return res.status(400).json({ error: 'Invalid organizer plan activity.' });
-    }
-    db.hostingConversionEvents = db.hostingConversionEvents || [];
-    const event: HostingConversionEvent = {
-      id: uid('hosting_analytics'),
-      type,
-      ...(hostIdentity ? { userId: hostIdentity.userId } : { anonymousId }),
-      planId,
-      billingCycle,
-      createdAt: new Date().toISOString(),
-    };
-    db.hostingConversionEvents.push(event);
-    if (db.hostingConversionEvents.length > 5000) {
-      db.hostingConversionEvents.splice(0, db.hostingConversionEvents.length - 5000);
-    }
-    saveDatabase(db);
-    return res.json({ recorded: true });
-  });
-
   app.post('/api/hosting/checkout', async (req, res) => {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
@@ -6537,9 +6555,21 @@ export async function createApp() {
       (entry) => entry.id === req.body?.planId && entry.active
     );
     const billingCycle = req.body?.billingCycle as HostingSubscription['billingCycle'] | undefined;
-    if (!plan || !billingCycle || !['monthly', 'season', 'event'].includes(billingCycle)) {
+    if (!plan || !billingCycle || !['monthly', 'season', 'promo'].includes(billingCycle)) {
       return res.status(400).json({ error: 'Choose an available organizer plan and billing cycle.' });
     }
+    const promoTargetPlan =
+      billingCycle === 'promo' && plan.promoTargetPlanId
+        ? db.hostingPlans.find(
+            (entry) => entry.id === plan.promoTargetPlanId && entry.active && entry.id !== plan.id
+          )
+        : undefined;
+    if (billingCycle === 'promo' && (!promoTargetPlan || !plan.promoPriceCad)) {
+      return res.status(409).json({
+        error: 'This plan does not have an active Super Admin promo unlock configured.',
+      });
+    }
+    const accessPlan = promoTargetPlan || plan;
     const activeHostingSubscription = db.hostingSubscriptions.find((subscription) => {
       if (subscription.userId !== identity.userId || subscription.status !== 'active') return false;
       const expiry = subscription.expiresAt || subscription.currentPeriodEnd;
@@ -6587,13 +6617,30 @@ export async function createApp() {
         ? plan.monthlyPriceCad
         : billingCycle === 'season'
           ? plan.perSeasonPriceCad
-          : plan.perEventPriceCad;
+          : plan.promoPriceCad;
     if (price === null || price === undefined || !Number.isFinite(price) || price <= 0) {
       return res.status(409).json({ error: 'The platform owner has not configured a payable price for this option.' });
     }
 
     let expiresAt: string | undefined;
-    if (billingCycle !== 'monthly') {
+    if (billingCycle === 'promo') {
+      const promoTermMonths = plan.promoTermMonths || 4;
+      if (![4, 8, 12].includes(promoTermMonths)) {
+        return res.status(409).json({ error: 'The configured promo access term is invalid.' });
+      }
+      const promoEnd = new Date();
+      const dayOfMonth = promoEnd.getUTCDate();
+      promoEnd.setUTCDate(1);
+      promoEnd.setUTCMonth(promoEnd.getUTCMonth() + promoTermMonths);
+      const lastDayOfMonth = new Date(Date.UTC(
+        promoEnd.getUTCFullYear(),
+        promoEnd.getUTCMonth() + 1,
+        0
+      )).getUTCDate();
+      promoEnd.setUTCDate(Math.min(dayOfMonth, lastDayOfMonth));
+      promoEnd.setUTCHours(23, 59, 59, 999);
+      expiresAt = promoEnd.toISOString();
+    } else if (billingCycle === 'season') {
       const endDate = req.body?.accessEndsAt;
       const currentDate = new Date();
       const targetMonth = new Date(Date.UTC(
@@ -6622,41 +6669,36 @@ export async function createApp() {
         Date.parse(`${endDate}T23:59:59Z`) <= Date.now() ||
         Date.parse(`${endDate}T23:59:59Z`) > maxAccessEnd
       ) {
-        return res.status(400).json({ error: 'Choose an access end date within the next four months for season or event billing.' });
+        return res.status(400).json({ error: 'Choose an access end date within the next four months for season billing.' });
       }
       expiresAt = new Date(`${endDate}T23:59:59Z`).toISOString();
     }
 
     const paymentClient = requireStripe(res);
     if (!paymentClient) return;
-    const pendingPromoCheckout = hostingPromo
-      ? db.hostingSubscriptions.find(
-        (subscription) =>
-          subscription.userId === identity.userId &&
-          subscription.hostingPromoCodeId === hostingPromo.id &&
-          subscription.status === 'pending' &&
-          subscription.stripeCheckoutSessionId
-      )
-      : undefined;
-    const pending = db.hostingSubscriptions.find(
+    const pendingCheckouts = db.hostingSubscriptions.filter(
       (subscription) =>
         subscription.userId === identity.userId &&
-        subscription.planId === plan.id &&
-        subscription.billingCycle === billingCycle &&
         subscription.status === 'pending' &&
-        subscription.expiresAt === expiresAt &&
-        subscription.hostingPromoCodeId === hostingPromo?.id &&
         subscription.stripeCheckoutSessionId
     );
-    const pendingCheckouts = [...new Set([pendingPromoCheckout, pending].filter(
-      (subscription): subscription is HostingSubscription => Boolean(subscription)
-    ))];
     for (const pendingCheckout of pendingCheckouts) {
       const sessionId = pendingCheckout.stripeCheckoutSessionId;
       if (!sessionId) continue;
       const priorSession = await paymentClient.checkout.sessions.retrieve(sessionId);
       if (priorSession.status === 'open' && priorSession.url) {
-        return res.json({ checkoutUrl: priorSession.url });
+        const sameOffer =
+          pendingCheckout.planId === accessPlan.id &&
+          pendingCheckout.billingCycle === billingCycle &&
+          (billingCycle !== 'promo' || pendingCheckout.promoSourcePlanId === plan.id) &&
+          pendingCheckout.expiresAt === expiresAt &&
+          pendingCheckout.hostingPromoCodeId === hostingPromo?.id;
+        if (sameOffer) return res.json({ checkoutUrl: priorSession.url });
+        await paymentClient.checkout.sessions.expire(priorSession.id);
+        pendingCheckout.status = 'cancelled';
+        pendingCheckout.expiresAt = new Date().toISOString();
+        saveDatabase(db);
+        continue;
       }
       if (priorSession.status === 'complete') {
         const resolution = await resolveCompletedHostingCheckout(
@@ -6680,9 +6722,6 @@ export async function createApp() {
           });
         }
       } else {
-        if (priorSession.status === 'open') {
-          await paymentClient.checkout.sessions.expire(priorSession.id);
-        }
         pendingCheckout.status = 'cancelled';
         pendingCheckout.expiresAt = new Date().toISOString();
         saveDatabase(db);
@@ -6727,8 +6766,10 @@ export async function createApp() {
       const metadata = {
         purpose: 'hosting_subscription',
         userId: identity.userId,
-        planId: plan.id,
+        planId: accessPlan.id,
+        purchasePlanId: plan.id,
         billingCycle,
+        promoTermMonths: billingCycle === 'promo' ? String(plan.promoTermMonths || 4) : '',
         expiresAt: expiresAt || '',
         hostingPromoCodeId: hostingPromo?.id || '',
       };
@@ -6741,7 +6782,11 @@ export async function createApp() {
             price_data: {
               currency: 'cad',
               unit_amount: Math.round(price * 100),
-              product_data: { name: `${plan.name} organizer hosting (${billingCycle})` },
+              product_data: {
+                name: billingCycle === 'promo'
+                  ? `${plan.name} promo unlock: ${accessPlan.name} (${plan.promoTermMonths || 4} months)`
+                  : `${plan.name} organizer hosting (${billingCycle})`,
+              },
               ...(billingCycle === 'monthly' ? { recurring: { interval: 'month' as const } } : {}),
             },
           },
@@ -6759,15 +6804,18 @@ export async function createApp() {
         (subscription) =>
           !(
             subscription.userId === identity.userId &&
-            subscription.planId === plan.id &&
+            subscription.planId === accessPlan.id &&
             subscription.billingCycle === billingCycle &&
+            (billingCycle !== 'promo' || subscription.promoSourcePlanId === plan.id) &&
             subscription.status === 'pending'
           )
       );
       db.hostingSubscriptions.push({
         userId: identity.userId,
-        planId: plan.id,
+        planId: accessPlan.id,
         billingCycle,
+        ...(billingCycle === 'promo' ? { billingTermMonths: plan.promoTermMonths || 4 } : {}),
+        ...(billingCycle === 'promo' ? { promoSourcePlanId: plan.id } : {}),
         status: 'pending',
         stripeCheckoutSessionId: checkout.id,
         expiresAt,
@@ -6775,19 +6823,6 @@ export async function createApp() {
         hostingPromoCodeId: hostingPromo?.id,
       });
       if (hostProfile) hostProfile.hostingSafetyAcknowledgedAt = new Date().toISOString();
-      db.hostingConversionEvents = db.hostingConversionEvents || [];
-      const conversionEvent: HostingConversionEvent = {
-        id: uid('hosting_analytics'),
-        type: 'checkout_started',
-        userId: identity.userId,
-        planId: plan.id,
-        billingCycle,
-        createdAt: new Date().toISOString(),
-      };
-      db.hostingConversionEvents.push(conversionEvent);
-      if (db.hostingConversionEvents.length > 5000) {
-        db.hostingConversionEvents.splice(0, db.hostingConversionEvents.length - 5000);
-      }
       saveDatabase(db);
       return res.json({ checkoutUrl: checkout.url });
     } catch (error) {
@@ -6849,7 +6884,11 @@ export async function createApp() {
     }
     res.json({
       hasActiveEntitlement: hasActiveHostingEntitlement(identity.userId),
-      subscriptions: db.hostingSubscriptions.filter((entry) => entry.userId === identity.userId),
+      subscriptions: db.hostingSubscriptions.filter(
+        (entry) =>
+          entry.userId === identity.userId &&
+          (entry.status === 'active' || entry.status === 'past_due')
+      ),
     });
   });
 
@@ -7052,16 +7091,19 @@ export async function createApp() {
         const hasGracePeriod = Boolean(
           profile?.gracePeriodEndsAt && Date.parse(profile.gracePeriodEndsAt) > Date.now()
         );
-        const latestSubscription = subscriptions[0];
+        const latestVisibleSubscription = subscriptions.find((subscription) => {
+          if (subscription.status === 'pending') return false;
+          if (subscription.status !== 'active') return true;
+          const expiry = subscription.expiresAt || subscription.currentPeriodEnd;
+          return !expiry || Date.parse(expiry) > Date.now();
+        });
         const paymentStatus = activeSubscription
           ? 'paid'
           : hasActivePass || hasGracePeriod
             ? 'complimentary'
-            : latestSubscription?.status === 'past_due'
+            : latestVisibleSubscription?.status === 'past_due'
               ? 'past_due'
-              : latestSubscription?.status === 'pending'
-                ? 'pending'
-                : latestSubscription?.status === 'cancelled'
+              : latestVisibleSubscription?.status === 'cancelled'
                   ? 'cancelled'
                   : 'unpaid';
         const leagues = db.leagues.filter((league) => league.ownerUserId === userId);
@@ -7098,7 +7140,7 @@ export async function createApp() {
             .slice(-25)
             .reverse(),
           planTier: activeSubscription?.planId || (hasActivePass || hasGracePeriod ? hostingPlanForUser(userId) : 'none'),
-          stripeStatus: latestSubscription?.status || 'not connected',
+          stripeStatus: activeSubscription?.status || latestVisibleSubscription?.status || 'not connected',
           paymentStatus,
           hasActiveEntitlement: hasActiveHostingEntitlement(userId),
           teamCount: db.teams.filter((team) => leagueIds.has(team.leagueId)).length,

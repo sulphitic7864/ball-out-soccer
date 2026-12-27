@@ -68,11 +68,19 @@ function databaseFromResult(result: ApiResult): LeagueDatabase | undefined {
   return undefined;
 }
 
-function planPrice(plan: HostingPlan, cycle: 'monthly' | 'season' | 'event'): number | null {
+function planPrice(plan: HostingPlan, cycle: 'monthly' | 'season' | 'promo'): number | null {
   const defaultPlan = DEFAULT_HOSTING_PLANS.find((entry) => entry.id === plan.id);
-  if (cycle === 'monthly') return plan.monthlyPriceCad ?? defaultPlan?.monthlyPriceCad ?? null;
-  if (cycle === 'season') return plan.perSeasonPriceCad ?? defaultPlan?.perSeasonPriceCad ?? null;
-  return plan.perEventPriceCad ?? defaultPlan?.perEventPriceCad ?? null;
+  if (cycle === 'monthly') {
+    return plan.monthlyPriceCad === undefined
+      ? defaultPlan?.monthlyPriceCad ?? null
+      : plan.monthlyPriceCad;
+  }
+  if (cycle === 'season') {
+    return plan.perSeasonPriceCad === undefined
+      ? defaultPlan?.perSeasonPriceCad ?? null
+      : plan.perSeasonPriceCad;
+  }
+  return plan.promoPriceCad ?? null;
 }
 
 function dateInputMonthsFromNow(months: number): string {
@@ -137,7 +145,7 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
   const [selectedPlanId, setSelectedPlanId] = useState<HostingPlan['id']>(
     db.hostingPlans.find((plan) => plan.active)?.id || 'starter'
   );
-  const [billingCycle, setBillingCycle] = useState<'monthly' | 'season' | 'event'>('monthly');
+  const [billingCycle, setBillingCycle] = useState<'monthly' | 'season' | 'promo'>('monthly');
   const [hostingPromoCode, setHostingPromoCode] = useState('');
   const [hostingSafetyAcknowledged, setHostingSafetyAcknowledged] = useState(false);
   const [hostingSafetyDeclined, setHostingSafetyDeclined] = useState(false);
@@ -283,23 +291,17 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
     [db.matches, db.teams, selectedLeagueId]
   );
   const selectedPlan = db.hostingPlans.find((plan) => plan.id === selectedPlanId && plan.active);
+  const promoTargetPlan = selectedPlan?.promoTargetPlanId
+    ? db.hostingPlans.find(
+        (plan) => plan.id === selectedPlan.promoTargetPlanId && plan.active && plan.id !== selectedPlan.id
+      )
+    : undefined;
+  const promoOfferAvailable = Boolean(selectedPlan?.promoPriceCad && promoTargetPlan);
   const capacityRows = [
     { label: 'Active events', count: activeHostedLeagues.length, limit: planTierDetails.maxEvents },
     { label: 'Teams', count: activeHostedTeams.length, limit: planTierDetails.maxTeams },
     { label: 'Registered players', count: activeHostedPlayers.length, limit: planTierDetails.maxPlayers },
   ];
-  const trackPlanActivity = async (
-    type: 'plan_selected' | 'billing_cycle_changed',
-    planId: HostingPlan['id'],
-    cycle: 'monthly' | 'season' | 'event'
-  ) => {
-    try {
-      await makeRequest('/api/hosting/analytics', { type, planId, billingCycle: cycle });
-    } catch (error) {
-      console.warn('Could not record hosting plan activity.', error);
-    }
-  };
-
   useEffect(() => {
     if (!hostedLeagues.some((league) => league.id === selectedLeagueId)) {
       setSelectedLeagueId(hostedLeagues[0]?.id || '');
@@ -527,6 +529,10 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
       setFeedback('No active hosting plan is available. Contact the platform owner.');
       return;
     }
+    if (billingCycle === 'promo' && !promoOfferAvailable) {
+      setFeedback('This plan does not have an active Super Admin promo unlock configured.');
+      return;
+    }
     if (planPrice(selectedPlan, billingCycle) === null) {
       setFeedback('The platform owner has not configured a price for this billing option yet.');
       return;
@@ -539,7 +545,7 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
         billingCycle,
         safetyAcknowledged: hostingSafetyAcknowledged,
         promoCode: billingCycle === 'monthly' ? hostingPromoCode.trim() : '',
-        ...(billingCycle === 'monthly' ? {} : { accessEndsAt }),
+        ...(billingCycle === 'season' ? { accessEndsAt } : {}),
       });
       if (result.alreadyActive) {
         setFeedback(result.message || 'You already have an active hosting plan.');
@@ -892,7 +898,7 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
         </div>
       </section>
 
-      {setupComplete && (
+      {setupComplete && hostingFeatureEnabled('overview') && (
         <section className="rounded-2xl border border-white/10 bg-[#111821] p-5">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="font-display text-xl font-bold text-white">{activePlan?.name || planTierDetails.displayName} capacity</h2>
@@ -937,9 +943,11 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
               </strong>
               {activeSubscription && (
                 <p className="mt-1 text-xs text-slate-400">
-                  {activeSubscription.billingTermMonths
-                    ? `Renews every ${activeSubscription.billingTermMonths} months`
-                    : `${activeSubscription.billingCycle} billing`}
+                  {activeSubscription.billingCycle === 'promo'
+                    ? `Promo access · ${activeSubscription.billingTermMonths || 4} months`
+                    : activeSubscription.billingTermMonths
+                      ? `Renews every ${activeSubscription.billingTermMonths} months`
+                      : `${activeSubscription.billingCycle === 'event' ? 'Legacy event' : activeSubscription.billingCycle} billing`}
                 </p>
               )}
             </div>
@@ -1270,10 +1278,10 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
               </p>
             )}
             <p className="mt-2 text-xs text-slate-400">
-              Super-Admin may grant 1- or 4-month complimentary passes or monthly percentage discounts for a set number of months. Promo codes apply to monthly subscriptions only and cannot stack with an existing host discount.
+              Super-Admin may grant complimentary passes, monthly discounts, or configure a one-time promo that unlocks a selected plan. Discount codes apply to monthly subscriptions only.
             </p>
           </div>
-          <div className="mt-5 grid gap-4 md:grid-cols-[1fr_1fr_1fr_1fr_auto]">
+          <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
             <label className="text-xs text-slate-400">
               Plan
               <select
@@ -1281,7 +1289,18 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                 onChange={(event) => {
                   const planId = event.target.value as HostingPlan['id'];
                   setSelectedPlanId(planId);
-                  void trackPlanActivity('plan_selected', planId, billingCycle);
+                  const nextPlan = db.hostingPlans.find((plan) => plan.id === planId);
+                  const nextPromoTarget = nextPlan?.promoTargetPlanId
+                    ? db.hostingPlans.find(
+                        (plan) => plan.id === nextPlan.promoTargetPlanId && plan.active && plan.id !== nextPlan.id
+                      )
+                    : undefined;
+                  if (
+                    billingCycle === 'promo' &&
+                    (!nextPlan?.promoPriceCad || !nextPromoTarget)
+                  ) {
+                    setBillingCycle('monthly');
+                  }
                 }}
                 className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white"
               >
@@ -1299,16 +1318,17 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                 onChange={(event) => {
                   const cycle = event.target.value as typeof billingCycle;
                   setBillingCycle(cycle);
-                  if (selectedPlan) void trackPlanActivity('billing_cycle_changed', selectedPlan.id, cycle);
                 }}
                 className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white"
               >
                 <option value="monthly">Monthly</option>
                 <option value="season">Per season (up to 4 months)</option>
-                <option value="event">Per event (up to 4 months)</option>
+                {promoOfferAvailable && (
+                  <option value="promo">Promo unlock</option>
+                )}
               </select>
             </label>
-            {billingCycle !== 'monthly' && (
+            {billingCycle === 'season' && (
               <label className="text-xs text-slate-400">
                 Access ends
                 <input
@@ -1334,11 +1354,16 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                 />
               </label>
             )}
+            {billingCycle === 'promo' && selectedPlan?.promoTargetPlanId && (
+              <p className="self-end rounded-lg border border-violet-300/20 bg-violet-300/5 px-3 py-2 text-xs text-violet-100 sm:col-span-2 xl:col-span-1">
+                Unlocks {promoTargetPlan?.name || 'the configured plan'} for {selectedPlan.promoTermMonths || 4} months.
+              </p>
+            )}
             <button
               type="button"
-              disabled={busyAction === 'checkout' || Boolean(activeSubscription) || !selectedPlan || planPrice(selectedPlan, billingCycle) === null || !hostingSafetyAcknowledged}
+              disabled={busyAction === 'checkout' || Boolean(activeSubscription) || !selectedPlan || planPrice(selectedPlan, billingCycle) === null || (billingCycle === 'promo' && !promoOfferAvailable) || !hostingSafetyAcknowledged}
               onClick={() => void handleCheckout()}
-              className="min-h-10 self-end rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50"
+              className="min-h-10 self-end rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50 sm:col-span-2 xl:col-span-1"
             >
               {busyAction === 'checkout'
                 ? 'Opening Stripe…'

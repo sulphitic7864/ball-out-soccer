@@ -53,6 +53,27 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
     setAddonDrafts(db.hostingAddons?.length ? db.hostingAddons : DEFAULT_HOSTING_ADDONS);
   }, [db.hostingAddons, hostingFeaturesDraft]);
 
+  const updateFeatureDraft = (
+    featureId: string,
+    update: (feature: HostingFeature) => HostingFeature
+  ) => {
+    setFeatureDrafts((current) =>
+      current.map((feature) => feature.id === featureId ? update(feature) : feature)
+    );
+  };
+  const toggleFeaturePlan = (
+    featureId: string,
+    planId: HostingPlan['id'],
+    included: boolean
+  ) => {
+    updateFeatureDraft(featureId, (feature) => ({
+      ...feature,
+      planIds: included
+        ? Array.from(new Set([...feature.planIds, planId]))
+        : feature.planIds.filter((id) => id !== planId),
+    }));
+  };
+
   const saveCatalog = async () => {
     setSavingCatalog(true);
     setStatusMsg('');
@@ -197,11 +218,10 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                     className="mt-1 w-full resize-y rounded-lg border border-white/10 bg-[#111821] px-3 py-2 text-sm text-white"
                   />
                 </label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 gap-2">
                   {([
                     ['monthlyPriceCad', 'Monthly'],
                     ['perSeasonPriceCad', 'Per season'],
-                    ['perEventPriceCad', 'Per event'],
                   ] as const).map(([field, label]) => (
                     <label key={field} className="text-xs text-slate-400">
                       {label} CAD
@@ -220,6 +240,73 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                     </label>
                   ))}
                 </div>
+                <section className="space-y-3 rounded-lg border border-violet-300/15 bg-violet-300/5 p-3">
+                  <div>
+                    <h4 className="text-xs font-bold text-violet-100">Promo unlock</h4>
+                    <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+                      A successful one-time payment for this offer grants a different active plan for the selected term.
+                    </p>
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <label className="text-xs text-slate-400">
+                      Promo price CAD
+                      <input
+                        type="number"
+                        min="0.01"
+                        max="100000"
+                        step="0.01"
+                        value={plan.promoPriceCad ?? ''}
+                        onChange={(event) => {
+                          const raw = event.target.value;
+                          updateHostingPlan(plan.id, {
+                            promoPriceCad: raw === '' ? null : Number(raw),
+                          });
+                        }}
+                        className="mt-1 w-full rounded-lg border border-white/10 bg-[#111821] px-2 py-2 text-sm text-white"
+                      />
+                    </label>
+                    <label className="text-xs text-slate-400">
+                      Unlock plan
+                      <select
+                        value={plan.promoTargetPlanId || ''}
+                        onChange={(event) =>
+                          updateHostingPlan(plan.id, {
+                            promoTargetPlanId: event.target.value
+                              ? event.target.value as HostingPlan['id']
+                              : null,
+                          })
+                        }
+                        className="mt-1 w-full rounded-lg border border-white/10 bg-[#111821] px-2 py-2 text-sm text-white"
+                      >
+                        <option value="">Not configured</option>
+                        {hostingPlansDraft
+                          .filter((target) =>
+                            target.id !== plan.id &&
+                            (target.active || target.id === plan.promoTargetPlanId)
+                          )
+                          .map((target) => (
+                            <option key={target.id} value={target.id}>{target.name}</option>
+                          ))}
+                      </select>
+                    </label>
+                    <label className="text-xs text-slate-400 sm:col-span-2">
+                      Access term
+                      <select
+                        value={plan.promoTermMonths || 4}
+                        onChange={(event) =>
+                          updateHostingPlan(plan.id, {
+                            promoTermMonths: Number(event.target.value) as 4 | 8 | 12,
+                          })
+                        }
+                        className="mt-1 w-full rounded-lg border border-white/10 bg-[#111821] px-2 py-2 text-sm text-white sm:max-w-44"
+                      >
+                        <option value={4}>4 months</option>
+                        <option value={8}>8 months</option>
+                        <option value={12}>1 year</option>
+                      </select>
+                    </label>
+                  </div>
+                </section>
                 <div className="grid grid-cols-2 gap-2">
                   {([
                     ['maxEvents', 'Active events'],
@@ -262,24 +349,12 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                     className="mt-1 w-full rounded-lg border border-white/10 bg-[#111821] px-3 py-2 text-sm text-white"
                   />
                 </label>
-                <label className="block text-xs text-slate-400">
-                  Features (one per line)
-                  <textarea
-                    value={plan.features.join('\n')}
-                    onChange={(event) =>
-                      updateHostingPlan(plan.id, {
-                        features: event.target.value.split('\n').map((feature) => feature.trim()).filter(Boolean),
-                      })
-                    }
-                    rows={4}
-                    className="mt-1 w-full resize-y rounded-lg border border-white/10 bg-[#111821] px-3 py-2 text-sm text-white"
-                  />
-                </label>
               </article>
             ))}
           </div>
           {featureDrafts.length > 0 && (
-            <div className="overflow-x-auto rounded-xl border border-white/10">
+            <>
+            <div className="hidden overflow-x-auto rounded-xl border border-white/10 md:block">
               <table className="w-full min-w-[700px] text-left text-sm">
                 <thead className="bg-[#090D12] text-slate-300">
                   <tr>
@@ -298,11 +373,10 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                           maxLength={120}
                           aria-label={`${feature.id} feature title`}
                           onChange={(event) =>
-                            setFeatureDrafts((current) =>
-                              current.map((entry) =>
-                                entry.id === feature.id ? { ...entry, title: event.target.value } : entry
-                              )
-                            )
+                            updateFeatureDraft(feature.id, (entry) => ({
+                              ...entry,
+                              title: event.target.value,
+                            }))
                           }
                           className="w-full rounded-lg border border-white/10 bg-[#111821] px-2 py-1.5 text-xs font-semibold text-white"
                         />
@@ -312,11 +386,10 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                           rows={2}
                           aria-label={`${feature.id} feature description`}
                           onChange={(event) =>
-                            setFeatureDrafts((current) =>
-                              current.map((entry) =>
-                                entry.id === feature.id ? { ...entry, description: event.target.value } : entry
-                              )
-                            )
+                            updateFeatureDraft(feature.id, (entry) => ({
+                              ...entry,
+                              description: event.target.value,
+                            }))
                           }
                           className="w-full resize-y rounded-lg border border-white/10 bg-[#111821] px-2 py-1.5 text-xs text-slate-300"
                         />
@@ -327,18 +400,7 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                             type="checkbox"
                             checked={feature.planIds.includes(plan.id)}
                             onChange={(event) =>
-                              setFeatureDrafts((current) =>
-                                current.map((entry) =>
-                                  entry.id === feature.id
-                                    ? {
-                                        ...entry,
-                                        planIds: event.target.checked
-                                          ? Array.from(new Set([...entry.planIds, plan.id]))
-                                          : entry.planIds.filter((id) => id !== plan.id),
-                                      }
-                                    : entry
-                                )
-                              )
+                              toggleFeaturePlan(feature.id, plan.id, event.target.checked)
                             }
                             className="h-4 w-4 accent-emerald-500"
                             aria-label={`${feature.title} included in ${plan.name}`}
@@ -350,6 +412,62 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                 </tbody>
               </table>
             </div>
+            <div className="space-y-3 md:hidden">
+              {featureDrafts.map((feature) => (
+                <article key={feature.id} className="space-y-3 rounded-xl border border-white/10 bg-[#090D12] p-3">
+                  <label className="block text-xs text-slate-400">
+                    Feature
+                    <input
+                      value={feature.title}
+                      maxLength={120}
+                      aria-label={`${feature.id} feature title`}
+                      onChange={(event) =>
+                        updateFeatureDraft(feature.id, (entry) => ({
+                          ...entry,
+                          title: event.target.value,
+                        }))
+                      }
+                      className="mt-1 w-full rounded-lg border border-white/10 bg-[#111821] px-2 py-2 text-sm font-semibold text-white"
+                    />
+                  </label>
+                  <label className="block text-xs text-slate-400">
+                    Description
+                    <textarea
+                      value={feature.description}
+                      maxLength={500}
+                      rows={2}
+                      aria-label={`${feature.id} feature description`}
+                      onChange={(event) =>
+                        updateFeatureDraft(feature.id, (entry) => ({
+                          ...entry,
+                          description: event.target.value,
+                        }))
+                      }
+                      className="mt-1 w-full resize-y rounded-lg border border-white/10 bg-[#111821] px-2 py-2 text-sm text-slate-300"
+                    />
+                  </label>
+                  <fieldset>
+                    <legend className="mb-2 text-xs font-semibold text-slate-300">Included in</legend>
+                    <div className="grid gap-2 sm:grid-cols-3">
+                      {hostingPlansDraft.map((plan) => (
+                        <label key={plan.id} className="flex min-h-10 items-center gap-2 rounded-lg border border-white/10 bg-[#111821] px-3 text-xs text-slate-200">
+                          <input
+                            type="checkbox"
+                            checked={feature.planIds.includes(plan.id)}
+                            onChange={(event) =>
+                              toggleFeaturePlan(feature.id, plan.id, event.target.checked)
+                            }
+                            className="h-4 w-4 accent-emerald-500"
+                          />
+                          {plan.name}
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
+                </article>
+              ))}
+            </div>
+            </>
           )}
           <section className="space-y-4 rounded-xl border border-white/10 bg-[#090D12] p-4">
             <div>
@@ -547,55 +665,6 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
         >
           {pendingPromoChange && <p className="text-sm text-slate-300">{pendingPromoChange.active ? 'Activate' : 'Pause'} <strong className="text-white">{pendingPromoChange.code}</strong>?</p>}
         </scope.StandardModal>
-        <section className="space-y-4 rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
-          <div>
-            <h2 className="font-display text-2xl font-bold text-white">Hosting conversion activity</h2>
-            <p className="mt-1 text-sm text-slate-400">Internal plan-interest events; visitors are grouped by a session-only ID.</p>
-          </div>
-          {(() => {
-            const events = (db.hostingConversionEvents || []).slice().sort(
-              (a, b) => b.createdAt.localeCompare(a.createdAt)
-            );
-            const count = (type: string) => events.filter((event) => event.type === type).length;
-            return (
-              <>
-                <div className="grid gap-3 sm:grid-cols-3">
-                  {[
-                    ['Plan selected', count('plan_selected')],
-                    ['Billing toggles', count('billing_cycle_changed')],
-                    ['Checkout starts', count('checkout_started')],
-                  ].map(([label, value]) => (
-                    <div key={label} className="rounded-lg border border-white/10 bg-[#090D12] p-3">
-                      <span className="block text-xs text-slate-400">{label}</span>
-                      <strong className="mt-1 block text-xl text-white">{value}</strong>
-                    </div>
-                  ))}
-                </div>
-                <div className="overflow-x-auto rounded-xl border border-white/10">
-                  <table className="w-full min-w-[600px] text-left text-xs">
-                    <thead className="bg-[#090D12] text-slate-300">
-                      <tr><th className="px-3 py-2">When</th><th className="px-3 py-2">Activity</th><th className="px-3 py-2">Plan</th><th className="px-3 py-2">Billing</th><th className="px-3 py-2">Visitor</th></tr>
-                    </thead>
-                    <tbody className="divide-y divide-white/5">
-                      {events.slice(0, 25).map((event) => (
-                        <tr key={event.id}>
-                          <td className="px-3 py-2 text-slate-400">{new Date(event.createdAt).toLocaleString()}</td>
-                          <td className="px-3 py-2 text-white">{event.type.replaceAll('_', ' ')}</td>
-                          <td className="px-3 py-2 text-slate-300">{hostingPlansDraft.find((plan) => plan.id === event.planId)?.name || '—'}</td>
-                          <td className="px-3 py-2 text-slate-300">{event.billingCycle || '—'}</td>
-                          <td className="px-3 py-2 text-slate-400">{event.userId ? 'Host account' : 'Anonymous session'}</td>
-                        </tr>
-                      ))}
-                      {events.length === 0 && (
-                        <tr><td colSpan={5} className="px-3 py-5 text-center text-slate-400">No plan activity recorded yet.</td></tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </>
-            );
-          })()}
-        </section>
     </div>
   );
 }

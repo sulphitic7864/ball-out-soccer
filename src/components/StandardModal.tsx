@@ -48,7 +48,7 @@ export const StandardModal: React.FC<StandardModalProps> = ({
         aria-labelledby={titleId}
         aria-describedby={description ? descriptionId : undefined}
         className={`my-auto flex max-h-[90vh] w-full flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#111821] shadow-2xl ${
-          size === 'wide' ? 'max-w-[80vw]' : 'max-w-[min(80vw,48rem)]'
+          size === 'wide' ? 'max-w-[min(96vw,80rem)]' : 'max-w-[min(96vw,48rem)]'
         }`}
       >
         <header className="flex shrink-0 items-start justify-between gap-4 border-b border-white/10 px-4 py-4 sm:px-6">

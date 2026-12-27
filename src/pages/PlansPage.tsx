@@ -8,7 +8,7 @@ import {
   HOSTING_PLAN_TIER_DETAILS,
 } from '../utils/hostingPlanTiers.ts';
 
-type BillingCycle = 'monthly' | 'season' | 'event';
+type BillingCycle = 'monthly' | 'season' | 'promo';
 
 interface PlansPageProps {
   plans: HostingPlan[];
@@ -25,62 +25,34 @@ export const PlansPage: React.FC<PlansPageProps> = ({
 }) => {
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('monthly');
   const activePlans = plans.filter((plan) => plan.active);
-  const recordActivity = async (
-    type: 'plan_selected' | 'billing_cycle_changed',
-    planId: HostingPlan['id'],
-    cycle: BillingCycle = billingCycle
-  ) => {
-    try {
-      let anonymousId = window.sessionStorage.getItem('hosting-analytics-id');
-      if (!anonymousId) {
-        anonymousId = window.crypto.randomUUID();
-        window.sessionStorage.setItem('hosting-analytics-id', anonymousId);
-      }
-      const response = await fetch('/api/hosting/analytics', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type, planId, billingCycle: cycle, anonymousId }),
-      });
-      if (!response.ok) {
-        const result = await response.json();
-        throw new Error(result.error || 'Could not record plan activity.');
-      }
-    } catch (error) {
-      console.warn('Could not record hosting plan activity.', error);
-    }
-  };
-  const priceField = ({
-    monthly: 'monthlyPriceCad',
-    season: 'perSeasonPriceCad',
-    event: 'perEventPriceCad',
-  } as const)[billingCycle];
+  const promoPlans = activePlans.filter(
+    (plan) => plan.promoPriceCad && plan.promoTargetPlanId &&
+      activePlans.some((target) => target.id === plan.promoTargetPlanId && target.id !== plan.id)
+  );
+  const visiblePlans = billingCycle === 'promo' ? promoPlans : activePlans;
 
   return (
-    <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-12 sm:px-6">
+    <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 sm:py-12">
       <header className="mx-auto max-w-3xl text-center">
         <p className="text-xs font-bold uppercase tracking-[0.2em] text-emerald-300">Organizer plans</p>
-        <h1 className="mt-3 font-display text-4xl font-extrabold text-white sm:text-5xl">
+        <h1 className="mt-3 font-display text-3xl font-extrabold text-white sm:text-5xl">
           Choose a plan that fits your season
         </h1>
         <p className="mt-4 text-slate-300">
-          Compare organizer tools across three tiers. All prices are in CAD; per-season or event access
-          covers up to four months.
+          Compare organizer tools across plans. All prices are in CAD. Promo offers unlock the configured plan for its stated access term.
         </p>
-        <div className="mt-7 inline-grid grid-cols-3 rounded-xl border border-white/10 bg-[#111821] p-1">
+        <div className="mt-7 grid w-full max-w-xl grid-cols-2 gap-1 rounded-xl border border-white/10 bg-[#111821] p-1 sm:inline-grid sm:w-auto sm:grid-cols-3">
           {([
             ['monthly', 'Monthly'],
             ['season', 'Per season'],
-            ['event', 'Per event'],
+            ...(promoPlans.length > 0 ? [['promo', 'Promo'] as const] : []),
           ] as const).map(([cycle, label]) => (
             <button
               key={cycle}
               type="button"
               aria-pressed={billingCycle === cycle}
-              onClick={() => {
-                setBillingCycle(cycle);
-                void recordActivity('billing_cycle_changed', activePlans[0]?.id || 'starter', cycle);
-              }}
-              className={`min-h-10 rounded-lg px-2 text-xs font-semibold sm:px-4 sm:text-sm ${
+              onClick={() => setBillingCycle(cycle)}
+              className={`min-h-10 whitespace-nowrap rounded-lg px-2 text-xs font-semibold sm:px-4 sm:text-sm ${
                 billingCycle === cycle ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:bg-white/5'
               }`}
             >
@@ -90,32 +62,56 @@ export const PlansPage: React.FC<PlansPageProps> = ({
         </div>
       </header>
       <section className="mt-10 grid gap-5 lg:grid-cols-3">
-        {activePlans.map((plan) => {
+        {visiblePlans.map((plan) => {
           const defaultPlan = DEFAULT_HOSTING_PLANS.find((entry) => entry.id === plan.id);
-          const configuredPrice = plan[priceField];
-          const price =
-            configuredPrice === undefined ? defaultPlan?.[priceField] ?? null : configuredPrice;
-          const displayName = plan.name;
+          const price = billingCycle === 'monthly'
+            ? plan.monthlyPriceCad === undefined
+              ? defaultPlan?.monthlyPriceCad ?? null
+              : plan.monthlyPriceCad
+            : billingCycle === 'season'
+              ? plan.perSeasonPriceCad === undefined
+                ? defaultPlan?.perSeasonPriceCad ?? null
+                : plan.perSeasonPriceCad
+              : plan.promoPriceCad ?? null;
+          const promoTargetPlan = billingCycle === 'promo'
+            ? activePlans.find((candidate) => candidate.id === plan.promoTargetPlanId)
+            : undefined;
+          const entitlementPlan = promoTargetPlan || plan;
+          const displayName = billingCycle === 'promo'
+            ? `Unlock ${entitlementPlan.name}`
+            : plan.name;
+          const includedFeatures = hostingFeatures.filter((feature) =>
+            feature.planIds.includes(entitlementPlan.id)
+          );
           const editableDetails = {
-            maxEvents: plan.maxEvents ?? HOSTING_PLAN_TIER_DETAILS[plan.id].maxEvents,
-            maxTeams: plan.maxTeams ?? HOSTING_PLAN_TIER_DETAILS[plan.id].maxTeams,
-            maxPlayers: plan.maxPlayers ?? HOSTING_PLAN_TIER_DETAILS[plan.id].maxPlayers,
-            platformFee: plan.platformFee || HOSTING_PLAN_TIER_DETAILS[plan.id].platformFee,
-            uiLayouts: plan.uiLayouts ?? HOSTING_PLAN_TIER_DETAILS[plan.id].uiLayouts,
-            annualPerk: plan.annualPerk || HOSTING_PLAN_TIER_DETAILS[plan.id].annualPerk,
+            maxEvents: entitlementPlan.maxEvents ?? HOSTING_PLAN_TIER_DETAILS[entitlementPlan.id].maxEvents,
+            maxTeams: entitlementPlan.maxTeams ?? HOSTING_PLAN_TIER_DETAILS[entitlementPlan.id].maxTeams,
+            maxPlayers: entitlementPlan.maxPlayers ?? HOSTING_PLAN_TIER_DETAILS[entitlementPlan.id].maxPlayers,
+            platformFee: entitlementPlan.platformFee || HOSTING_PLAN_TIER_DETAILS[entitlementPlan.id].platformFee,
+            uiLayouts: entitlementPlan.uiLayouts ?? HOSTING_PLAN_TIER_DETAILS[entitlementPlan.id].uiLayouts,
+            annualPerk: entitlementPlan.annualPerk || HOSTING_PLAN_TIER_DETAILS[entitlementPlan.id].annualPerk,
           };
           return (
-            <article key={plan.id} className="flex flex-col rounded-2xl border border-white/10 bg-[#111821] p-6">
+            <article key={plan.id} className="flex flex-col rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
               <h2 className="font-display text-2xl font-bold text-white">{displayName}</h2>
-              <p className="mt-2 min-h-10 text-sm text-slate-400">{plan.description}</p>
+              <p className="mt-2 min-h-10 text-sm text-slate-400">
+              {billingCycle === 'promo'
+                ? `One-time offer from ${plan.name}. ${entitlementPlan.description}`
+                : plan.description}
+              </p>
               <p className="mt-5 text-3xl font-extrabold text-white">
                 {price === null ? 'Contact us' : `$${price.toFixed(2)}`}
                 {price !== null && (
                   <span className="ml-1 text-sm font-medium text-slate-400">
-                    CAD / {billingCycle === 'monthly' ? 'month' : billingCycle}
+                    CAD / {billingCycle === 'monthly' ? 'month' : billingCycle === 'season' ? 'season' : 'one-time'}
                   </span>
                 )}
               </p>
+              {billingCycle === 'promo' && promoTargetPlan && (
+                <p className="mt-2 rounded-lg border border-violet-300/20 bg-violet-300/5 p-3 text-xs text-violet-100">
+                  Unlocks <strong>{entitlementPlan.name}</strong> for {plan.promoTermMonths || 4} months after payment.
+                </p>
+              )}
               <dl className="mt-5 space-y-2 border-t border-white/10 pt-4 text-xs">
                 <div className="flex justify-between gap-3 text-slate-300">
                   <dt>Event capacity</dt>
@@ -145,17 +141,19 @@ export const PlansPage: React.FC<PlansPageProps> = ({
                 </div>
               </dl>
               <ul className="mt-6 flex-1 space-y-3 border-t border-white/10 pt-5">
-                {plan.features.map((feature) => (
-                  <li key={feature} className="flex gap-2 text-sm text-slate-300">
+                {includedFeatures.map((feature) => (
+                  <li key={feature.id} className="flex gap-2 text-sm text-slate-300">
                     <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />
-                    {feature}
+                    <span>
+                      <strong className="font-semibold text-white">{feature.title}</strong>
+                      <span className="mt-0.5 block text-xs leading-relaxed text-slate-400">{feature.description}</span>
+                    </span>
                   </li>
                 ))}
               </ul>
               <button
                 type="button"
                 onClick={async () => {
-                  await recordActivity('plan_selected', plan.id);
                   onHostSignUp();
                 }}
                 className="mt-7 min-h-11 rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 hover:bg-emerald-400"
@@ -172,7 +170,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({
         </h2>
         <div className="mt-4 grid gap-2 md:grid-cols-2">
           {[
-            ['Which billing cycles are available?', 'Choose a monthly subscription, a per-season payment, or a per-event payment. Season and event access lasts up to four months. Prices are shown in CAD.'],
+            ['Which billing cycles are available?', 'Choose a monthly subscription, a per-season payment, or a Super Admin configured promo that unlocks another plan for its stated access term. Prices are shown in CAD.'],
             ['How do upgrades and downgrades work?', 'Contact support to arrange a plan change. Active plans are not changed automatically when you select another plan.'],
             ['What is the refund policy?', 'Contact support with your account and payment details. Refund requests are reviewed by support; a refund is not guaranteed.'],
             ['Are taxes and CAD invoices available?', 'Checkout is billed in CAD. Contact support for tax and invoice questions; this page does not promise a particular tax treatment or invoice format.'],
@@ -226,13 +224,17 @@ export const PlansPage: React.FC<PlansPageProps> = ({
           </p>
         </div>
       </section>
-      <section className="mt-10 overflow-x-auto rounded-2xl border border-white/10">
+      <section className="mt-10 hidden overflow-x-auto rounded-2xl border border-white/10 md:block">
         <table className="w-full min-w-[640px] text-left text-sm">
           <thead className="bg-[#111821] text-white">
             <tr>
               <th className="px-4 py-3">Feature</th>
-              {activePlans.map((plan) => (
-                <th key={plan.id} className="px-4 py-3">{plan.name}</th>
+              {visiblePlans.map((plan) => (
+                <th key={plan.id} className="px-4 py-3">
+                  {billingCycle === 'promo'
+                    ? activePlans.find((target) => target.id === plan.promoTargetPlanId)?.name || 'Promo unlock'
+                    : plan.name}
+                </th>
               ))}
             </tr>
           </thead>
@@ -243,9 +245,13 @@ export const PlansPage: React.FC<PlansPageProps> = ({
                   <span className="block text-white">{feature.title}</span>
                   <span className="mt-1 block text-xs text-slate-400">{feature.description}</span>
                 </th>
-                {activePlans.map((plan) => (
+                {visiblePlans.map((plan) => (
                   <td key={plan.id} className="px-4 py-3">
-                    {feature.planIds.includes(plan.id)
+                    {feature.planIds.includes(
+                      billingCycle === 'promo'
+                        ? plan.promoTargetPlanId || plan.id
+                        : plan.id
+                    )
                       ? <Check className="h-4 w-4 text-emerald-300" aria-label="Included" />
                       : <span className="text-slate-600">—</span>}
                   </td>
