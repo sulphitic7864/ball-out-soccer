@@ -31,6 +31,14 @@ export function OpsPage({ scope }: { scope: AdminDashboardPageScope }) {
     | null
   >(null);
   const [actionBusy, setActionBusy] = useState(false);
+  const getAuthHeaders = async (includeJsonContentType = false): Promise<HeadersInit> => {
+    const token = await account.getToken();
+    if (!token) throw new Error('Your sign-in session expired. Sign in again.');
+    return {
+      Authorization: `Bearer ${token}`,
+      ...(includeJsonContentType ? { 'Content-Type': 'application/json' } : {}),
+    };
+  };
 
   const confirmPendingAction = async () => {
     if (!pendingAction || actionBusy) return;
@@ -38,14 +46,17 @@ export function OpsPage({ scope }: { scope: AdminDashboardPageScope }) {
     setActionBusy(true);
     try {
       const response = action.kind === 'suspension-clear'
-        ? await fetch(`/api/players/${action.id}/clear-suspension`, { method: 'POST' })
+        ? await fetch(`/api/players/${action.id}/clear-suspension`, {
+            method: 'POST',
+            headers: await getAuthHeaders(),
+          })
         : await fetch(
             `/api/promos/${action.id}`,
             action.kind === 'promo-delete'
-              ? { method: 'DELETE' }
+              ? { method: 'DELETE', headers: await getAuthHeaders() }
               : {
                   method: 'PATCH',
-                  headers: { 'Content-Type': 'application/json' },
+                  headers: await getAuthHeaders(true),
                   body: JSON.stringify({ active: action.active }),
                 }
           );
@@ -98,7 +109,7 @@ export function OpsPage({ scope }: { scope: AdminDashboardPageScope }) {
                 try {
                   const r = await fetch('/api/promos', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: await getAuthHeaders(true),
                     body: JSON.stringify({
                       code: promoCodeInput,
                       discountPercent: promoDiscountPercent,
@@ -114,8 +125,8 @@ export function OpsPage({ scope }: { scope: AdminDashboardPageScope }) {
                   setPromoCodeInput('');
                   setPromoStatus('Promo code added.');
                   setPromoModalOpen(false);
-                } catch {
-                  setPromoStatus('Could not reach the server. Please try again.');
+                } catch (error) {
+                  setPromoStatus(error instanceof Error ? error.message : 'Could not create the promo code.');
                 } finally {
                   setPromoBusy(false);
                 }
