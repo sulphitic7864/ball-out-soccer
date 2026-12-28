@@ -95,10 +95,6 @@ export const PlatformHostManagement: React.FC = () => {
     | null
   >(null);
 
-  const selectedHost = useMemo(
-    () => hosts.find((host) => host.userId === selectedUserId),
-    [hosts, selectedUserId]
-  );
   const filteredHosts = useMemo(() => {
     const query = hostSearch.trim().toLowerCase();
     return hosts.filter((host) => {
@@ -118,6 +114,15 @@ export const PlatformHostManagement: React.FC = () => {
       return matchesSearch && matchesOrganization && matchesTier && matchesPayment;
     });
   }, [hosts, hostSearch, organizationFilter, tierFilter, paymentFilter]);
+  const selectedHost = useMemo(
+    () => filteredHosts.find((host) => host.userId === selectedUserId),
+    [filteredHosts, selectedUserId]
+  );
+
+  useEffect(() => {
+    if (filteredHosts.some((host) => host.userId === selectedUserId)) return;
+    setSelectedUserId(filteredHosts[0]?.userId || '');
+  }, [filteredHosts, selectedUserId]);
 
   useEffect(() => {
     if (!selectedHost) return;
@@ -474,7 +479,9 @@ export const PlatformHostManagement: React.FC = () => {
                   );
                 })}
                 {filteredHosts.length === 0 && (
-                  <tr><td colSpan={8} className="py-8 text-center text-sm text-slate-400">No host accounts match these filters.</td></tr>
+                  <tr><td colSpan={8} className="py-8 text-center text-sm text-slate-400">
+                    {paymentFilter === 'paid' ? 'No paid host accounts yet.' : 'No host accounts match these filters.'}
+                  </td></tr>
                 )}
               </tbody>
             </table>
@@ -567,7 +574,7 @@ export const PlatformHostManagement: React.FC = () => {
             })}
             {filteredHosts.length === 0 && (
               <p className="rounded-xl border border-dashed border-white/15 p-6 text-center text-sm text-slate-400">
-                No host accounts match these filters.
+                {paymentFilter === 'paid' ? 'No paid host accounts yet.' : 'No host accounts match these filters.'}
               </p>
             )}
           </div>
