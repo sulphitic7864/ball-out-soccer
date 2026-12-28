@@ -15332,6 +15332,7 @@ export async function createApp() {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
     const leagueId = typeof req.body?.leagueId === 'string' ? req.body.leagueId.trim() : '';
+    const contactPlatform = req.body?.contactPlatform === true;
     const category = req.body?.category as SupportTicket['category'];
     const subject = typeof req.body?.subject === 'string' ? req.body.subject.trim() : '';
     const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
@@ -15343,7 +15344,7 @@ export async function createApp() {
       'conduct',
       'other',
     ];
-    if (!db.leagues.some((entry) => entry.id === leagueId)) {
+    if (!contactPlatform && !db.leagues.some((entry) => entry.id === leagueId)) {
       return res.status(400).json({ error: 'Choose a valid league or event.' });
     }
     if (!validCategories.includes(category)) {
@@ -15352,15 +15353,15 @@ export async function createApp() {
     if (!subject || subject.length > 120 || !text || text.length > 2000) {
       return res.status(400).json({ error: 'Enter a subject (1–120 characters) and message (1–2,000 characters).' });
     }
-    const league = db.leagues.find((entry) => entry.id === leagueId)!;
-    const player = db.players.find(
+    const league = db.leagues.find((entry) => entry.id === leagueId);
+    const player = league && db.players.find(
       (entry) =>
         entry.leagueId === leagueId &&
         entry.email.trim().toLowerCase() === identity.email.trim().toLowerCase() &&
         !entry.registrationCancelledAt
     );
-    const isHost = league.ownerUserId === identity.userId;
-    if (!player && !isHost && identity.role !== 'admin') {
+    const isHost = Boolean(league && league.ownerUserId === identity.userId);
+    if (!contactPlatform && !player && !isHost && identity.role !== 'admin') {
       return res.status(403).json({ error: 'Join this competition before opening a support ticket.' });
     }
     const now = new Date().toISOString();
@@ -15370,10 +15371,14 @@ export async function createApp() {
         ? 'Platform Support'
         : player?.name || profile?.brandName || identity.email;
     const authorRole: SupportTicket['messages'][number]['authorRole'] =
-      identity.role === 'admin' ? 'admin' : isHost ? 'host-admin' : 'player';
+      identity.role === 'admin'
+        ? 'admin'
+        : isHost || identity.role === 'host-admin'
+          ? 'host-admin'
+          : 'player';
     const ticket: SupportTicket = {
       id: uid('support'),
-      leagueId,
+      leagueId: contactPlatform ? '' : leagueId,
       createdByUserId: identity.userId,
       createdByEmail: identity.email,
       createdByName: authorName,
@@ -15381,7 +15386,8 @@ export async function createApp() {
       subject,
       status: 'open',
       escalatedToPlatform:
-        identity.role === 'host-admin' && isHost && req.body?.escalateToPlatform === true,
+        contactPlatform ||
+        (identity.role === 'host-admin' && isHost && req.body?.escalateToPlatform === true),
       createdAt: now,
       updatedAt: now,
       messages: [{
@@ -15403,9 +15409,12 @@ export async function createApp() {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
     const ticket = db.supportTickets?.find((entry) => entry.id === req.params.id);
+    if (!ticket) return res.status(404).json({ error: 'Support ticket not found.' });
     const league = db.leagues.find((entry) => entry.id === ticket?.leagueId);
-    if (!ticket || !league) return res.status(404).json({ error: 'Support ticket not found.' });
-    const isHost = league.ownerUserId === identity.userId;
+    if (!league && !(ticket.escalatedToPlatform && !ticket.leagueId)) {
+      return res.status(404).json({ error: 'Support ticket not found.' });
+    }
+    const isHost = Boolean(league && league.ownerUserId === identity.userId);
     const isRequester = ticket.createdByUserId === identity.userId;
     if (identity.role !== 'admin' && !isHost && !isRequester) {
       return res.status(403).json({ error: 'You do not have access to this support ticket.' });
@@ -15422,7 +15431,11 @@ export async function createApp() {
         !entry.registrationCancelledAt
     );
     const authorRole: SupportTicket['messages'][number]['authorRole'] =
-      identity.role === 'admin' ? 'admin' : isHost ? 'host-admin' : 'player';
+      identity.role === 'admin'
+        ? 'admin'
+        : isHost || identity.role === 'host-admin'
+          ? 'host-admin'
+          : 'player';
     ticket.messages.push({
       id: uid('support_message'),
       authorUserId: identity.userId,
@@ -15444,8 +15457,9 @@ export async function createApp() {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
     const ticket = db.supportTickets?.find((entry) => entry.id === req.params.id);
+    if (!ticket) return res.status(404).json({ error: 'Support ticket not found.' });
     const league = db.leagues.find((entry) => entry.id === ticket?.leagueId);
-    if (!ticket || !league) return res.status(404).json({ error: 'Support ticket not found.' });
+    if (!league) return res.status(404).json({ error: 'Support ticket not found.' });
     if (identity.role !== 'admin' && league.ownerUserId !== identity.userId) {
       return res.status(403).json({ error: 'Only this competition host can escalate the ticket.' });
     }
@@ -15459,11 +15473,15 @@ export async function createApp() {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
     const ticket = db.supportTickets?.find((entry) => entry.id === req.params.id);
+    if (!ticket) return res.status(404).json({ error: 'Support ticket not found.' });
     const league = db.leagues.find((entry) => entry.id === ticket?.leagueId);
-    if (!ticket || !league) return res.status(404).json({ error: 'Support ticket not found.' });
+    if (!league && !(ticket.escalatedToPlatform && !ticket.leagueId)) {
+      return res.status(404).json({ error: 'Support ticket not found.' });
+    }
+    const isHost = Boolean(league && league.ownerUserId === identity.userId);
     if (
       identity.role !== 'admin' &&
-      league.ownerUserId !== identity.userId &&
+      !isHost &&
       ticket.createdByUserId !== identity.userId
     ) {
       return res.status(403).json({ error: 'You do not have access to this support ticket.' });

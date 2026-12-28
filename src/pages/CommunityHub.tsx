@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowLeftRight, Bell, Car, MessageCircle, Star, Users } from 'lucide-react';
+import { ArrowLeft, ArrowLeftRight, Bell, Car, MessageCircle, Star, Users } from 'lucide-react';
 import type {
   LeagueDatabase,
   LeagueDivision,
@@ -14,6 +14,7 @@ import { notifyToastFromMessage } from '../utils/toastNotifications.ts';
 import { LeagueNewsBoard } from '../components/LeagueNewsBoard.tsx';
 import { TeamRegistrationInvites } from '../components/TeamRegistrationInvites.tsx';
 import { getPrivateAccessHeaders } from '../utils/privateLeagueAccess.ts';
+import { SupportDeskPanel } from '../components/SupportDeskPanel.tsx';
 
 export type CommunitySection = 'my-leagues' | 'scout' | 'rosters' | 'subs' | 'chat' | 'messages' | 'rides' | 'ticker';
 
@@ -121,6 +122,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   const [applicationSignature, setApplicationSignature] = useState('');
   const setFeedback = (message: string) => notifyToastFromMessage(message);
   const [busy, setBusy] = useState(false);
+  const [hostMessageLeagueId, setHostMessageLeagueId] = useState('');
 
   useEffect(() => {
     if (playerWideOnly) {
@@ -802,6 +804,15 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   return (
     <div className="mx-auto max-w-7xl space-y-6 px-4 py-8 pb-24 sm:px-6">
       <header className="rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
+        {playerWideOnly && (
+          <button
+            type="button"
+            onClick={onBrowseLeagues}
+            className="mb-4 inline-flex min-h-10 items-center gap-2 rounded-lg border border-white/15 px-3 py-2 text-sm font-semibold text-slate-200 hover:bg-white/5"
+          >
+            <ArrowLeft className="h-4 w-4" /> Back to Leagues
+          </button>
+        )}
         <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-emerald-400">
@@ -921,29 +932,55 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                 .filter((name): name is string => Boolean(name))
             ));
             return (
-              <article key={myLeague.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#111821] p-4">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="font-semibold text-white">{myLeague.name}</h3>
-                    {isHost && (
-                      <span className="rounded-full border border-emerald-300/25 bg-emerald-300/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-200">
-                        Host
-                      </span>
-                    )}
-                    {isPlayer && (
-                      <span className="rounded-full border border-sky-300/25 bg-sky-300/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-sky-200">
-                        Player
-                      </span>
-                    )}
+              <div key={myLeague.id} className="space-y-3">
+                <article className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#111821] p-4">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="font-semibold text-white">{myLeague.name}</h3>
+                      {isHost && (
+                        <span className="rounded-full border border-emerald-300/25 bg-emerald-300/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-200">
+                          Host
+                        </span>
+                      )}
+                      {isPlayer && (
+                        <span className="rounded-full border border-sky-300/25 bg-sky-300/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-sky-200">
+                          Player
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1 text-xs text-slate-400">
+                      {[myLeague.city, teamNames.join(', ') || (isHost ? 'Hosted by you' : 'Player membership')].filter(Boolean).join(' · ')}
+                    </p>
                   </div>
-                  <p className="mt-1 text-xs text-slate-400">
-                    {[myLeague.city, teamNames.join(', ') || (isHost ? 'Hosted by you' : 'Player membership')].filter(Boolean).join(' · ')}
-                  </p>
-                </div>
-                <button type="button" onClick={() => onOpenLeague(myLeague.id)} className="min-h-10 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950">
-                  Open league hub
-                </button>
-              </article>
+                  <div className="flex flex-wrap gap-2">
+                    {memberships.length > 0 && !isHost && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setHostMessageLeagueId((current) =>
+                            current === myLeague.id ? '' : myLeague.id
+                          )
+                        }
+                        aria-expanded={hostMessageLeagueId === myLeague.id}
+                        className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/5"
+                      >
+                        <MessageCircle className="h-4 w-4" /> Message host
+                      </button>
+                    )}
+                    <button type="button" onClick={() => onOpenLeague(myLeague.id)} className="min-h-10 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950">
+                      Open league hub
+                    </button>
+                  </div>
+                </article>
+                {hostMessageLeagueId === myLeague.id && memberships.length > 0 && !isHost && (
+                  <SupportDeskPanel
+                    db={db}
+                    mode="player"
+                    initialLeagueId={myLeague.id}
+                    onDatabaseUpdate={onDatabaseUpdate}
+                  />
+                )}
+              </div>
             );
           }) : (
             <p className="rounded-xl border border-white/10 bg-[#111821] p-6 text-center text-sm text-slate-400">

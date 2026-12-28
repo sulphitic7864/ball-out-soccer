@@ -13,6 +13,7 @@ import { LeagueManagerPortal } from './dashboard/LeagueManagerPortal.tsx';
 import { WhatAreWePage } from './pages/WhatAreWePage.tsx';
 import { PlansPage } from './pages/PlansPage.tsx';
 import { HelpPage } from './pages/HelpPage.tsx';
+import { SupportDeskPanel } from './components/SupportDeskPanel.tsx';
 import { FeaturesPage } from './pages/FeaturesPage.tsx';
 import { SponsorsPage } from './pages/SponsorsPage.tsx';
 import { PublicSchedulesPage } from './pages/PublicSchedulesPage.tsx';
@@ -200,9 +201,6 @@ export default function App() {
   const [selectedLeagueType, setSelectedLeagueType] = useState(initialRoute.leagueType);
   const [activeAdminSection, setActiveAdminSection] = useState<AdminSection>(initialRoute.adminSection);
   const [currentPath, setCurrentPath] = useState(window.location.pathname);
-  const [playerNavigationUnlocked, setPlayerNavigationUnlocked] = useState(
-    () => window.location.pathname === '/player-leagues'
-  );
   const isOrganizerAdminRoute =
     currentPath === '/admin' || currentPath.startsWith('/admin/');
   const isSuperAdminRoute =
@@ -302,7 +300,6 @@ export default function App() {
       admin: '/super-admin',
     };
     const nextPath = routes[tab];
-    if (tab === 'player-leagues') setPlayerNavigationUnlocked(true);
     if (window.location.pathname !== nextPath) window.history.pushState({}, '', nextPath);
     setCurrentPath(nextPath);
     setActiveTab(tab);
@@ -432,7 +429,6 @@ export default function App() {
       setActiveTab('admin');
       setActiveAdminSection(section && validSections.includes(section) ? section : 'leagues');
     } else if (path === '/player-leagues') {
-      setPlayerNavigationUnlocked(true);
       setCommunitySection('my-leagues');
       setActiveTab('player-leagues');
     } else if (path === '/player' || path === '/dashboard') {
@@ -469,12 +465,6 @@ export default function App() {
     isOrganizerAdminRoute,
     isSuperAdminRoute,
   ]);
-
-  useEffect(() => {
-    if (!auth.isSignedIn) {
-      setPlayerNavigationUnlocked(currentPath === '/player-leagues');
-    }
-  }, [auth.isSignedIn, currentPath]);
 
   const navigateToPartnerships = () => {
     setActiveTab('leagues');
@@ -956,7 +946,6 @@ export default function App() {
           onNavigateToDashboard={() => navigateToTab('account')}
           onOpenLogin={auth.openSignIn}
           onGetStarted={() => auth.openRegister('player')}
-          playerNavigationUnlocked={playerNavigationUnlocked}
           playerLeagues={auth.isSignedIn ? workspaceLeagues : []}
           selectedLeagueId={selectedLeagueId}
           onSelectLeague={selectActiveLeague}
@@ -1126,6 +1115,15 @@ export default function App() {
         {currentPath === '/help' && (
           <HelpPage db={db} onDatabaseUpdate={handleDatabaseUpdate} />
         )}
+        {currentPath === '/support' && (
+          <div className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6">
+            <SupportDeskPanel
+              mode={auth.isAdmin ? 'platform' : 'contact'}
+              db={db}
+              onDatabaseUpdate={handleDatabaseUpdate}
+            />
+          </div>
+        )}
         {currentPath === '/features' && <FeaturesPage />}
         {currentPath === '/sponsors' && <SponsorsPage db={db} />}
         {currentPath === '/public-schedules' && (
@@ -1151,7 +1149,7 @@ export default function App() {
             }}
           />
         )}
-        {!['/', '/what-are-we', '/plans', '/help', '/features', '/sponsors', '/public-schedules'].includes(currentPath) && activeTab === 'leagues' && (
+        {!['/', '/what-are-we', '/plans', '/help', '/support', '/features', '/sponsors', '/public-schedules'].includes(currentPath) && activeTab === 'leagues' && (
           <LeagueDirectory
             db={db}
             selectedLeagueType={selectedLeagueType}

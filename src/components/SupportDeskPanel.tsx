@@ -5,12 +5,13 @@ import { useAppAuth } from '../auth/AuthProvider.tsx';
 import { getPrivateAccessHeaders } from '../utils/privateLeagueAccess.ts';
 import { notifyToastFromMessage } from '../utils/toastNotifications.ts';
 
-type SupportDeskMode = 'player' | 'host' | 'platform';
+type SupportDeskMode = 'player' | 'contact' | 'host' | 'platform';
 
 interface SupportDeskPanelProps {
   db: LeagueDatabase;
   mode: SupportDeskMode;
   onDatabaseUpdate: (db: LeagueDatabase) => void;
+  initialLeagueId?: string;
 }
 
 const categories: { id: SupportTicketCategory; label: string }[] = [
@@ -26,9 +27,10 @@ export const SupportDeskPanel: React.FC<SupportDeskPanelProps> = ({
   db,
   mode,
   onDatabaseUpdate,
+  initialLeagueId,
 }) => {
   const auth = useAppAuth();
-  const [leagueId, setLeagueId] = useState('');
+  const [leagueId, setLeagueId] = useState(initialLeagueId || '');
   const [category, setCategory] = useState<SupportTicketCategory>('schedules');
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
@@ -58,6 +60,14 @@ export const SupportDeskPanel: React.FC<SupportDeskPanelProps> = ({
     if (mode === 'player') {
       return allTickets.filter((ticket) => ticket.createdByUserId === auth.userId);
     }
+    if (mode === 'contact') {
+      return allTickets.filter(
+        (ticket) =>
+          ticket.createdByUserId === auth.userId &&
+          ticket.escalatedToPlatform &&
+          !ticket.leagueId
+      );
+    }
     if (mode === 'platform') {
       return allTickets.filter((ticket) => ticket.escalatedToPlatform);
     }
@@ -70,11 +80,16 @@ export const SupportDeskPanel: React.FC<SupportDeskPanelProps> = ({
   }, [auth.userId, db.supportTickets, mode]);
 
   useEffect(() => {
+    if (mode === 'contact' || mode === 'platform') return;
     const availableLeagues = mode === 'host' ? hostedLeagues : playerLeagues;
+    if (initialLeagueId && availableLeagues.some((league) => league.id === initialLeagueId)) {
+      setLeagueId(initialLeagueId);
+      return;
+    }
     if (!availableLeagues.some((league) => league.id === leagueId)) {
       setLeagueId(availableLeagues[0]?.id || '');
     }
-  }, [leagueId, mode, playerLeagues, hostedLeagues]);
+  }, [initialLeagueId, leagueId, mode, playerLeagues, hostedLeagues]);
 
   const updateDatabase = (result: unknown) => {
     if (result && typeof result === 'object' && 'db' in result) {
@@ -128,10 +143,11 @@ export const SupportDeskPanel: React.FC<SupportDeskPanelProps> = ({
   const submitTicket = async (event: React.FormEvent) => {
     event.preventDefault();
     const created = await request('/api/support/tickets', {
-      leagueId,
+      leagueId: mode === 'contact' ? '' : leagueId,
       category,
       subject,
       text: message,
+      contactPlatform: mode === 'contact',
       escalateToPlatform: mode === 'host' && escalateToPlatform,
     });
     if (created) {
@@ -165,21 +181,25 @@ export const SupportDeskPanel: React.FC<SupportDeskPanelProps> = ({
           <h2 className="font-display text-xl font-bold text-white">
             {mode === 'player'
               ? 'Player support'
-              : mode === 'host'
-                ? 'Host support inbox'
-                : 'Platform escalation inbox'}
+              : mode === 'contact'
+                ? 'Contact Platform Support'
+                : mode === 'host'
+                  ? 'Host support inbox'
+                  : 'Platform escalation inbox'}
           </h2>
           <p className="mt-1 text-sm text-slate-400">
             {mode === 'player'
               ? 'Tickets are sent directly to the host of the selected league or event.'
-              : mode === 'host'
-                ? 'Review and reply to support requests for your competitions. Escalations go to platform support.'
-                : 'Host escalations are collected here for the platform owner.'}
+              : mode === 'contact'
+                ? 'Send a private message to the Ball Out platform support team.'
+                : mode === 'host'
+                  ? 'Review and reply to support requests for your competitions. Escalations go to platform support.'
+                  : 'Host escalations and player messages are collected here for the platform owner.'}
           </p>
         </div>
       </header>
 
-      {mode === 'player' && (
+      {(mode === 'player' || mode === 'contact') && (
         <form onSubmit={submitTicket} className="grid gap-3 rounded-xl border border-white/10 bg-[#090D12] p-4 sm:grid-cols-2">
           {!auth.isSignedIn || !auth.emailVerified ? (
             <div className="sm:col-span-2">
@@ -192,25 +212,27 @@ export const SupportDeskPanel: React.FC<SupportDeskPanelProps> = ({
                 Sign in
               </button>
             </div>
-          ) : playerLeagues.length === 0 ? (
+          ) : mode === 'player' && playerLeagues.length === 0 ? (
             <p className="text-sm text-slate-400 sm:col-span-2">
               Register in a league or event before opening a host support ticket.
             </p>
           ) : (
             <>
-              <label className="text-xs font-medium text-slate-300">
-                League or event
-                <select
-                  required
-                  value={leagueId}
-                  onChange={(event) => setLeagueId(event.target.value)}
-                  className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#111821] px-3 text-sm text-white"
-                >
-                  {playerLeagues.map((league) => (
-                    <option key={league.id} value={league.id}>{league.name}</option>
-                  ))}
-                </select>
-              </label>
+              {mode === 'player' && (
+                <label className="text-xs font-medium text-slate-300">
+                  League or event
+                  <select
+                    required
+                    value={leagueId}
+                    onChange={(event) => setLeagueId(event.target.value)}
+                    className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#111821] px-3 text-sm text-white"
+                  >
+                    {playerLeagues.map((league) => (
+                      <option key={league.id} value={league.id}>{league.name}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <label className="text-xs font-medium text-slate-300">
                 Category
                 <select
@@ -232,7 +254,7 @@ export const SupportDeskPanel: React.FC<SupportDeskPanelProps> = ({
                 />
               </label>
               <label className="text-xs font-medium text-slate-300 sm:col-span-2">
-                How can the host help?
+                {mode === 'contact' ? 'How can Platform Support help?' : 'How can the host help?'}
                 <textarea
                   required
                   maxLength={2000}
@@ -248,7 +270,7 @@ export const SupportDeskPanel: React.FC<SupportDeskPanelProps> = ({
                   disabled={Boolean(busyAction)}
                   className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50"
                 >
-                  <Send className="h-4 w-4" /> Send to league host
+                  <Send className="h-4 w-4" /> {mode === 'contact' ? 'Send to Platform Support' : 'Send to league host'}
                 </button>
               </div>
             </>
@@ -307,7 +329,8 @@ export const SupportDeskPanel: React.FC<SupportDeskPanelProps> = ({
               <div>
                 <h3 className="font-semibold text-white">{ticket.subject}</h3>
                 <p className="mt-1 text-xs text-slate-400">
-                  {db.leagues.find((league) => league.id === ticket.leagueId)?.name || 'Competition'} ·{' '}
+                  {db.leagues.find((league) => league.id === ticket.leagueId)?.name ||
+                    (ticket.escalatedToPlatform && !ticket.leagueId ? 'Platform Support' : 'Competition')} ·{' '}
                   {categories.find((entry) => entry.id === ticket.category)?.label || 'Other'} ·{' '}
                   {ticket.createdByName}
                 </p>
@@ -387,9 +410,11 @@ export const SupportDeskPanel: React.FC<SupportDeskPanelProps> = ({
           <p className="rounded-xl border border-white/10 bg-[#090D12] p-6 text-center text-sm text-slate-400">
             {mode === 'player'
               ? 'No support tickets yet.'
-              : mode === 'host'
-                ? 'No player support requests have reached your host inbox.'
-                : 'No host escalations are waiting for platform support.'}
+              : mode === 'contact'
+                ? 'No Platform Support messages yet.'
+                : mode === 'host'
+                  ? 'No player support requests have reached your host inbox.'
+                  : 'No platform support messages are waiting for review.'}
           </p>
         )}
       </div>

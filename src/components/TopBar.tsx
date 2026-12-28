@@ -18,7 +18,6 @@ interface TopBarProps {
   onOpenLogin: () => void;
   onGetStarted: () => void;
   onNavigateToDashboard: () => void;
-  playerNavigationUnlocked: boolean;
   playerLeagues: Array<{
     id: string;
     name: string;
@@ -43,7 +42,6 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenLogin,
   onGetStarted,
   onNavigateToDashboard,
-  playerNavigationUnlocked,
   playerLeagues,
   selectedLeagueId,
   onSelectLeague,
@@ -75,7 +73,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       onClick: () => onNavigateToPage('/plans'),
     },
     {
-      label: 'Players',
+      label: 'Leagues',
       href: '/players',
       isActive: activeTab === 'leagues' && ['/players', '/programs', '/leagues', '/tournaments', '/events', '/pickup-runs', '/pickup-soccer'].includes(activePath),
       onClick: () => onNavigateToPage('/players'),
@@ -93,6 +91,12 @@ export const TopBar: React.FC<TopBarProps> = ({
       onClick: () => onNavigateToPage('/help'),
     },
     {
+      label: 'Support',
+      href: '/support',
+      isActive: activePath === '/support',
+      onClick: () => onNavigateToPage('/support'),
+    },
+    {
       label: 'Features',
       href: '/features',
       isActive: activePath === '/features',
@@ -107,15 +111,21 @@ export const TopBar: React.FC<TopBarProps> = ({
   ];
   const isPlayerWorkspace =
     auth.isSignedIn &&
-    (playerLeagues.length > 0 || activePath === '/player-leagues' || playerNavigationUnlocked) &&
-    (playerNavigationUnlocked ||
-      ['/schedule', '/market', '/teams', '/community', '/dashboard', '/player', '/player-leagues'].includes(activePath));
+    (activePath === '/player-leagues' ||
+      (playerLeagues.length > 0 &&
+        ['/schedule', '/market', '/teams', '/community', '/dashboard', '/player'].includes(activePath)));
   const playerNavItems: typeof publicNavItems = [
     {
       label: 'My Leagues',
       href: '/player-leagues',
       isActive: activePath === '/player-leagues',
       onClick: () => onNavigateToPage('/player-leagues'),
+    },
+    {
+      label: 'Support',
+      href: '/support',
+      isActive: activePath === '/support',
+      onClick: () => onNavigateToPage('/support'),
     },
     {
       label: 'Scout Your League',
@@ -166,15 +176,13 @@ export const TopBar: React.FC<TopBarProps> = ({
     isActive: activePath === '/player-leagues',
     onClick: () => onNavigateToPage('/player-leagues'),
   };
-  const navItems = isPlayerWorkspace
-    ? playerNavItems
-    : auth.isSignedIn
-      ? [...publicNavItems, myLeaguesNavItem]
-      : publicNavItems;
+  const navItems = auth.isSignedIn
+    ? publicNavItems.flatMap((item) =>
+        item.label === 'Leagues' ? [item, myLeaguesNavItem] : [item]
+      )
+    : publicNavItems;
   const mobileNavItems = isPlayerWorkspace
-    ? playerNavigationUnlocked
-      ? playerNavItems
-      : [playerNavItems[0]]
+    ? playerNavItems
     : auth.isSignedIn
       ? navItems.filter((item) => item.label !== 'Community')
       : navItems;
