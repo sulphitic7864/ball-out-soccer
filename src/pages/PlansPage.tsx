@@ -10,6 +10,19 @@ import {
 
 type BillingCycle = 'monthly' | 'season' | 'promo';
 
+function promoOfferPrice(plan: HostingPlan): number | null {
+  if (plan.promoPriceCad !== null && plan.promoPriceCad !== undefined) {
+    return plan.promoPriceCad;
+  }
+  const defaultPlan = DEFAULT_HOSTING_PLANS.find((entry) => entry.id === plan.id);
+  const fourMonthPrice = plan.perSeasonPriceCad === undefined
+    ? defaultPlan?.perSeasonPriceCad ?? null
+    : plan.perSeasonPriceCad;
+  return fourMonthPrice === null
+    ? null
+    : fourMonthPrice * (plan.promoPurchaseTermMonths || 4) / 4;
+}
+
 interface PlansPageProps {
   plans: HostingPlan[];
   hostingFeatures?: HostingFeature[];
@@ -24,9 +37,10 @@ export const PlansPage: React.FC<PlansPageProps> = ({
   onHostSignUp,
 }) => {
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('monthly');
+  const [seasonTermMonths, setSeasonTermMonths] = useState<4 | 8 | 12>(4);
   const activePlans = plans.filter((plan) => plan.active);
   const promoPlans = activePlans.filter(
-    (plan) => plan.promoPriceCad && plan.promoTargetPlanId &&
+    (plan) => (promoOfferPrice(plan) || 0) > 0 && plan.promoTargetPlanId &&
       activePlans.some((target) => target.id === plan.promoTargetPlanId && target.id !== plan.id)
   );
   const visiblePlans = billingCycle === 'promo' ? promoPlans : activePlans;
@@ -39,12 +53,12 @@ export const PlansPage: React.FC<PlansPageProps> = ({
           Choose a plan that fits your season
         </h1>
         <p className="mt-4 text-slate-300">
-          Compare organizer tools across plans. All prices are in CAD. Promo offers unlock the configured plan for its stated access term.
+          Compare organizer tools across plans. Prices are in CAD. Promos charge for the configured purchase plan and include the selected unlock plan for its access term.
         </p>
         <div className="mt-7 grid w-full max-w-xl grid-cols-2 gap-1 rounded-xl border border-white/10 bg-[#111821] p-1 sm:inline-grid sm:w-auto sm:grid-cols-3">
           {([
             ['monthly', 'Monthly'],
-            ['season', 'Per season'],
+            ['season', 'Season'],
             ...(promoPlans.length > 0 ? [['promo', 'Promo'] as const] : []),
           ] as const).map(([cycle, label]) => (
             <button
@@ -60,6 +74,20 @@ export const PlansPage: React.FC<PlansPageProps> = ({
             </button>
           ))}
         </div>
+        {billingCycle === 'season' && (
+          <label className="mx-auto mt-3 flex max-w-xs items-center justify-center gap-3 text-left text-sm text-slate-300">
+            Season length
+            <select
+              value={seasonTermMonths}
+              onChange={(event) => setSeasonTermMonths(Number(event.target.value) as 4 | 8 | 12)}
+              className="min-h-10 rounded-lg border border-white/10 bg-[#111821] px-3 text-sm text-white"
+            >
+              <option value={4}>4 months</option>
+              <option value={8}>8 months</option>
+              <option value={12}>1 year</option>
+            </select>
+          </label>
+        )}
       </header>
       <section className="mt-10 grid gap-5 lg:grid-cols-3">
         {visiblePlans.map((plan) => {
@@ -72,7 +100,10 @@ export const PlansPage: React.FC<PlansPageProps> = ({
               ? plan.perSeasonPriceCad === undefined
                 ? defaultPlan?.perSeasonPriceCad ?? null
                 : plan.perSeasonPriceCad
-              : plan.promoPriceCad ?? null;
+              : promoOfferPrice(plan);
+          const displayPrice = billingCycle === 'season' && price !== null
+            ? price * seasonTermMonths / 4
+            : price;
           const promoTargetPlan = billingCycle === 'promo'
             ? activePlans.find((candidate) => candidate.id === plan.promoTargetPlanId)
             : undefined;
@@ -96,14 +127,18 @@ export const PlansPage: React.FC<PlansPageProps> = ({
               <h2 className="font-display text-2xl font-bold text-white">{displayName}</h2>
               <p className="mt-2 min-h-10 text-sm text-slate-400">
               {billingCycle === 'promo'
-                ? `One-time offer from ${plan.name}. ${entitlementPlan.description}`
+                ? `Pay the ${plan.promoPurchaseTermMonths || 4}-month ${plan.name} price and get ${entitlementPlan.name} at no extra cost for ${plan.promoTermMonths || 4} months.`
                 : plan.description}
               </p>
               <p className="mt-5 text-3xl font-extrabold text-white">
-                {price === null ? 'Contact us' : `$${price.toFixed(2)}`}
-                {price !== null && (
+                {displayPrice === null ? 'Contact us' : `$${displayPrice.toFixed(2)}`}
+                {displayPrice !== null && (
                   <span className="ml-1 text-sm font-medium text-slate-400">
-                    CAD / {billingCycle === 'monthly' ? 'month' : billingCycle === 'season' ? 'season' : 'one-time'}
+                    CAD / {billingCycle === 'monthly'
+                      ? 'month'
+                      : billingCycle === 'season'
+                        ? seasonTermMonths === 12 ? 'year' : `${seasonTermMonths} months`
+                        : 'one-time'}
                   </span>
                 )}
               </p>
@@ -170,7 +205,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({
         </h2>
         <div className="mt-4 grid gap-2 md:grid-cols-2">
           {[
-            ['Which billing cycles are available?', 'Choose a monthly subscription, a per-season payment, or a Super Admin configured promo that unlocks another plan for its stated access term. Prices are shown in CAD.'],
+            ['Which billing cycles are available?', 'Choose a monthly subscription, a 4-, 8-, or 12-month season, or a Super Admin configured promo that unlocks another plan for its stated access term. Season prices scale from the configured 4-month season price. Prices are shown in CAD.'],
             ['How do upgrades and downgrades work?', 'Contact support to arrange a plan change. Active plans are not changed automatically when you select another plan.'],
             ['What is the refund policy?', 'Contact support with your account and payment details. Refund requests are reviewed by support; a refund is not guaranteed.'],
             ['Are taxes and CAD invoices available?', 'Checkout is billed in CAD. Contact support for tax and invoice questions; this page does not promise a particular tax treatment or invoice format.'],

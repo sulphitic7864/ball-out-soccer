@@ -13,6 +13,7 @@ interface HostRow {
   activeSubscription?: {
     planId: HostingPlan['id'];
     billingTermMonths?: 4 | 8 | 12;
+    promoPurchaseTermMonths?: 4 | 8 | 12;
     billingCycle: 'monthly' | 'season' | 'promo' | 'event';
     currentPeriodEnd?: string;
     hasStripeSubscription: boolean;

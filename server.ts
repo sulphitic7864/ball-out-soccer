@@ -422,6 +422,10 @@ function normalizeLeagueDatabase(state: LeagueDatabase): LeagueDatabase {
               plan.perEventPriceCad === undefined ? defaults.perEventPriceCad : plan.perEventPriceCad,
             promoPriceCad:
               plan.promoPriceCad === undefined ? defaults.promoPriceCad : plan.promoPriceCad,
+            promoPurchaseTermMonths:
+              plan.promoPurchaseTermMonths === undefined
+                ? defaults.promoPurchaseTermMonths
+                : plan.promoPurchaseTermMonths,
             promoTargetPlanId:
               plan.promoTargetPlanId === undefined ? defaults.promoTargetPlanId : plan.promoTargetPlanId,
             promoTermMonths:
@@ -6333,6 +6337,12 @@ export async function createApp() {
         return res.status(400).json({ error: 'Choose a valid plan for the promo unlock.' });
       }
       if (
+        plan.promoPurchaseTermMonths !== undefined &&
+        ![4, 8, 12].includes(Number(plan.promoPurchaseTermMonths))
+      ) {
+        return res.status(400).json({ error: 'Promo purchase terms must be 4, 8, or 12 months.' });
+      }
+      if (
         plan.promoTermMonths !== undefined &&
         ![4, 8, 12].includes(Number(plan.promoTermMonths))
       ) {
@@ -6347,6 +6357,9 @@ export async function createApp() {
         perSeasonPriceCad: plan.perSeasonPriceCad,
         perEventPriceCad: plan.perEventPriceCad,
         promoPriceCad: plan.promoPriceCad === undefined ? null : plan.promoPriceCad,
+        promoPurchaseTermMonths: plan.promoPurchaseTermMonths === undefined
+          ? 4
+          : Number(plan.promoPurchaseTermMonths) as 4 | 8 | 12,
         promoTargetPlanId: plan.promoTargetPlanId || null,
         promoTermMonths: plan.promoTermMonths === undefined ? 4 : Number(plan.promoTermMonths) as 4 | 8 | 12,
         features: plan.features.map((feature: string) => feature.trim()),
@@ -6366,15 +6379,20 @@ export async function createApp() {
       return res.status(400).json({ error: 'Submit each organizer plan exactly once.' });
     }
     for (const plan of normalizedPlans) {
-      if (plan.promoPriceCad === null || plan.promoPriceCad === undefined) continue;
+      if (plan.promoPriceCad === null && !plan.promoTargetPlanId) continue;
       const targetPlan = normalizedPlans.find((candidate) => candidate.id === plan.promoTargetPlanId);
+      const promoPrice = plan.promoPriceCad ??
+        (plan.perSeasonPriceCad === null
+          ? null
+          : plan.perSeasonPriceCad * (plan.promoPurchaseTermMonths || 4) / 4);
       if (
-        plan.promoPriceCad <= 0 ||
+        promoPrice === null ||
+        promoPrice <= 0 ||
         !targetPlan ||
         targetPlan.id === plan.id
       ) {
         return res.status(400).json({
-          error: `Configure a positive promo price and a different unlock plan for ${plan.name}.`,
+          error: `Configure a payable promo price and a different unlock plan for ${plan.name}.`,
         });
       }
     }
@@ -6564,11 +6582,38 @@ export async function createApp() {
             (entry) => entry.id === plan.promoTargetPlanId && entry.active && entry.id !== plan.id
           )
         : undefined;
-    if (billingCycle === 'promo' && (!promoTargetPlan || !plan.promoPriceCad)) {
+    const promoPurchaseTermMonths =
+      billingCycle === 'promo' ? plan.promoPurchaseTermMonths || 4 : undefined;
+    if (
+      promoPurchaseTermMonths !== undefined &&
+      ![4, 8, 12].includes(promoPurchaseTermMonths)
+    ) {
+      return res.status(409).json({ error: 'The configured promo purchase term is invalid.' });
+    }
+    const promoBaseSeasonPrice = plan.perSeasonPriceCad;
+    const promoPrice =
+      plan.promoPriceCad ??
+      (promoBaseSeasonPrice === null || promoBaseSeasonPrice === undefined || promoPurchaseTermMonths === undefined
+        ? null
+        : promoBaseSeasonPrice * promoPurchaseTermMonths / 4);
+    if (billingCycle === 'promo' && (!promoTargetPlan || !promoPrice || promoPrice <= 0)) {
       return res.status(409).json({
         error: 'This plan does not have an active Super Admin promo unlock configured.',
       });
     }
+    const requestedTermMonths = Number(req.body?.billingTermMonths);
+    const seasonTermMonths =
+      billingCycle === 'season' && [4, 8, 12].includes(requestedTermMonths)
+        ? requestedTermMonths as 4 | 8 | 12
+        : undefined;
+    if (billingCycle === 'season' && !seasonTermMonths) {
+      return res.status(400).json({ error: 'Choose a season length of 4, 8, or 12 months.' });
+    }
+    const promoTermMonths = billingCycle === 'promo' ? plan.promoTermMonths || 4 : undefined;
+    if (promoTermMonths !== undefined && ![4, 8, 12].includes(promoTermMonths)) {
+      return res.status(409).json({ error: 'The configured promo access term is invalid.' });
+    }
+    const billingTermMonths = seasonTermMonths || promoTermMonths;
     const accessPlan = promoTargetPlan || plan;
     const activeHostingSubscription = db.hostingSubscriptions.find((subscription) => {
       if (subscription.userId !== identity.userId || subscription.status !== 'active') return false;
@@ -6616,22 +6661,20 @@ export async function createApp() {
       billingCycle === 'monthly'
         ? plan.monthlyPriceCad
         : billingCycle === 'season'
-          ? plan.perSeasonPriceCad
-          : plan.promoPriceCad;
+          ? plan.perSeasonPriceCad === null || plan.perSeasonPriceCad === undefined
+            ? null
+            : plan.perSeasonPriceCad * (seasonTermMonths! / 4)
+          : promoPrice;
     if (price === null || price === undefined || !Number.isFinite(price) || price <= 0) {
       return res.status(409).json({ error: 'The platform owner has not configured a payable price for this option.' });
     }
 
     let expiresAt: string | undefined;
     if (billingCycle === 'promo') {
-      const promoTermMonths = plan.promoTermMonths || 4;
-      if (![4, 8, 12].includes(promoTermMonths)) {
-        return res.status(409).json({ error: 'The configured promo access term is invalid.' });
-      }
       const promoEnd = new Date();
       const dayOfMonth = promoEnd.getUTCDate();
       promoEnd.setUTCDate(1);
-      promoEnd.setUTCMonth(promoEnd.getUTCMonth() + promoTermMonths);
+      promoEnd.setUTCMonth(promoEnd.getUTCMonth() + promoTermMonths!);
       const lastDayOfMonth = new Date(Date.UTC(
         promoEnd.getUTCFullYear(),
         promoEnd.getUTCMonth() + 1,
@@ -6641,37 +6684,18 @@ export async function createApp() {
       promoEnd.setUTCHours(23, 59, 59, 999);
       expiresAt = promoEnd.toISOString();
     } else if (billingCycle === 'season') {
-      const endDate = req.body?.accessEndsAt;
-      const currentDate = new Date();
-      const targetMonth = new Date(Date.UTC(
-        currentDate.getUTCFullYear(),
-        currentDate.getUTCMonth() + 4,
-        1
-      ));
-      const lastDayOfTargetMonth = new Date(Date.UTC(
-        targetMonth.getUTCFullYear(),
-        targetMonth.getUTCMonth() + 1,
+      const seasonEnd = new Date();
+      const dayOfMonth = seasonEnd.getUTCDate();
+      seasonEnd.setUTCDate(1);
+      seasonEnd.setUTCMonth(seasonEnd.getUTCMonth() + seasonTermMonths!);
+      const lastDayOfMonth = new Date(Date.UTC(
+        seasonEnd.getUTCFullYear(),
+        seasonEnd.getUTCMonth() + 1,
         0
       )).getUTCDate();
-      const maxAccessEnd = Date.UTC(
-        targetMonth.getUTCFullYear(),
-        targetMonth.getUTCMonth(),
-        Math.min(currentDate.getUTCDate(), lastDayOfTargetMonth),
-        23,
-        59,
-        59,
-        999
-      );
-      if (
-        typeof endDate !== 'string' ||
-        !/^\d{4}-\d{2}-\d{2}$/.test(endDate) ||
-        !Number.isFinite(Date.parse(`${endDate}T23:59:59Z`)) ||
-        Date.parse(`${endDate}T23:59:59Z`) <= Date.now() ||
-        Date.parse(`${endDate}T23:59:59Z`) > maxAccessEnd
-      ) {
-        return res.status(400).json({ error: 'Choose an access end date within the next four months for season billing.' });
-      }
-      expiresAt = new Date(`${endDate}T23:59:59Z`).toISOString();
+      seasonEnd.setUTCDate(Math.min(dayOfMonth, lastDayOfMonth));
+      seasonEnd.setUTCHours(23, 59, 59, 999);
+      expiresAt = seasonEnd.toISOString();
     }
 
     const paymentClient = requireStripe(res);
@@ -6691,6 +6715,9 @@ export async function createApp() {
           pendingCheckout.planId === accessPlan.id &&
           pendingCheckout.billingCycle === billingCycle &&
           (billingCycle !== 'promo' || pendingCheckout.promoSourcePlanId === plan.id) &&
+          (billingCycle !== 'season' || pendingCheckout.billingTermMonths === seasonTermMonths) &&
+          (billingCycle !== 'promo' || pendingCheckout.billingTermMonths === promoTermMonths) &&
+          (billingCycle !== 'promo' || pendingCheckout.promoPurchaseTermMonths === promoPurchaseTermMonths) &&
           pendingCheckout.expiresAt === expiresAt &&
           pendingCheckout.hostingPromoCodeId === hostingPromo?.id;
         if (sameOffer) return res.json({ checkoutUrl: priorSession.url });
@@ -6769,7 +6796,9 @@ export async function createApp() {
         planId: accessPlan.id,
         purchasePlanId: plan.id,
         billingCycle,
-        promoTermMonths: billingCycle === 'promo' ? String(plan.promoTermMonths || 4) : '',
+        billingTermMonths: billingTermMonths ? String(billingTermMonths) : '',
+        promoPurchaseTermMonths: billingCycle === 'promo' ? String(promoPurchaseTermMonths) : '',
+        promoTermMonths: billingCycle === 'promo' ? String(promoTermMonths) : '',
         expiresAt: expiresAt || '',
         hostingPromoCodeId: hostingPromo?.id || '',
       };
@@ -6784,8 +6813,10 @@ export async function createApp() {
               unit_amount: Math.round(price * 100),
               product_data: {
                 name: billingCycle === 'promo'
-                  ? `${plan.name} promo unlock: ${accessPlan.name} (${plan.promoTermMonths || 4} months)`
-                  : `${plan.name} organizer hosting (${billingCycle})`,
+                  ? `${plan.name} promo (${promoPurchaseTermMonths} months paid): ${accessPlan.name} for ${promoTermMonths} months`
+                  : billingCycle === 'season'
+                    ? `${plan.name} organizer hosting (${seasonTermMonths} months)`
+                    : `${plan.name} organizer hosting (monthly)`,
               },
               ...(billingCycle === 'monthly' ? { recurring: { interval: 'month' as const } } : {}),
             },
@@ -6814,8 +6845,13 @@ export async function createApp() {
         userId: identity.userId,
         planId: accessPlan.id,
         billingCycle,
-        ...(billingCycle === 'promo' ? { billingTermMonths: plan.promoTermMonths || 4 } : {}),
-        ...(billingCycle === 'promo' ? { promoSourcePlanId: plan.id } : {}),
+        ...(billingTermMonths ? { billingTermMonths } : {}),
+        ...(billingCycle === 'promo'
+          ? {
+              promoPurchaseTermMonths,
+              promoSourcePlanId: plan.id,
+            }
+          : {}),
         status: 'pending',
         stripeCheckoutSessionId: checkout.id,
         expiresAt,
@@ -7129,6 +7165,7 @@ export async function createApp() {
             ? {
                 planId: activeSubscription.planId,
                 billingTermMonths: activeSubscription.billingTermMonths,
+                promoPurchaseTermMonths: activeSubscription.promoPurchaseTermMonths,
                 billingCycle: activeSubscription.billingCycle,
                 currentPeriodEnd: activeSubscription.currentPeriodEnd,
                 hasStripeSubscription: Boolean(activeSubscription.stripeSubscriptionId),

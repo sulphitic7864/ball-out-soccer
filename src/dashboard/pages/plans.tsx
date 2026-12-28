@@ -181,8 +181,7 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
     <div>
             <h2 className="font-display text-2xl font-bold text-white">Organizer Plans &amp; Pricing</h2>
             <p className="mt-1 text-sm text-slate-400">
-              Configure the public CAD prices for each billing option. Prices are displayed on Plans &amp; Pricing.
-              Checkout is not enabled until its payment flow is configured.
+              Configure the public CAD prices for each billing option. The season price is the 4-month base and scales with the selected 4-, 8-, or 12-month term.
             </p>
           </div>
           <div className="grid gap-4 xl:grid-cols-3">
@@ -221,7 +220,7 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                 <div className="grid grid-cols-2 gap-2">
                   {([
                     ['monthlyPriceCad', 'Monthly'],
-                    ['perSeasonPriceCad', 'Per season'],
+                    ['perSeasonPriceCad', '4-month season base price'],
                   ] as const).map(([field, label]) => (
                     <label key={field} className="text-xs text-slate-400">
                       {label} CAD
@@ -244,18 +243,35 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                   <div>
                     <h4 className="text-xs font-bold text-violet-100">Promo unlock</h4>
                     <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
-                      A successful one-time payment for this offer grants a different active plan for the selected term.
+                      Charge this plan for the selected term and unlock the target plan at no extra cost for its access term. The optional price override replaces this plan&apos;s calculated season price.
                     </p>
                   </div>
                   <div className="grid gap-2 sm:grid-cols-2">
                     <label className="text-xs text-slate-400">
-                      Promo price CAD
+                      Promo purchase term
+                      <select
+                        value={plan.promoPurchaseTermMonths || 4}
+                        onChange={(event) =>
+                          updateHostingPlan(plan.id, {
+                            promoPurchaseTermMonths: Number(event.target.value) as 4 | 8 | 12,
+                          })
+                        }
+                        className="mt-1 w-full rounded-lg border border-white/10 bg-[#111821] px-2 py-2 text-sm text-white"
+                      >
+                        <option value={4}>4 months</option>
+                        <option value={8}>8 months</option>
+                        <option value={12}>1 year</option>
+                      </select>
+                    </label>
+                    <label className="text-xs text-slate-400">
+                      Promo price override CAD
                       <input
                         type="number"
                         min="0.01"
                         max="100000"
                         step="0.01"
                         value={plan.promoPriceCad ?? ''}
+                        placeholder="Auto from season price"
                         onChange={(event) => {
                           const raw = event.target.value;
                           updateHostingPlan(plan.id, {
@@ -266,7 +282,7 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                       />
                     </label>
                     <label className="text-xs text-slate-400">
-                      Unlock plan
+                      Free unlock plan
                       <select
                         value={plan.promoTargetPlanId || ''}
                         onChange={(event) =>

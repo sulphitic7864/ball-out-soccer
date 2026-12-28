@@ -68,7 +68,11 @@ function databaseFromResult(result: ApiResult): LeagueDatabase | undefined {
   return undefined;
 }
 
-function planPrice(plan: HostingPlan, cycle: 'monthly' | 'season' | 'promo'): number | null {
+function planPrice(
+  plan: HostingPlan,
+  cycle: 'monthly' | 'season' | 'promo',
+  seasonTermMonths: 4 | 8 | 12
+): number | null {
   const defaultPlan = DEFAULT_HOSTING_PLANS.find((entry) => entry.id === plan.id);
   if (cycle === 'monthly') {
     return plan.monthlyPriceCad === undefined
@@ -76,21 +80,20 @@ function planPrice(plan: HostingPlan, cycle: 'monthly' | 'season' | 'promo'): nu
       : plan.monthlyPriceCad;
   }
   if (cycle === 'season') {
-    return plan.perSeasonPriceCad === undefined
+    const fourMonthPrice = plan.perSeasonPriceCad === undefined
       ? defaultPlan?.perSeasonPriceCad ?? null
       : plan.perSeasonPriceCad;
+    return fourMonthPrice === null ? null : fourMonthPrice * seasonTermMonths / 4;
   }
-  return plan.promoPriceCad ?? null;
-}
-
-function dateInputMonthsFromNow(months: number): string {
-  const date = new Date();
-  const day = date.getDate();
-  date.setDate(1);
-  date.setMonth(date.getMonth() + months);
-  const lastDay = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
-  date.setDate(Math.min(day, lastDay));
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  if (plan.promoPriceCad !== null && plan.promoPriceCad !== undefined) {
+    return plan.promoPriceCad;
+  }
+  const fourMonthPrice = plan.perSeasonPriceCad === undefined
+    ? defaultPlan?.perSeasonPriceCad ?? null
+    : plan.perSeasonPriceCad;
+  return fourMonthPrice === null
+    ? null
+    : fourMonthPrice * (plan.promoPurchaseTermMonths || 4) / 4;
 }
 
 interface FirstEventDraft {
@@ -127,7 +130,6 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
   const hostingPlansRef = React.useRef<HTMLElement>(null);
   const hostProfile = db.hostProfiles.find((profile) => profile.userId === auth.userId);
   const setupComplete = Boolean(hostProfile?.setupCompletedAt);
-  const maxAccessEndsAt = dateInputMonthsFromNow(4);
   const hostedLeagues = db.leagues.filter((league) => league.ownerUserId === auth.userId);
   const activeHostedLeagues = hostedLeagues.filter((league) => league.status !== 'COMPLETED');
   const activeHostedLeagueIds = new Set(activeHostedLeagues.map((league) => league.id));
@@ -146,12 +148,10 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
     db.hostingPlans.find((plan) => plan.active)?.id || 'starter'
   );
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'season' | 'promo'>('monthly');
+  const [seasonTermMonths, setSeasonTermMonths] = useState<4 | 8 | 12>(4);
   const [hostingPromoCode, setHostingPromoCode] = useState('');
   const [hostingSafetyAcknowledged, setHostingSafetyAcknowledged] = useState(false);
   const [hostingSafetyDeclined, setHostingSafetyDeclined] = useState(false);
-  const [accessEndsAt, setAccessEndsAt] = useState(
-    new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
-  );
   const [competitionName, setCompetitionName] = useState(savedFirstEventDraft.competitionName || '');
   const [competitionCity, setCompetitionCity] = useState(savedFirstEventDraft.competitionCity || '');
   const [venueName, setVenueName] = useState(savedFirstEventDraft.venueName || '');
@@ -296,7 +296,11 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
         (plan) => plan.id === selectedPlan.promoTargetPlanId && plan.active && plan.id !== selectedPlan.id
       )
     : undefined;
-  const promoOfferAvailable = Boolean(selectedPlan?.promoPriceCad && promoTargetPlan);
+  const promoOfferAvailable = Boolean(
+    selectedPlan &&
+      planPrice(selectedPlan, 'promo', seasonTermMonths) &&
+      promoTargetPlan
+  );
   const capacityRows = [
     { label: 'Active events', count: activeHostedLeagues.length, limit: planTierDetails.maxEvents },
     { label: 'Teams', count: activeHostedTeams.length, limit: planTierDetails.maxTeams },
@@ -533,7 +537,7 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
       setFeedback('This plan does not have an active Super Admin promo unlock configured.');
       return;
     }
-    if (planPrice(selectedPlan, billingCycle) === null) {
+    if (planPrice(selectedPlan, billingCycle, seasonTermMonths) === null) {
       setFeedback('The platform owner has not configured a price for this billing option yet.');
       return;
     }
@@ -543,9 +547,9 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
       const result = await makeRequest('/api/hosting/checkout', {
         planId: selectedPlan.id,
         billingCycle,
+        ...(billingCycle === 'season' ? { billingTermMonths: seasonTermMonths } : {}),
         safetyAcknowledged: hostingSafetyAcknowledged,
         promoCode: billingCycle === 'monthly' ? hostingPromoCode.trim() : '',
-        ...(billingCycle === 'season' ? { accessEndsAt } : {}),
       });
       if (result.alreadyActive) {
         setFeedback(result.message || 'You already have an active hosting plan.');
@@ -944,10 +948,12 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
               {activeSubscription && (
                 <p className="mt-1 text-xs text-slate-400">
                   {activeSubscription.billingCycle === 'promo'
-                    ? `Promo access · ${activeSubscription.billingTermMonths || 4} months`
-                    : activeSubscription.billingTermMonths
-                      ? `Renews every ${activeSubscription.billingTermMonths} months`
-                      : `${activeSubscription.billingCycle === 'event' ? 'Legacy event' : activeSubscription.billingCycle} billing`}
+                    ? `Promo · paid ${activeSubscription.promoPurchaseTermMonths || 4} months, access ${activeSubscription.billingTermMonths || 4} months`
+                    : activeSubscription.billingCycle === 'season'
+                      ? `Season access · ${activeSubscription.billingTermMonths || 4} months`
+                      : activeSubscription.billingTermMonths
+                        ? `Renews every ${activeSubscription.billingTermMonths} months`
+                        : `${activeSubscription.billingCycle === 'event' ? 'Legacy event' : activeSubscription.billingCycle} billing`}
                 </p>
               )}
             </div>
@@ -1195,9 +1201,13 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
             {activeSubscription && (
               <p>
                 {db.hostingPlans.find((plan) => plan.id === activeSubscription.planId)?.name || 'Hosting plan'}
-                {' · '}{activeSubscription.billingTermMonths
-                  ? `every ${activeSubscription.billingTermMonths} months`
-                  : activeSubscription.billingCycle}
+                {' · '}{activeSubscription.billingCycle === 'promo'
+                  ? `Promo: paid ${activeSubscription.promoPurchaseTermMonths || 4} months, access ${activeSubscription.billingTermMonths || 4} months`
+                  : activeSubscription.billingCycle === 'season'
+                    ? `${activeSubscription.billingTermMonths || 4}-month season`
+                    : activeSubscription.billingTermMonths
+                      ? `every ${activeSubscription.billingTermMonths} months`
+                      : activeSubscription.billingCycle}
                 {(activeSubscription.currentPeriodEnd || activeSubscription.expiresAt) &&
                   ` · ${activeSubscription.billingCycle === 'monthly' ? 'Next renewal' : 'Access through'} ${new Date(activeSubscription.currentPeriodEnd || activeSubscription.expiresAt || '').toLocaleDateString()}`}
               </p>
@@ -1297,7 +1307,9 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                     : undefined;
                   if (
                     billingCycle === 'promo' &&
-                    (!nextPlan?.promoPriceCad || !nextPromoTarget)
+                    (!nextPlan ||
+                      !planPrice(nextPlan, 'promo', seasonTermMonths) ||
+                      !nextPromoTarget)
                   ) {
                     setBillingCycle('monthly');
                   }
@@ -1322,7 +1334,7 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                 className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white"
               >
                 <option value="monthly">Monthly</option>
-                <option value="season">Per season (up to 4 months)</option>
+                <option value="season">Season</option>
                 {promoOfferAvailable && (
                   <option value="promo">Promo unlock</option>
                 )}
@@ -1330,15 +1342,18 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
             </label>
             {billingCycle === 'season' && (
               <label className="text-xs text-slate-400">
-                Access ends
-                <input
-                  type="date"
-                  value={accessEndsAt}
-                  min={new Date().toISOString().slice(0, 10)}
-                  max={maxAccessEndsAt}
-                  onChange={(event) => setAccessEndsAt(event.target.value)}
+                Season length
+                <select
+                  value={seasonTermMonths}
+                  onChange={(event) =>
+                    setSeasonTermMonths(Number(event.target.value) as 4 | 8 | 12)
+                  }
                   className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white"
-                />
+                >
+                  <option value={4}>4 months</option>
+                  <option value={8}>8 months</option>
+                  <option value={12}>1 year</option>
+                </select>
               </label>
             )}
             {billingCycle === 'monthly' && (
@@ -1356,12 +1371,13 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
             )}
             {billingCycle === 'promo' && selectedPlan?.promoTargetPlanId && (
               <p className="self-end rounded-lg border border-violet-300/20 bg-violet-300/5 px-3 py-2 text-xs text-violet-100 sm:col-span-2 xl:col-span-1">
-                Unlocks {promoTargetPlan?.name || 'the configured plan'} for {selectedPlan.promoTermMonths || 4} months.
+                Pay the {selectedPlan.promoPurchaseTermMonths || 4}-month {selectedPlan.name} price;{' '}
+                {promoTargetPlan?.name || 'the configured plan'} is included for {selectedPlan.promoTermMonths || 4} months.
               </p>
             )}
             <button
               type="button"
-              disabled={busyAction === 'checkout' || Boolean(activeSubscription) || !selectedPlan || planPrice(selectedPlan, billingCycle) === null || (billingCycle === 'promo' && !promoOfferAvailable) || !hostingSafetyAcknowledged}
+              disabled={busyAction === 'checkout' || Boolean(activeSubscription) || !selectedPlan || planPrice(selectedPlan, billingCycle, seasonTermMonths) === null || (billingCycle === 'promo' && !promoOfferAvailable) || !hostingSafetyAcknowledged}
               onClick={() => void handleCheckout()}
               className="min-h-10 self-end rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50 sm:col-span-2 xl:col-span-1"
             >
@@ -1369,7 +1385,7 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                 ? 'Opening Stripe…'
                 : activeSubscription
                   ? 'Plan already active'
-                  : `Pay ${formatPrice(selectedPlan ? planPrice(selectedPlan, billingCycle) : null)}`}
+                  : `Pay ${formatPrice(selectedPlan ? planPrice(selectedPlan, billingCycle, seasonTermMonths) : null)}`}
             </button>
           </div>
         </section>

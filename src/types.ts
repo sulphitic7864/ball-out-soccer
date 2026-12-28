@@ -38,6 +38,7 @@ export interface HostingPlan {
   perSeasonPriceCad: number | null;
   perEventPriceCad: number | null;
   promoPriceCad?: number | null;
+  promoPurchaseTermMonths?: 4 | 8 | 12;
   promoTargetPlanId?: HostingPlan['id'] | null;
   promoTermMonths?: 4 | 8 | 12;
   features: string[];
@@ -91,6 +92,7 @@ export interface HostingSubscription {
   planId: HostingPlan['id'];
   billingCycle: 'monthly' | 'season' | 'promo' | 'event';
   billingTermMonths?: 4 | 8 | 12;
+  promoPurchaseTermMonths?: 4 | 8 | 12;
   promoSourcePlanId?: HostingPlan['id'];
   status: 'pending' | 'active' | 'past_due' | 'cancelled';
   stripeCustomerId?: string;
