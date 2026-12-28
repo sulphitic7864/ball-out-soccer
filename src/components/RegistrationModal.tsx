@@ -196,7 +196,12 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
         setError('');
       }
     }
-  }, [selectedLeague?.id, selectedLeague?.registrationAudience, mode]);
+    if (selectedLeague?.allowOnCallRegistration === false && mode === 'on-call') {
+      setMode('solo');
+      setRegistrationStep(0);
+      setError('');
+    }
+  }, [selectedLeague?.id, selectedLeague?.registrationAudience, selectedLeague?.allowOnCallRegistration, mode]);
 
   if (!isOpen) return null;
 
@@ -215,11 +220,13 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
       ? []
       : [{ id: 'split' as const, label: 'Join Existing Team', icon: <Link2 className="h-3.5 w-3.5" /> }]),
     { id: 'solo' as const, label: 'Solo Agent', icon: <UserPlus className="h-3.5 w-3.5" /> },
-    {
-      id: 'on-call' as const,
-      label: 'On-Call Partner',
-      icon: <Clock className="h-3.5 w-3.5" />,
-    },
+    ...(selectedLeague?.allowOnCallRegistration === false
+      ? []
+      : [{
+          id: 'on-call' as const,
+          label: 'On-Call Partner',
+          icon: <Clock className="h-3.5 w-3.5" />,
+        }]),
     { id: 'waitlist' as const, label: 'Early-Bird List', icon: <BookmarkCheck className="h-3.5 w-3.5" /> },
   ];
   const isSoloFlow = mode === 'solo' || mode === 'on-call';

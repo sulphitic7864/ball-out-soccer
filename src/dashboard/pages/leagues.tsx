@@ -25,6 +25,7 @@ export function LeaguesPage({ scope }: { scope: AdminDashboardPageScope }) {
   const [inviteCode, setInviteCode] = useState('');
   const [inviteCodeLeagueId, setInviteCodeLeagueId] = useState('');
   const [inviteCodeBusy, setInviteCodeBusy] = useState('');
+  const [allowOnCallRegistration, setAllowOnCallRegistration] = useState(true);
   const [moderationBusy, setModerationBusy] = useState('');
   const [pendingLeagueAction, setPendingLeagueAction] = useState<
     { type: 'start'; id: string; name: string } | { type: 'delete'; id: string; name: string } | null
@@ -283,6 +284,7 @@ h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300
                       tournamentEventFormat:
                         newLeagueType === 'Tournament' ? newTournamentEventFormat : undefined,
                       registrationAudience: newLeagueRegistrationAudience,
+                      allowOnCallRegistration,
                       competitionStructure: newCompetitionStructure,
                       knockoutTeamCount: newKnockoutTeamCount,
                       tournamentEventDates: newTournamentEventDatesText
@@ -423,6 +425,15 @@ h-10 rounded-lg border border-white/15 px-4 text-xs font-semibold text-slate-300
                     <option value="free-agents-only">Free Agents Only</option>
                     <option value="teams-and-free-agents">Teams &amp; Free Agents</option>
                   </select>
+                  <label className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-white/15 bg-[#090D12] px-3 text-xs text-slate-200">
+                    <input
+                      type="checkbox"
+                      checked={allowOnCallRegistration}
+                      onChange={(event) => setAllowOnCallRegistration(event.target.checked)}
+                      className="h-4 w-4 accent-emerald-500"
+                    />
+                    Allow on-call registrations
+                  </label>
                 </div>
                 {newLeagueType === 'Tournament' && newTournamentEventFormat !== 'standard' ? (
                   <p className="rounded-lg border border-emerald-400/20 bg-emerald-500/5 px-3 py-2 text-xs text-emerald-200">

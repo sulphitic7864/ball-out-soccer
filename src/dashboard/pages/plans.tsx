@@ -160,12 +160,12 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
           onClick={() => setCatalogOpen(true)}
           className="min-h-11 rounded-lg border border-emerald-400/25 bg-[#111821] px-4 text-sm font-semibold text-white transition-colors hover:bg-slate-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-300 focus-visible:outline-offset-2"
         >
-          Edit organizer plan catalog
+          Choose features for each plan
         </button>
         <scope.StandardModal
           open={catalogOpen}
           title="Organizer Plans & Pricing"
-          description="Update plan prices, feature availability, and add-ons. Changes take effect when saved."
+          description="Choose which features each plan includes, then update plan prices and add-ons. Changes take effect when saved."
           size="wide"
           onClose={() => setCatalogOpen(false)}
           footer={
@@ -370,6 +370,12 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
           </div>
           {featureDrafts.length > 0 && (
             <>
+            <div className="space-y-1">
+              <h3 className="font-display text-xl font-bold text-white">Choose features for each plan</h3>
+              <p className="text-sm text-slate-400">
+                Select a plan column to control which features appear in that plan on public pricing pages.
+              </p>
+            </div>
             <div className="hidden overflow-x-auto rounded-xl border border-white/10 md:block">
               <table className="w-full min-w-[700px] text-left text-sm">
                 <thead className="bg-[#090D12] text-slate-300">

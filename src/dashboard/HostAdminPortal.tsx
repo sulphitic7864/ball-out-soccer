@@ -161,6 +161,7 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
   const [competitionSport, setCompetitionSport] = useState<HostSport>(
     savedFirstEventDraft.sport || hostProfile?.primarySport || 'soccer'
   );
+  const [allowOnCallRegistration, setAllowOnCallRegistration] = useState(true);
   const [teamName, setTeamName] = useState('');
   const [captainName, setCaptainName] = useState('');
   const [captainEmail, setCaptainEmail] = useState('');
@@ -599,6 +600,7 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
         managedByBallOut: false,
         visibility: 'public',
         leagueType: tournament ? 'Tournament' : 'League',
+        allowOnCallRegistration,
         sport: competitionSport,
         tournamentEventFormat:
           competitionKind === 'pickup'
@@ -1426,6 +1428,20 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                 <option value="tournament">Tournament / event</option>
                 <option value="pickup">Pickup run</option>
               </select>
+            </label>
+            <label className="flex items-start gap-2 rounded-lg border border-white/10 bg-[#090D12] p-3 text-xs text-slate-200 md:col-span-2">
+              <input
+                type="checkbox"
+                checked={allowOnCallRegistration}
+                onChange={(event) => setAllowOnCallRegistration(event.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-emerald-500"
+              />
+              <span>
+                <span className="block font-semibold text-white">Allow on-call partner registrations</span>
+                <span className="mt-1 block text-slate-400">
+                  Let free agents register with a rotating partner. You can turn this off for this competition.
+                </span>
+              </span>
             </label>
             <p className="text-xs text-slate-400 md:col-span-2">
               Host code <strong className="font-mono tracking-widest text-emerald-200">{hostProfile?.setupCode}</strong>

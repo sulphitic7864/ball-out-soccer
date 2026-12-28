@@ -8365,6 +8365,12 @@ export async function createApp() {
       return res.status(400).json({ error: 'Choose a valid event registration audience.' });
     }
     if (
+      body.allowOnCallRegistration !== undefined &&
+      typeof body.allowOnCallRegistration !== 'boolean'
+    ) {
+      return res.status(400).json({ error: 'On-call registration must be enabled or disabled.' });
+    }
+    if (
       body.tournamentEventFormat !== undefined &&
       ![
         'standard',
@@ -8565,6 +8571,7 @@ export async function createApp() {
       tournamentEventFormat:
         body.leagueType === 'Tournament' ? body.tournamentEventFormat || 'standard' : undefined,
       registrationAudience: body.registrationAudience || 'teams-and-free-agents',
+      allowOnCallRegistration: body.allowOnCallRegistration !== false,
       competitionStructure,
       knockoutTeamCount,
       status: body.status || 'TESTING',
@@ -10764,6 +10771,9 @@ export async function createApp() {
     if (!league) return res.status(404).json({ error: 'League not found' });
     if (league.status === 'DRAFT') {
       return res.status(409).json({ error: 'This competition is still a draft and is not open for registration.' });
+    }
+    if (onCallPartner && league.allowOnCallRegistration === false) {
+      return res.status(409).json({ error: 'On-call partner registrations are disabled for this competition.' });
     }
     if (!playerName?.trim() || !playerEmail?.trim() || !playerEmail.includes('@')) {
       return res.status(400).json({ error: 'Player full name and valid email are required.' });

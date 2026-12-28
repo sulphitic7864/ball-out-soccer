@@ -200,6 +200,7 @@ export interface League {
   hostOrganizationName?: string;
   visibility?: 'public' | 'private';
   featured?: boolean;
+  allowOnCallRegistration?: boolean;
   allowPublicFreeAgentApplications?: boolean;
   allowCrossLeagueSubs?: boolean;
   blockSubRequestsDuringPlayoffs?: boolean;
