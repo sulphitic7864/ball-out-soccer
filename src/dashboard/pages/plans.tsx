@@ -20,8 +20,13 @@ import type {
   HostingAddon,
   HostingFeature,
   LinkLeagueOffering,
+  PlatformFeeAddonOffer,
 } from '../../types.ts';
-import { DEFAULT_HOSTING_ADDONS, DEFAULT_LINK_LEAGUE_OFFERING } from '../../utils/hostingPlanTiers.ts';
+import {
+  DEFAULT_HOSTING_ADDONS,
+  DEFAULT_LINK_LEAGUE_OFFERING,
+  DEFAULT_PLATFORM_FEE_ADDON_OFFER,
+} from '../../utils/hostingPlanTiers.ts';
 
 import type { AdminDashboardPageScope } from '../useAdminDashboardState.tsx';
 
@@ -50,6 +55,9 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
   const [linkLeagueOfferingDraft, setLinkLeagueOfferingDraft] = useState<LinkLeagueOffering>(
     db.linkLeagueOffering || DEFAULT_LINK_LEAGUE_OFFERING
   );
+  const [platformFeeAddonDraft, setPlatformFeeAddonDraft] = useState<PlatformFeeAddonOffer>(
+    db.platformFeeAddonOffer || DEFAULT_PLATFORM_FEE_ADDON_OFFER
+  );
   const [savingCatalog, setSavingCatalog] = useState(false);
   const [promoCodeDraft, setPromoCodeDraft] = useState('');
   const [promoDiscountDraft, setPromoDiscountDraft] = useState(10);
@@ -63,7 +71,8 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
     setFeatureDrafts(hostingFeaturesDraft);
     setAddonDrafts(db.hostingAddons?.length ? db.hostingAddons : DEFAULT_HOSTING_ADDONS);
     setLinkLeagueOfferingDraft(db.linkLeagueOffering || DEFAULT_LINK_LEAGUE_OFFERING);
-  }, [db.hostingAddons, db.linkLeagueOffering, hostingFeaturesDraft]);
+    setPlatformFeeAddonDraft(db.platformFeeAddonOffer || DEFAULT_PLATFORM_FEE_ADDON_OFFER);
+  }, [db.hostingAddons, db.linkLeagueOffering, db.platformFeeAddonOffer, hostingFeaturesDraft]);
 
   const updateFeatureDraft = (
     featureId: string,
@@ -118,6 +127,7 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
           features: featureDrafts,
           addons: addonDrafts,
           linkLeagueOffering: linkLeagueOfferingDraft,
+          platformFeeAddonOffer: platformFeeAddonDraft,
         }),
       });
       const data = await response.json();
@@ -398,11 +408,21 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                   </div>
                 </div>
                 <label className="block text-xs text-slate-400">
-                  Platform fee
+                  Registration platform fee (%)
                   <input
-                    value={plan.platformFee || ''}
-                    maxLength={80}
-                    onChange={(event) => updateHostingPlan(plan.id, { platformFee: event.target.value })}
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.1"
+                    value={plan.platformFeePercent ?? ''}
+                    onChange={(event) => {
+                      const raw = event.target.value;
+                      const platformFeePercent = raw === '' ? 0 : Number(raw);
+                      updateHostingPlan(plan.id, {
+                        platformFeePercent,
+                        platformFee: `${platformFeePercent}%`,
+                      });
+                    }}
                     className="mt-1 w-full rounded-lg border border-white/10 bg-[#111821] px-3 py-2 text-sm text-white"
                   />
                 </label>
@@ -418,6 +438,71 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
               </article>
             ))}
           </div>
+          <section className="space-y-4 rounded-xl border border-amber-300/20 bg-amber-300/5 p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 className="font-display text-lg font-bold text-white">No Percentage Fee Add-on</h3>
+                <p className="mt-1 text-xs text-slate-400">
+                  Hosts pay this monthly subscription to waive the tier registration percentage while it is active.
+                </p>
+              </div>
+              <label className="flex items-center gap-2 text-xs text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={platformFeeAddonDraft.active}
+                  onChange={(event) =>
+                    setPlatformFeeAddonDraft((current) => ({ ...current, active: event.target.checked }))
+                  }
+                />
+                Offer enabled
+              </label>
+            </div>
+            <div className="grid gap-3 md:grid-cols-2">
+              <label className="text-xs text-slate-400">
+                Offer title
+                <input
+                  value={platformFeeAddonDraft.title}
+                  maxLength={100}
+                  onChange={(event) =>
+                    setPlatformFeeAddonDraft((current) => ({ ...current, title: event.target.value }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-white/10 bg-[#111821] px-3 py-2 text-sm text-white"
+                />
+              </label>
+              <label className="text-xs text-slate-400">
+                Monthly price CAD
+                <input
+                  type="number"
+                  min="0.01"
+                  max="10000"
+                  step="0.01"
+                  value={platformFeeAddonDraft.monthlyPriceCad || ''}
+                  onChange={(event) =>
+                    setPlatformFeeAddonDraft((current) => ({
+                      ...current,
+                      monthlyPriceCad: event.target.value === '' ? 0 : Number(event.target.value),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-white/10 bg-[#111821] px-3 py-2 text-sm text-white"
+                />
+              </label>
+              <label className="text-xs text-slate-400 md:col-span-2">
+                Description
+                <textarea
+                  value={platformFeeAddonDraft.description}
+                  maxLength={500}
+                  rows={2}
+                  onChange={(event) =>
+                    setPlatformFeeAddonDraft((current) => ({ ...current, description: event.target.value }))
+                  }
+                  className="mt-1 w-full resize-y rounded-lg border border-white/10 bg-[#111821] px-3 py-2 text-sm text-white"
+                />
+              </label>
+              {platformFeeAddonDraft.active && platformFeeAddonDraft.monthlyPriceCad <= 0 && (
+                <p className="text-xs text-amber-200 md:col-span-2">Set a price greater than $0 before saving an enabled offer.</p>
+              )}
+            </div>
+          </section>
           <section className="space-y-4 rounded-xl border border-emerald-300/20 bg-emerald-300/5 p-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>

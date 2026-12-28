@@ -48,6 +48,7 @@ export interface HostingPlan {
   maxTeams?: number | null;
   maxPlayers?: number | null;
   platformFee?: string;
+  platformFeePercent?: number;
   uiLayouts?: number;
   annualPerk?: string;
   active: boolean;
@@ -117,6 +118,23 @@ export interface LinkLeagueOffering {
   description: string;
 }
 
+export interface PlatformFeeAddonOffer {
+  active: boolean;
+  title: string;
+  description: string;
+  monthlyPriceCad: number;
+}
+
+export interface PlatformFeeAddonSubscription {
+  userId: string;
+  status: 'pending' | 'active' | 'past_due' | 'cancelled';
+  stripeCheckoutSessionId?: string;
+  stripeSubscriptionId?: string;
+  currentPeriodEnd?: string;
+  cancelAtPeriodEnd?: boolean;
+  createdAt: string;
+}
+
 export interface LeagueLinkSubscription {
   leagueId: string;
   userId: string;
@@ -168,6 +186,12 @@ export interface HostSetupProfile {
   city?: string;
   brandName?: string;
   logoUrl?: string;
+  stripeAccountId?: string;
+  stripeAccountChargesEnabled?: boolean;
+  stripeAccountPayoutsEnabled?: boolean;
+  stripeAccountConnectedAt?: string;
+  stripeConnectState?: string;
+  stripeConnectStateExpiresAt?: string;
   setupCompletedAt?: string;
   status?: 'active' | 'paused';
   followUpRequired?: boolean;
@@ -1032,6 +1056,8 @@ export interface LeagueDatabase {
   hostingSubscriptions: HostingSubscription[];
   linkLeagueOffering?: LinkLeagueOffering;
   leagueLinkSubscriptions?: LeagueLinkSubscription[];
+  platformFeeAddonOffer?: PlatformFeeAddonOffer;
+  platformFeeAddonSubscriptions?: PlatformFeeAddonSubscription[];
   hostProfiles: HostSetupProfile[];
   hostPerks: HostPerk[];
   superAdminAuditLog?: SuperAdminAuditEntry[];

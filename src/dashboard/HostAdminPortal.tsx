@@ -36,6 +36,7 @@ interface ApiResult {
   error?: string;
   code?: string;
   checkoutUrl?: string;
+  authorizeUrl?: string;
   alreadyActive?: boolean;
   message?: string;
   db?: LeagueDatabase;
@@ -238,6 +239,26 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
     return () => window.removeEventListener('pageshow', handlePageShow);
   }, []);
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const connectResult = params.get('stripeConnect');
+    const addonResult = params.get('platform-fee-addon');
+    if (connectResult === 'success') setFeedback('Stripe account connected. Finish any remaining verification steps in Stripe.');
+    else if (connectResult === 'denied') setFeedback('Stripe connection was cancelled.');
+    else if (connectResult === 'invalid' || connectResult === 'error') setFeedback('Could not complete the Stripe connection. Please try again.');
+    if (addonResult === 'success') setFeedback('Stripe received your add-on checkout. The fee waiver activates after payment confirmation.');
+    else if (addonResult === 'cancelled') setFeedback('Add-on checkout was cancelled; your current registration fee remains unchanged.');
+    if (connectResult || addonResult) {
+      params.delete('stripeConnect');
+      params.delete('platform-fee-addon');
+      const query = params.toString();
+      window.history.replaceState(
+        window.history.state,
+        '',
+        `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`
+      );
+    }
+  }, []);
+  useEffect(() => {
     if (!db.hostingPlans.some((plan) => plan.promoEndsAt)) return;
     const timer = window.setInterval(() => setClockNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
@@ -248,6 +269,22 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
     const expiresAt = subscription.expiresAt || subscription.currentPeriodEnd;
     return !expiresAt || Date.parse(expiresAt) > Date.now();
   });
+  const platformFeeAddonSubscriptions = db.platformFeeAddonSubscriptions || [];
+  const platformFeeAddonSubscription = platformFeeAddonSubscriptions.find(
+    (subscription) =>
+      subscription.userId === auth.userId &&
+      subscription.status === 'active' &&
+      (!subscription.currentPeriodEnd || Date.parse(subscription.currentPeriodEnd) > Date.now())
+  );
+  const platformFeeAddonPastDueSubscription = platformFeeAddonSubscriptions.find(
+    (subscription) => subscription.userId === auth.userId && subscription.status === 'past_due'
+  );
+  const platformFeeAddonPastDue = Boolean(platformFeeAddonPastDueSubscription);
+  const platformFeeAddonPending = platformFeeAddonSubscriptions.some(
+    (subscription) => subscription.userId === auth.userId && subscription.status === 'pending'
+  );
+  const platformFeeAddonActive = Boolean(platformFeeAddonSubscription);
+  const platformFeeAddonOffer = db.platformFeeAddonOffer;
   const activePass = db.hostPerks.some(
     (perk) =>
       perk.userId === auth.userId &&
@@ -268,6 +305,9 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
     (!entry.currentPeriodEnd || Date.parse(entry.currentPeriodEnd) > Date.now())
   );
   const activePlan = db.hostingPlans.find((plan) => plan.id === activePlanId);
+  const tierRegistrationFeePercent = Number.isFinite(Number(activePlan?.platformFeePercent))
+    ? Number(activePlan?.platformFeePercent)
+    : HOSTING_PLAN_TIER_DETAILS[activePlanId].platformFeePercent;
   const hostingFeatureEnabled = (featureId: string) =>
     Boolean(db.hostingFeatures?.some((feature) =>
       feature.id === featureId && feature.planIds.includes(activePlanId)
@@ -485,6 +525,56 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
     const nextDb = databaseFromResult(result);
     if (nextDb) onDatabaseUpdate(nextDb);
     return result;
+  };
+
+  const handleConnectStripe = async () => {
+    setBusyAction('stripe-connect');
+    setFeedback('');
+    try {
+      const token = await auth.getToken();
+      if (!token) throw new Error('Your organizer session has expired. Sign in again.');
+      const response = await fetch('/api/hosting/stripe-connect/authorize', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const result = await response.json() as ApiResult;
+      if (!response.ok) throw new Error(result.error || 'Could not connect Stripe.');
+      if (!result.authorizeUrl) throw new Error('Stripe did not return a connection URL.');
+      window.location.assign(result.authorizeUrl);
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : 'Could not connect Stripe.');
+      setBusyAction('');
+    }
+  };
+
+  const handlePlatformFeeAddonCheckout = async () => {
+    setBusyAction('platform-fee-addon');
+    setFeedback('');
+    try {
+      const result = await makeRequest('/api/hosting/platform-fee-addon/checkout', {});
+      if (result.alreadyActive) {
+        setFeedback(result.message || 'Your no-percentage-fee add-on is already active.');
+        return;
+      }
+      if (!result.checkoutUrl) throw new Error('Stripe did not return an add-on checkout link.');
+      window.location.assign(result.checkoutUrl);
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : 'Could not open add-on checkout.');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleCancelPlatformFeeAddon = async () => {
+    setBusyAction('platform-fee-addon-cancel');
+    setFeedback('');
+    try {
+      await makeRequest('/api/hosting/platform-fee-addon/cancel', {});
+      setFeedback('The no-percentage-fee add-on will remain active through the paid period, then end.');
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : 'Could not schedule add-on cancellation.');
+    } finally {
+      setBusyAction('');
+    }
   };
 
   const handleSaveSetup = async (event: React.FormEvent) => {
@@ -1317,6 +1407,104 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                     : `${perk.discountPercent}% monthly discount for ${perk.monthsGranted} months${perk.startsAt ? `, applied through ${new Date(perk.expiresAt || '').toLocaleDateString()}` : ', applied automatically at your next eligible monthly checkout'}.`}
                 </p>
               ))}
+            <section className="space-y-3 rounded-lg border border-white/10 bg-[#090D12] p-3">
+              <div>
+                <h3 className="text-sm font-semibold text-white">Registration payment routing</h3>
+                <p className="mt-1">
+                  Player registration payments are routed to your connected Stripe account. Your plan&apos;s percentage is collected automatically unless the monthly waiver add-on is active.
+                </p>
+                <p className="mt-1 text-slate-400">
+                  Stripe processing fees are paid by the platform and are separate from the plan percentage.
+                </p>
+                <p className="mt-1 font-semibold text-white">
+                  Current platform percentage: {platformFeeAddonActive ? '0% (waived)' : `${tierRegistrationFeePercent}%`}
+                </p>
+              </div>
+              <p className={hostProfile.stripeAccountId ? 'text-emerald-200' : 'text-amber-200'}>
+                {!hostProfile.stripeAccountId
+                  ? 'Stripe account not connected.'
+                  : hostProfile.stripeAccountChargesEnabled && hostProfile.stripeAccountPayoutsEnabled
+                    ? 'Stripe account connected and ready for payments and payouts.'
+                    : 'Stripe connected; complete account verification to enable payments and payouts.'}
+              </p>
+              <button
+                type="button"
+                disabled={busyAction === 'stripe-connect'}
+                onClick={() => void handleConnectStripe()}
+                className="min-h-10 rounded-lg border border-indigo-300/30 px-3 py-2 text-xs font-semibold text-indigo-100 disabled:opacity-50"
+              >
+                {busyAction === 'stripe-connect'
+                  ? 'Opening Stripe…'
+                  : hostProfile.stripeAccountId
+                    ? 'Review Stripe account'
+                    : 'Connect Stripe Standard'}
+              </button>
+              {platformFeeAddonActive ? (
+                <div className="rounded-lg border border-emerald-300/20 bg-emerald-300/5 p-3">
+                  <p className="font-semibold text-emerald-100">
+                    No percentage fee active
+                    {platformFeeAddonSubscription?.currentPeriodEnd &&
+                      ` through ${new Date(platformFeeAddonSubscription.currentPeriodEnd).toLocaleDateString()}`}
+                  </p>
+                  {platformFeeAddonSubscription?.cancelAtPeriodEnd ? (
+                    <p className="mt-1 text-slate-300">Cancellation is scheduled at the end of the paid period.</p>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busyAction === 'platform-fee-addon-cancel'}
+                      onClick={() => void handleCancelPlatformFeeAddon()}
+                      className="mt-2 min-h-9 rounded-lg border border-amber-300/30 px-3 py-1.5 text-xs font-semibold text-amber-100 disabled:opacity-50"
+                    >
+                      {busyAction === 'platform-fee-addon-cancel' ? 'Scheduling…' : 'Cancel at renewal'}
+                    </button>
+                  )}
+                </div>
+              ) : platformFeeAddonPastDue ? (
+                <div className="rounded-lg border border-amber-300/20 bg-amber-300/5 p-3">
+                  <p className="text-amber-200">The add-on payment needs attention; tier registration fees are currently applied.</p>
+                  {platformFeeAddonPastDueSubscription?.cancelAtPeriodEnd ? (
+                    <p className="mt-1 text-slate-300">Cancellation is scheduled at the end of the paid period.</p>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busyAction === 'platform-fee-addon-cancel'}
+                      onClick={() => void handleCancelPlatformFeeAddon()}
+                      className="mt-2 min-h-9 rounded-lg border border-amber-300/30 px-3 py-1.5 text-xs font-semibold text-amber-100 disabled:opacity-50"
+                    >
+                      {busyAction === 'platform-fee-addon-cancel' ? 'Scheduling…' : 'Cancel add-on'}
+                    </button>
+                  )}
+                </div>
+              ) : platformFeeAddonPending ? (
+                <p className="text-slate-300">Add-on payment is awaiting Stripe confirmation; tier registration fees remain active until it is confirmed.</p>
+              ) : platformFeeAddonOffer?.active ? (
+                <div className="rounded-lg border border-amber-300/20 bg-amber-300/5 p-3">
+                  <p className="font-semibold text-white">{platformFeeAddonOffer.title}</p>
+                  <p className="mt-1 text-slate-300">{platformFeeAddonOffer.description}</p>
+                  <p className="mt-2 font-semibold text-amber-100">
+                    ${platformFeeAddonOffer.monthlyPriceCad.toFixed(2)} CAD / month
+                  </p>
+                  <button
+                    type="button"
+                    disabled={
+                      busyAction === 'platform-fee-addon' ||
+                      !hostProfile.stripeAccountId ||
+                      !hostProfile.stripeAccountChargesEnabled ||
+                      !hostProfile.stripeAccountPayoutsEnabled
+                    }
+                    onClick={() => void handlePlatformFeeAddonCheckout()}
+                    className="mt-2 min-h-10 rounded-lg bg-amber-300 px-3 py-2 text-xs font-bold text-slate-950 disabled:opacity-50"
+                  >
+                    {busyAction === 'platform-fee-addon' ? 'Opening Stripe…' : 'Subscribe to waive the percentage'}
+                  </button>
+                  {!hostProfile.stripeAccountId && (
+                    <p className="mt-2 text-xs text-slate-400">Connect Stripe before purchasing this add-on.</p>
+                  )}
+                </div>
+              ) : (
+                <p>The no-percentage-fee add-on is not currently being offered.</p>
+              )}
+            </section>
             {!activeSubscription && !activePass && !gracePeriodActive &&
               !db.hostPerks.some((perk) => perk.userId === auth.userId && !perk.revokedAt) && (
                 <p>No active hosting plan or owner-granted benefits.</p>

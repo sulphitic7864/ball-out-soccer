@@ -20,6 +20,7 @@ export interface HostingPlanTierDetails {
   maxTeams: number | null;
   maxPlayers: number | null;
   platformFee: string;
+  platformFeePercent: number;
   uiLayouts: number;
   annualPerk: string;
 }
@@ -31,6 +32,7 @@ export const HOSTING_PLAN_TIER_DETAILS: Record<HostingPlan['id'], HostingPlanTie
     maxTeams: 12,
     maxPlayers: 180,
     platformFee: '10%',
+    platformFeePercent: 10,
     uiLayouts: 2,
     annualPerk: 'Paid gear add-ons available',
   },
@@ -40,6 +42,7 @@ export const HOSTING_PLAN_TIER_DETAILS: Record<HostingPlan['id'], HostingPlanTie
     maxTeams: 36,
     maxPlayers: 600,
     platformFee: '6%',
+    platformFeePercent: 6,
     uiLayouts: 6,
     annualPerk: 'Annual organizer gear pack',
   },
@@ -48,7 +51,8 @@ export const HOSTING_PLAN_TIER_DETAILS: Record<HostingPlan['id'], HostingPlanTie
     maxEvents: null,
     maxTeams: null,
     maxPlayers: null,
-    platformFee: 'Custom',
+    platformFee: '4%',
+    platformFeePercent: 4,
     uiLayouts: 10,
     annualPerk: 'Annual league starter pack',
   },
@@ -70,6 +74,7 @@ export const DEFAULT_HOSTING_PLANS: HostingPlan[] = [
     maxTeams: 12,
     maxPlayers: 180,
     platformFee: '10%',
+    platformFeePercent: 10,
     uiLayouts: 2,
     annualPerk: 'Paid gear add-ons available',
     features: [
@@ -98,6 +103,7 @@ export const DEFAULT_HOSTING_PLANS: HostingPlan[] = [
     maxTeams: 36,
     maxPlayers: 600,
     platformFee: '6%',
+    platformFeePercent: 6,
     uiLayouts: 6,
     annualPerk: 'Annual organizer gear pack',
     features: [
@@ -125,12 +131,13 @@ export const DEFAULT_HOSTING_PLANS: HostingPlan[] = [
     maxEvents: null,
     maxTeams: null,
     maxPlayers: null,
-    platformFee: 'Custom',
+    platformFee: '4%',
+    platformFeePercent: 4,
     uiLayouts: 10,
     annualPerk: 'Annual league starter pack',
     features: [
       'Unlimited events and teams',
-      'Custom platform fee',
+      '4% platform fee',
       '10 UI layouts',
       'Custom URL slug',
       'Annual league starter pack',
@@ -178,4 +185,11 @@ export const DEFAULT_LINK_LEAGUE_OFFERING: LinkLeagueOffering = {
   priceCad: 50,
   title: 'Link Your League',
   description: 'Publish your league schedule and send players to your own website to register.',
+};
+
+export const DEFAULT_PLATFORM_FEE_ADDON_OFFER = {
+  active: false,
+  title: 'No Percentage Fee Add-on',
+  description: 'Pay a fixed monthly price instead of the platform registration percentage.',
+  monthlyPriceCad: 0,
 };

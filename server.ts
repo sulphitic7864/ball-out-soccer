@@ -49,6 +49,7 @@ import type {
   WaitlistEntry,
   HostingFeature,
   LinkLeagueOffering,
+  PlatformFeeAddonSubscription,
   SuperAdminAuditEntry,
   HostSport,
 } from './src/types.ts';
@@ -66,6 +67,7 @@ import {
   DEFAULT_HOSTING_FEATURES,
   DEFAULT_HOSTING_PLANS,
   DEFAULT_LINK_LEAGUE_OFFERING,
+  DEFAULT_PLATFORM_FEE_ADDON_OFFER,
 } from './src/utils/hostingPlanTiers.ts';
 import { DEFAULT_WHAT_ARE_WE_COPY } from './src/utils/whatAreWeCopy.ts';
 
@@ -322,6 +324,8 @@ function createEmptyDatabase(): LeagueDatabase {
     hostingSubscriptions: [],
     linkLeagueOffering: { ...DEFAULT_LINK_LEAGUE_OFFERING },
     leagueLinkSubscriptions: [],
+    platformFeeAddonOffer: { ...DEFAULT_PLATFORM_FEE_ADDON_OFFER },
+    platformFeeAddonSubscriptions: [],
     hostProfiles: [],
     hostPerks: [],
     superAdminAuditLog: [],
@@ -356,7 +360,7 @@ function createEmptyDatabase(): LeagueDatabase {
     pressConferences,
     matchReactions,
     teamAchievements,
-    schemaVersion: 6,
+    schemaVersion: 7,
     communityRetentionDays: 0,
     communityPostingMode: 'everyone',
   };
@@ -442,7 +446,18 @@ function normalizeLeagueDatabase(state: LeagueDatabase): LeagueDatabase {
             maxEvents: plan.maxEvents ?? defaults.maxEvents,
             maxTeams: plan.maxTeams ?? defaults.maxTeams,
             maxPlayers: plan.maxPlayers ?? defaults.maxPlayers,
-            platformFee: plan.platformFee ?? defaults.platformFee,
+            platformFeePercent:
+              Number.isFinite(Number(plan.platformFeePercent)) &&
+              Number(plan.platformFeePercent) >= 0 &&
+              Number(plan.platformFeePercent) <= 100
+                ? Number(plan.platformFeePercent)
+                : defaults.platformFeePercent,
+            platformFee:
+              Number.isFinite(Number(plan.platformFeePercent)) &&
+              Number(plan.platformFeePercent) >= 0 &&
+              Number(plan.platformFeePercent) <= 100
+                ? `${Number(plan.platformFeePercent)}%`
+                : defaults.platformFee,
             uiLayouts: plan.uiLayouts ?? defaults.uiLayouts,
             annualPerk: plan.annualPerk ?? defaults.annualPerk,
           };
@@ -465,6 +480,13 @@ function normalizeLeagueDatabase(state: LeagueDatabase): LeagueDatabase {
     ...DEFAULT_LINK_LEAGUE_OFFERING,
     ...(state.linkLeagueOffering || {}),
   };
+  state.platformFeeAddonOffer = {
+    ...DEFAULT_PLATFORM_FEE_ADDON_OFFER,
+    ...(state.platformFeeAddonOffer || {}),
+  };
+  state.platformFeeAddonSubscriptions = Array.isArray(state.platformFeeAddonSubscriptions)
+    ? state.platformFeeAddonSubscriptions
+    : [];
   state.leagueLinkSubscriptions = Array.isArray(state.leagueLinkSubscriptions)
     ? state.leagueLinkSubscriptions
     : [];
@@ -1020,10 +1042,15 @@ function scopeLeagueDatabase(
         subscription.userId === identity?.userId &&
         (subscription.status === 'active' || subscription.status === 'past_due')
     ),
+    platformFeeAddonSubscriptions: (source.platformFeeAddonSubscriptions || []).filter(
+      (subscription) => subscription.userId === identity?.userId
+    ),
     leagueLinkSubscriptions: (source.leagueLinkSubscriptions || []).filter(
       (subscription) => ownedLeagueIds.has(subscription.leagueId)
     ),
-    hostProfiles: source.hostProfiles.filter((profile) => profile.userId === identity?.userId),
+    hostProfiles: source.hostProfiles
+      .filter((profile) => profile.userId === identity?.userId)
+      .map(({ stripeConnectState: _state, stripeConnectStateExpiresAt: _expiresAt, ...profile }) => profile),
     hostPerks: source.hostPerks.filter((perk) => perk.userId === identity?.userId),
   };
 }
@@ -1317,6 +1344,14 @@ export async function createApp() {
   const stripe = process.env.STRIPE_SECRET_KEY
     ? new Stripe(process.env.STRIPE_SECRET_KEY)
     : undefined;
+  class RegistrationPaymentRoutingError extends Error {
+    constructor(message: string) {
+      super(message);
+      this.name = 'RegistrationPaymentRoutingError';
+    }
+  }
+  const registrationPaymentErrorMessage = (error: unknown, fallback: string): string =>
+    error instanceof RegistrationPaymentRoutingError ? error.message : fallback;
   const verifiedIdentity = async (
     req: express.Request,
     res: express.Response
@@ -1400,6 +1435,94 @@ export async function createApp() {
         ?.planId || 'starter';
     }
     return 'starter';
+  };
+  const activePlatformFeeAddon = (userId: string): PlatformFeeAddonSubscription | undefined =>
+    db.platformFeeAddonSubscriptions?.find((subscription) => {
+      if (subscription.userId !== userId || subscription.status !== 'active') return false;
+      return !subscription.currentPeriodEnd || Date.parse(subscription.currentPeriodEnd) > Date.now();
+    });
+  const registrationPaymentRouting = async (
+    league: League,
+    amountCad: number
+  ): Promise<{
+    paymentIntentData: Stripe.Checkout.SessionCreateParams.PaymentIntentData;
+    metadata: Record<string, string>;
+  }> => {
+    if (!league.ownerUserId) return { paymentIntentData: {}, metadata: {} };
+    const profile = db.hostProfiles.find((entry) => entry.userId === league.ownerUserId);
+    if (!profile?.stripeAccountId) {
+      throw new RegistrationPaymentRoutingError(
+        'The league host must connect Stripe before collecting registration payments.'
+      );
+    }
+    if (!stripe) throw new RegistrationPaymentRoutingError('Stripe payments are not configured on this server.');
+    const account = await stripe.accounts.retrieve(profile.stripeAccountId);
+    if ('deleted' in account) {
+      profile.stripeAccountId = undefined;
+      profile.stripeAccountChargesEnabled = false;
+      profile.stripeAccountPayoutsEnabled = false;
+      saveDatabase(db);
+      throw new RegistrationPaymentRoutingError('The league host connected Stripe account is no longer available.');
+    }
+    profile.stripeAccountChargesEnabled = account.charges_enabled;
+    profile.stripeAccountPayoutsEnabled = account.payouts_enabled;
+    if (!account.charges_enabled || !account.payouts_enabled) {
+      saveDatabase(db);
+      throw new RegistrationPaymentRoutingError(
+        'The league host must finish Stripe account setup before collecting registration payments.'
+      );
+    }
+    const plan = db.hostingPlans.find((entry) => entry.id === hostingPlanForUser(league.ownerUserId!));
+    const feePercent = activePlatformFeeAddon(league.ownerUserId)
+      ? 0
+      : Math.min(
+          100,
+          Math.max(
+            0,
+            Number.isFinite(Number(plan?.platformFeePercent))
+              ? Number(plan?.platformFeePercent)
+              : HOSTING_PLAN_TIER_DETAILS[hostingPlanForUser(league.ownerUserId)].platformFeePercent
+          )
+        );
+    const amountCents = Math.max(0, Math.round(amountCad * 100));
+    const applicationFeeAmountCents = Math.round((amountCents * feePercent) / 100);
+    const metadata = {
+      stripeDestinationAccountId: account.id,
+      platformFeePercent: String(feePercent),
+      platformFeeAmountCents: String(applicationFeeAmountCents),
+    };
+    const paymentIntentData: Stripe.Checkout.SessionCreateParams.PaymentIntentData = {
+      on_behalf_of: account.id,
+      transfer_data: { destination: account.id },
+      metadata,
+      ...(applicationFeeAmountCents > 0
+        ? { application_fee_amount: applicationFeeAmountCents }
+        : {}),
+    };
+    return { paymentIntentData, metadata };
+  };
+  const refundRegistrationPayment = async (
+    paymentIntentId: string,
+    idempotencyKey: string,
+    amountCents?: number
+  ): Promise<void> => {
+    if (!stripe) throw new Error('Stripe payments are not configured on this server.');
+    const intent = await stripe.paymentIntents.retrieve(paymentIntentId);
+    const destinationAccountId = intent.metadata?.stripeDestinationAccountId;
+    const platformFeeAmountCents = Number(intent.metadata?.platformFeeAmountCents || 0);
+    await stripe.refunds.create(
+      {
+        payment_intent: paymentIntentId,
+        ...(amountCents !== undefined ? { amount: amountCents } : {}),
+        ...(destinationAccountId
+          ? {
+              reverse_transfer: true,
+              ...(platformFeeAmountCents > 0 ? { refund_application_fee: true } : {}),
+            }
+          : {}),
+      },
+      { idempotencyKey }
+    );
   };
   const hostingFeatureEnabled = (userId: string, featureId: string): boolean =>
     db.hostingFeatures?.some(
@@ -1918,26 +2041,31 @@ export async function createApp() {
     accountId: string,
     feeOverride?: number
   ): Promise<string> => {
-    if (player.registrationCheckoutSessionId) {
-      const previousSession = await paymentClient.checkout.sessions.retrieve(
-        player.registrationCheckoutSessionId
-      );
-      if (previousSession.status === 'open' && previousSession.url) {
-        return previousSession.url;
-      }
-      if (previousSession.status === 'complete') {
-        throw new Error('Payment is processing. Refresh your registration shortly.');
-      }
-    }
-
     const feeDue = Math.max(
       0,
       (feeOverride ?? league.entryFeeSolo) - (player.registrationPaidAmount || 0)
     );
     if (feeDue <= 0) throw new Error('There is no unpaid registration balance.');
+    const routing = await registrationPaymentRouting(league, feeDue);
+    if (player.registrationCheckoutSessionId) {
+      const previousSession = await paymentClient.checkout.sessions.retrieve(
+        player.registrationCheckoutSessionId
+      );
+      if (previousSession.status === 'open' && previousSession.url) {
+        const sameRouting =
+          previousSession.metadata?.stripeDestinationAccountId ===
+            routing.metadata.stripeDestinationAccountId &&
+          previousSession.metadata?.platformFeeAmountCents === routing.metadata.platformFeeAmountCents;
+        if (sameRouting) return previousSession.url;
+        await paymentClient.checkout.sessions.expire(previousSession.id);
+      }
+      if (previousSession.status === 'complete') {
+        throw new Error('Payment is processing. Refresh your registration shortly.');
+      }
+    }
     const session = await paymentClient.checkout.sessions.create({
       mode: 'payment',
-      payment_intent_data: { capture_method: 'automatic' },
+      payment_intent_data: { ...routing.paymentIntentData, capture_method: 'automatic' },
       customer_email: player.email,
       allowed_payment_method_types: ['card'],
       line_items: [
@@ -1957,6 +2085,7 @@ export async function createApp() {
         leagueId: league.id,
         accountEmail: player.email.trim().toLowerCase(),
         accountId,
+        ...routing.metadata,
       },
       success_url: `${appBaseUrl()}/programs?registrationPayment=success&registrationPlayerId=${encodeURIComponent(player.id)}`,
       cancel_url: `${appBaseUrl()}/programs?registrationPayment=cancelled`,
@@ -1975,18 +2104,26 @@ export async function createApp() {
     if (!partner) throw new Error('On-call partner details are missing.');
     const feeDue = Math.max(0, league.entryFeeSolo / 2 - (partner.partnerSharePaid || 0));
     if (feeDue <= 0) throw new Error('The partner share is already paid.');
+    const routing = await registrationPaymentRouting(league, feeDue);
     if (partner.partnerCheckoutSessionId) {
       const previousSession = await paymentClient.checkout.sessions.retrieve(
         partner.partnerCheckoutSessionId
       );
-      if (previousSession.status === 'open' && previousSession.url) return previousSession.url;
+      if (previousSession.status === 'open' && previousSession.url) {
+        const sameRouting =
+          previousSession.metadata?.stripeDestinationAccountId ===
+            routing.metadata.stripeDestinationAccountId &&
+          previousSession.metadata?.platformFeeAmountCents === routing.metadata.platformFeeAmountCents;
+        if (sameRouting) return previousSession.url;
+        await paymentClient.checkout.sessions.expire(previousSession.id);
+      }
       if (previousSession.status === 'complete') {
         throw new Error('Partner payment is processing. Refresh the registration shortly.');
       }
     }
     const session = await paymentClient.checkout.sessions.create({
       mode: 'payment',
-      payment_intent_data: { capture_method: 'automatic' },
+      payment_intent_data: { ...routing.paymentIntentData, capture_method: 'automatic' },
       customer_email: partner.partnerEmail,
       allowed_payment_method_types: ['card'],
       line_items: [
@@ -2006,6 +2143,7 @@ export async function createApp() {
         leagueId: league.id,
         partnerEmail: partner.partnerEmail.trim().toLowerCase(),
         partnerInviteToken: partner.partnerInviteToken || '',
+        ...routing.metadata,
       },
       success_url: `${appBaseUrl()}/programs?onCallPayment=success&registrationPlayerId=${encodeURIComponent(player.id)}`,
       cancel_url: `${appBaseUrl()}/programs?onCallPayment=cancelled`,
@@ -2381,12 +2519,17 @@ export async function createApp() {
       const amountDue = Math.round((team.totalFee - team.amountPaid) * 100) / 100;
       teamBalanceChargeLocks.add(team.id);
       try {
+        const routing = await registrationPaymentRouting(league, amountDue);
         if (team.balanceCheckoutSessionId && team.balanceCheckoutAmountCents === Math.round(amountDue * 100)) {
           const checkout = await paymentClient.checkout.sessions.retrieve(team.balanceCheckoutSessionId);
-          if (checkout.status === 'open' || checkout.status === 'complete') {
+          const sameRouting =
+            checkout.metadata?.stripeDestinationAccountId === routing.metadata.stripeDestinationAccountId &&
+            checkout.metadata?.platformFeeAmountCents === routing.metadata.platformFeeAmountCents;
+          if ((checkout.status === 'open' || checkout.status === 'complete') && sameRouting) {
             results.push({ teamId: team.id, teamName: team.name, status: 'checkout-pending', amount: amountDue });
             continue;
           }
+          if (checkout.status === 'open') await paymentClient.checkout.sessions.expire(checkout.id);
         }
         if (!team.stripeCustomerId || !team.stripePaymentMethodId) {
           team.lastBalanceCollectionAttemptDate = attemptDate;
@@ -2400,6 +2543,7 @@ export async function createApp() {
         }
         const intent = await paymentClient.paymentIntents.create(
           {
+            ...routing.paymentIntentData,
             amount: Math.round(amountDue * 100),
             currency: (process.env.STRIPE_CURRENCY || 'cad').toLowerCase(),
             customer: team.stripeCustomerId,
@@ -2407,10 +2551,10 @@ export async function createApp() {
             off_session: true,
             confirm: true,
             description: `${league.name} team fee — ${team.name}`,
-            metadata: { leagueId: league.id, teamId: team.id },
+            metadata: { leagueId: league.id, teamId: team.id, ...routing.metadata },
           },
           {
-            idempotencyKey: `team-balance-${league.id}-${team.id}-${attemptDate}-${team.stripePaymentMethodId}`,
+            idempotencyKey: `team-balance-${league.id}-${team.id}-${attemptDate}-${team.stripePaymentMethodId}-${routing.metadata.platformFeeAmountCents || 'none'}-${routing.metadata.stripeDestinationAccountId || 'platform'}`,
           }
         );
         if (intent.status !== 'succeeded') {
@@ -4450,6 +4594,37 @@ export async function createApp() {
             .sort((left, right) => left - right)[0];
           if (periodEnd) linkSubscription.currentPeriodEnd = new Date(periodEnd * 1000).toISOString();
         }
+        if (metadata.purpose === 'platform_fee_addon') {
+          const addonSubscription = db.platformFeeAddonSubscriptions?.find(
+            (entry) =>
+              entry.userId === metadata.userId &&
+              entry.stripeCheckoutSessionId === session.id
+          );
+          if (!addonSubscription) {
+            throw new Error('No-percentage-fee add-on checkout does not match a recorded purchase.');
+          }
+          const stripeSubscriptionId =
+            typeof session.subscription === 'string'
+              ? session.subscription
+              : session.subscription?.id;
+          if (!stripeSubscriptionId) throw new Error('No-percentage-fee add-on checkout has no subscription.');
+          const stripeSubscription = await stripe.subscriptions.retrieve(stripeSubscriptionId);
+          addonSubscription.stripeSubscriptionId = stripeSubscription.id;
+          addonSubscription.status =
+            stripeSubscription.status === 'active' || stripeSubscription.status === 'trialing'
+              ? 'active'
+              : stripeSubscription.status === 'past_due' || stripeSubscription.status === 'unpaid'
+                ? 'past_due'
+                : stripeSubscription.status === 'canceled' || stripeSubscription.status === 'incomplete_expired'
+                  ? 'cancelled'
+                  : 'pending';
+          const periodEnd = stripeSubscription.items.data
+            .map((item) => item.current_period_end)
+            .filter((timestamp) => timestamp > 0)
+            .sort((left, right) => left - right)[0];
+          if (periodEnd) addonSubscription.currentPeriodEnd = new Date(periodEnd * 1000).toISOString();
+          addonSubscription.cancelAtPeriodEnd = stripeSubscription.cancel_at_period_end;
+        }
         if (metadata.purpose === 'captain_payment_method' && session.mode === 'setup') {
           const team = db.teams.find((entry) => entry.id === metadata.teamId);
           const setupIntentId =
@@ -4512,9 +4687,9 @@ export async function createApp() {
             capacityAvailable &&
             Math.round(paidAmount * 100) === Math.round(expectedAmount * 100);
           if (!validPayment) {
-            await stripe.refunds.create(
-              { payment_intent: paymentIntentId },
-              { idempotencyKey: `refund-invalid-captain-registration-${session.id}` }
+            await refundRegistrationPayment(
+              paymentIntentId,
+              `refund-invalid-captain-registration-${session.id}`
             );
             if (!capacityAvailable) team.registrationUnavailable = true;
           } else {
@@ -4578,9 +4753,9 @@ export async function createApp() {
               team.stripeCustomerId === sessionCustomerId &&
               outstandingBalance === Math.round(paidAmount * 100));
           if (!validPayment) {
-            await stripe.refunds.create(
-              { payment_intent: paymentIntentId },
-              { idempotencyKey: `refund-invalid-team-balance-${session.id}` }
+            await refundRegistrationPayment(
+              paymentIntentId,
+              `refund-invalid-team-balance-${session.id}`
             );
           } else if (!alreadyProcessed) {
             team.amountPaid = Math.min(team.totalFee, team.amountPaid + paidAmount);
@@ -4625,9 +4800,9 @@ export async function createApp() {
                 ) * 100
               );
           if (!validPayment) {
-            await stripe.refunds.create(
-              { payment_intent: paymentIntentId },
-              { idempotencyKey: `refund-invalid-solo-registration-${session.id}` }
+            await refundRegistrationPayment(
+              paymentIntentId,
+              `refund-invalid-solo-registration-${session.id}`
             );
           } else {
             const nowIso = new Date().toISOString();
@@ -4698,9 +4873,9 @@ export async function createApp() {
             Math.round(paidAmount * 100) ===
               Math.round(Math.max(0, league.entryFeeSolo / 2) * 100);
           if (!validPayment) {
-            await stripe.refunds.create(
-              { payment_intent: paymentIntentId },
-              { idempotencyKey: `refund-invalid-on-call-partner-${session.id}` }
+            await refundRegistrationPayment(
+              paymentIntentId,
+              `refund-invalid-on-call-partner-${session.id}`
             );
           } else {
             const nowIso = new Date().toISOString();
@@ -4754,9 +4929,9 @@ export async function createApp() {
               standby.email.trim().toLowerCase() === metadata.accountEmail?.trim().toLowerCase() &&
               Math.round(paidAmount * 100) === Math.round(Math.max(0, league.entryFeeSolo) * 100));
           if (!validPayment) {
-            await stripe.refunds.create(
-              { payment_intent: paymentIntentId },
-              { idempotencyKey: `refund-invalid-standby-registration-${session.id}` }
+            await refundRegistrationPayment(
+              paymentIntentId,
+              `refund-invalid-standby-registration-${session.id}`
             );
           } else {
             standby.registrationPaidAmount = paidAmount;
@@ -4797,17 +4972,17 @@ export async function createApp() {
               (inviter.registrationPaidAmount ?? 0) >= invite.selfFee &&
               Math.round(paidAmount * 100) === Math.round(Math.max(0, invite.friendFee) * 100));
           if (!validPayment) {
-            await stripe.refunds.create(
-              { payment_intent: paymentIntentId },
-              { idempotencyKey: `refund-invalid-free-agent-friend-${session.id}` }
+            await refundRegistrationPayment(
+              paymentIntentId,
+              `refund-invalid-free-agent-friend-${session.id}`
             );
           } else if (!alreadyAccepted) {
             try {
               acceptFreeAgentFriendInvite(invite, paymentIntentId);
             } catch (error) {
-              await stripe.refunds.create(
-                { payment_intent: paymentIntentId },
-                { idempotencyKey: `refund-unavailable-free-agent-friend-${session.id}` }
+              await refundRegistrationPayment(
+                paymentIntentId,
+                `refund-unavailable-free-agent-friend-${session.id}`
               );
               invite.checkoutSessionId = undefined;
               console.error('Unable to complete paid free-agent friend registration.', error);
@@ -4866,15 +5041,12 @@ export async function createApp() {
             }
 
             if (invite.checkoutSessionId !== session.id) {
-              await stripe.refunds.create(
-                { payment_intent: paymentIntentId },
-                { idempotencyKey: `refund-stale-roster-checkout-${session.id}` }
+              await refundRegistrationPayment(
+                paymentIntentId,
+                `refund-stale-roster-checkout-${session.id}`
               );
             } else if (paidEmail !== invite.invitedEmail?.toLowerCase()) {
-              await stripe.refunds.create(
-                { payment_intent: paymentIntentId },
-                { idempotencyKey: `refund-email-mismatch-${invite.id}` }
-              );
+              await refundRegistrationPayment(paymentIntentId, `refund-email-mismatch-${invite.id}`);
               invite.status = 'Declined';
               invite.paymentIntentId = paymentIntentId;
             } else if (
@@ -4889,10 +5061,7 @@ export async function createApp() {
               !invite.waiverSignedAt ||
               !invite.waiverSignatureName?.trim()
             ) {
-              await stripe.refunds.create(
-                { payment_intent: paymentIntentId },
-                { idempotencyKey: `refund-invalid-roster-invite-${invite.id}` }
-              );
+              await refundRegistrationPayment(paymentIntentId, `refund-invalid-roster-invite-${invite.id}`);
               invite.status = 'Declined';
               invite.paymentIntentId = paymentIntentId;
             } else {
@@ -4900,12 +5069,10 @@ export async function createApp() {
                 ? Math.min(invite.feeDue || paidAmount, paidAmount)
                 : 0;
               if (captainRefund > 0 && team.captainPaymentIntentId) {
-                await stripe.refunds.create(
-                  {
-                    payment_intent: team.captainPaymentIntentId,
-                    amount: Math.round(captainRefund * 100),
-                  },
-                  { idempotencyKey: `refund-captain-for-invite-${invite.id}` }
+                await refundRegistrationPayment(
+                  team.captainPaymentIntentId,
+                  `refund-captain-for-invite-${invite.id}`,
+                  Math.round(captainRefund * 100)
                 );
               }
               const nowIso = new Date().toISOString();
@@ -4952,6 +5119,14 @@ export async function createApp() {
         }
         if (session.metadata?.purpose === 'league_link_subscription') {
           const pending = db.leagueLinkSubscriptions?.find(
+            (entry) =>
+              entry.stripeCheckoutSessionId === session.id &&
+              entry.status === 'pending'
+          );
+          if (pending) pending.status = 'cancelled';
+        }
+        if (session.metadata?.purpose === 'platform_fee_addon') {
+          const pending = db.platformFeeAddonSubscriptions?.find(
             (entry) =>
               entry.stripeCheckoutSessionId === session.id &&
               entry.status === 'pending'
@@ -5018,6 +5193,43 @@ export async function createApp() {
           if (periodEnd) {
             leagueLinkSubscription.currentPeriodEnd = new Date(periodEnd * 1000).toISOString();
           }
+        }
+        const platformFeeAddon = db.platformFeeAddonSubscriptions?.find(
+          (entry) => entry.stripeSubscriptionId === stripeSubscription.id
+        );
+        if (platformFeeAddon) {
+          platformFeeAddon.status =
+            stripeSubscription.status === 'active' || stripeSubscription.status === 'trialing'
+              ? 'active'
+              : stripeSubscription.status === 'canceled'
+                ? 'cancelled'
+                : stripeSubscription.status === 'past_due' || stripeSubscription.status === 'unpaid'
+                  ? 'past_due'
+                  : platformFeeAddon.status;
+          const periodEnd = stripeSubscription.items.data
+            .map((item) => item.current_period_end)
+            .filter((timestamp) => timestamp > 0)
+            .sort((left, right) => left - right)[0];
+          if (periodEnd) platformFeeAddon.currentPeriodEnd = new Date(periodEnd * 1000).toISOString();
+          platformFeeAddon.cancelAtPeriodEnd = stripeSubscription.cancel_at_period_end;
+        }
+      } else if (event.type === 'account.updated') {
+        const account = event.data.object as Stripe.Account;
+        const profile = db.hostProfiles.find((entry) => entry.stripeAccountId === account.id);
+        if (profile) {
+          profile.stripeAccountChargesEnabled = account.charges_enabled;
+          profile.stripeAccountPayoutsEnabled = account.payouts_enabled;
+        }
+      } else if (event.type === 'account.application.deauthorized') {
+        const connectedAccountId = event.account;
+        const profile = connectedAccountId
+          ? db.hostProfiles.find((entry) => entry.stripeAccountId === connectedAccountId)
+          : undefined;
+        if (profile) {
+          profile.stripeAccountId = undefined;
+          profile.stripeAccountChargesEnabled = false;
+          profile.stripeAccountPayoutsEnabled = false;
+          profile.stripeAccountConnectedAt = undefined;
         }
       }
 
@@ -5383,12 +5595,20 @@ export async function createApp() {
     );
     if (captainPaymentDue > 0 && captain.registrationStatus !== 'Complete') {
       try {
+        const league = db.leagues.find((entry) => entry.id === team.leagueId);
+        if (!league) return res.status(404).json({ error: 'League not found.' });
+        const routing = await registrationPaymentRouting(league, captainPaymentDue);
         if (team.captainRegistrationSessionId) {
           const previousSession = await paymentClient.checkout.sessions.retrieve(
             team.captainRegistrationSessionId
           );
           if (previousSession.status === 'open' && previousSession.url) {
-            return res.json({ checkoutUrl: previousSession.url });
+            const sameRouting =
+              previousSession.metadata?.stripeDestinationAccountId ===
+                routing.metadata.stripeDestinationAccountId &&
+              previousSession.metadata?.platformFeeAmountCents === routing.metadata.platformFeeAmountCents;
+            if (sameRouting) return res.json({ checkoutUrl: previousSession.url });
+            await paymentClient.checkout.sessions.expire(previousSession.id);
           }
           if (previousSession.status === 'complete') {
             return res.status(409).json({ error: 'Payment is processing. Refresh your registration shortly.' });
@@ -5409,6 +5629,7 @@ export async function createApp() {
             },
           ],
           payment_intent_data: {
+            ...routing.paymentIntentData,
             capture_method: 'automatic',
             setup_future_usage: 'off_session',
             metadata: {
@@ -5416,6 +5637,7 @@ export async function createApp() {
               teamId: team.id,
               captainId: captain.id,
               captainAccountId: identity.userId,
+              ...routing.metadata,
             },
           },
           metadata: {
@@ -5423,6 +5645,7 @@ export async function createApp() {
             teamId: team.id,
             captainId: captain.id,
             captainAccountId: identity.userId,
+            ...routing.metadata,
           },
           success_url: `${appBaseUrl()}/programs?registrationPayment=success`,
           cancel_url: `${appBaseUrl()}/programs?registrationPayment=cancelled`,
@@ -5433,7 +5656,9 @@ export async function createApp() {
         return res.json({ checkoutUrl: session.url });
       } catch (error) {
         console.error(`Unable to create captain registration checkout for team ${team.id}.`, error);
-        return res.status(502).json({ error: 'Could not start secure registration payment. Please try again.' });
+        return res.status(502).json({
+          error: registrationPaymentErrorMessage(error, 'Could not start secure registration payment. Please try again.'),
+        });
       }
     }
     if (team.seasonFeeSettled || team.totalFee <= team.amountPaid) {
@@ -5499,17 +5724,23 @@ export async function createApp() {
 
     const amountDue = Math.max(0, Math.round((team.totalFee - team.amountPaid) * 100) / 100);
     if (amountDue <= 0) return res.json({ complete: true });
+    const league = db.leagues.find((entry) => entry.id === team.leagueId);
+    if (!league) return res.status(404).json({ error: 'League not found.' });
     if (teamBalanceChargeLocks.has(team.id)) {
       return res.status(409).json({ error: 'A balance payment is already processing. Try again shortly.' });
     }
 
     teamBalanceChargeLocks.add(team.id);
     try {
+      const routing = await registrationPaymentRouting(league, amountDue);
       if (team.balanceCheckoutSessionId) {
         const previousSession = await paymentClient.checkout.sessions.retrieve(team.balanceCheckoutSessionId);
         if (
           previousSession.status === 'open' &&
           team.balanceCheckoutAmountCents === Math.round(amountDue * 100) &&
+          previousSession.metadata?.stripeDestinationAccountId ===
+            routing.metadata.stripeDestinationAccountId &&
+          previousSession.metadata?.platformFeeAmountCents === routing.metadata.platformFeeAmountCents &&
           previousSession.url
         ) {
           return res.json({ checkoutUrl: previousSession.url });
@@ -5533,8 +5764,6 @@ export async function createApp() {
       team.captainAccountId = identity.userId;
       team.registrationPaymentsRequireStripe = true;
       saveDatabase(db);
-      const league = db.leagues.find((entry) => entry.id === team.leagueId);
-      if (!league) return res.status(404).json({ error: 'League not found.' });
       const session = await paymentClient.checkout.sessions.create({
         mode: 'payment',
         customer: team.stripeCustomerId,
@@ -5550,6 +5779,7 @@ export async function createApp() {
           },
         ],
         payment_intent_data: {
+          ...routing.paymentIntentData,
           capture_method: 'automatic',
           setup_future_usage: 'off_session',
           metadata: {
@@ -5558,6 +5788,7 @@ export async function createApp() {
             leagueId: league.id,
             captainId: captain.id,
             captainAccountId: identity.userId,
+            ...routing.metadata,
           },
         },
         metadata: {
@@ -5566,6 +5797,7 @@ export async function createApp() {
           leagueId: league.id,
           captainId: captain.id,
           captainAccountId: identity.userId,
+          ...routing.metadata,
         },
         success_url: `${appBaseUrl()}/dashboard?balancePayment=success`,
         cancel_url: `${appBaseUrl()}/dashboard?balancePayment=cancelled`,
@@ -5578,7 +5810,9 @@ export async function createApp() {
       return res.json({ checkoutUrl: session.url });
     } catch (error) {
       console.error(`Unable to create team balance Checkout session for team ${team.id}.`, error);
-      return res.status(502).json({ error: 'Could not start secure balance payment. Please try again.' });
+      return res.status(502).json({
+        error: registrationPaymentErrorMessage(error, 'Could not start secure balance payment. Please try again.'),
+      });
     } finally {
       teamBalanceChargeLocks.delete(team.id);
     }
@@ -5655,18 +5889,24 @@ export async function createApp() {
     }
 
     try {
+      const routing = await registrationPaymentRouting(league, invite.feeDue);
       if (invite.checkoutSessionId) {
         const previousSession = await paymentClient.checkout.sessions.retrieve(invite.checkoutSessionId);
         if (previousSession.payment_status === 'paid') {
           return res.status(409).json({ error: 'Payment is complete and awaiting confirmation.' });
         }
         if (previousSession.status === 'open') {
+          const sameRouting =
+            previousSession.metadata?.stripeDestinationAccountId ===
+              routing.metadata.stripeDestinationAccountId &&
+            previousSession.metadata?.platformFeeAmountCents === routing.metadata.platformFeeAmountCents;
+          if (sameRouting && previousSession.url) return res.json({ checkoutUrl: previousSession.url });
           await paymentClient.checkout.sessions.expire(previousSession.id);
         }
       }
       const session = await paymentClient.checkout.sessions.create({
         mode: 'payment',
-        payment_intent_data: { capture_method: 'automatic' },
+        payment_intent_data: { ...routing.paymentIntentData, capture_method: 'automatic' },
         customer_email: identity.email,
         allowed_payment_method_types: ['card'],
         line_items: [
@@ -5683,6 +5923,7 @@ export async function createApp() {
           purpose: 'roster_invite_payment',
           teamInviteId: invite.id,
           teamId: invite.teamId,
+          ...routing.metadata,
         },
         success_url: `${appBaseUrl()}/programs?invitePayment=success`,
         cancel_url: `${appBaseUrl()}/programs?invitePayment=cancelled`,
@@ -5697,7 +5938,9 @@ export async function createApp() {
       res.json({ checkoutUrl: session.url });
     } catch (error) {
       console.error(`Unable to create Stripe checkout for team invite ${invite.id}.`, error);
-      res.status(502).json({ error: 'Could not start secure checkout. Please try again.' });
+      res.status(502).json({
+        error: registrationPaymentErrorMessage(error, 'Could not start secure checkout. Please try again.'),
+      });
     }
   });
 
@@ -6432,6 +6675,14 @@ export async function createApp() {
         return res.status(400).json({ error: 'Plan prices must be between $0 and $100,000 CAD, or unset.' });
       }
       if (
+        typeof plan.platformFeePercent !== 'number' ||
+        !Number.isFinite(plan.platformFeePercent) ||
+        plan.platformFeePercent < 0 ||
+        plan.platformFeePercent > 100
+      ) {
+        return res.status(400).json({ error: 'Registration platform fees must be between 0% and 100%.' });
+      }
+      if (
         plan.promoTargetPlanId !== undefined &&
         plan.promoTargetPlanId !== null &&
         !['starter', 'league', 'club'].includes(String(plan.promoTargetPlanId))
@@ -6479,7 +6730,8 @@ export async function createApp() {
         maxEvents: plan.maxEvents === null || Number.isInteger(Number(plan.maxEvents)) ? (plan.maxEvents === null ? null : Number(plan.maxEvents)) : undefined,
         maxTeams: plan.maxTeams === null || Number.isInteger(Number(plan.maxTeams)) ? (plan.maxTeams === null ? null : Number(plan.maxTeams)) : undefined,
         maxPlayers: plan.maxPlayers === null || Number.isInteger(Number(plan.maxPlayers)) ? (plan.maxPlayers === null ? null : Number(plan.maxPlayers)) : undefined,
-        platformFee: typeof plan.platformFee === 'string' ? plan.platformFee.trim().slice(0, 80) : undefined,
+        platformFee: `${plan.platformFeePercent}%`,
+        platformFeePercent: plan.platformFeePercent,
         uiLayouts: Number.isInteger(Number(plan.uiLayouts)) ? Number(plan.uiLayouts) : undefined,
         annualPerk: typeof plan.annualPerk === 'string' ? plan.annualPerk.trim().slice(0, 160) : undefined,
         active: plan.active,
@@ -6609,6 +6861,33 @@ export async function createApp() {
         description: linkLeagueOffering.description.trim(),
       };
     }
+    const platformFeeAddonOffer = req.body?.platformFeeAddonOffer;
+    if (platformFeeAddonOffer !== undefined) {
+      if (
+        !platformFeeAddonOffer ||
+        typeof platformFeeAddonOffer !== 'object' ||
+        typeof platformFeeAddonOffer.active !== 'boolean' ||
+        typeof platformFeeAddonOffer.monthlyPriceCad !== 'number' ||
+        !Number.isFinite(platformFeeAddonOffer.monthlyPriceCad) ||
+        platformFeeAddonOffer.monthlyPriceCad < 0 ||
+        platformFeeAddonOffer.monthlyPriceCad > 10000 ||
+        (platformFeeAddonOffer.active && platformFeeAddonOffer.monthlyPriceCad <= 0) ||
+        typeof platformFeeAddonOffer.title !== 'string' ||
+        !platformFeeAddonOffer.title.trim() ||
+        platformFeeAddonOffer.title.trim().length > 100 ||
+        typeof platformFeeAddonOffer.description !== 'string' ||
+        !platformFeeAddonOffer.description.trim() ||
+        platformFeeAddonOffer.description.trim().length > 500
+      ) {
+        return res.status(400).json({ error: 'Configure a valid monthly no-percentage-fee add-on.' });
+      }
+      db.platformFeeAddonOffer = {
+        active: platformFeeAddonOffer.active,
+        monthlyPriceCad: platformFeeAddonOffer.monthlyPriceCad,
+        title: platformFeeAddonOffer.title.trim(),
+        description: platformFeeAddonOffer.description.trim(),
+      };
+    }
     if (features !== undefined) {
       for (const plan of normalizedPlans) {
         const selectedFeatures = (db.hostingFeatures || []).filter((feature) =>
@@ -6622,7 +6901,7 @@ export async function createApp() {
       }
     }
     db.hostingPlans = normalizedPlans;
-    db.schemaVersion = Math.max(db.schemaVersion || 0, 6);
+    db.schemaVersion = Math.max(db.schemaVersion || 0, 7);
     saveDatabase(db);
     res.json(db);
   });
@@ -6700,6 +6979,191 @@ export async function createApp() {
     db.hostingPromoCodes?.splice(promoIndex, 1);
     saveDatabase(db);
     return res.json(db);
+  });
+
+  app.get('/api/hosting/stripe-connect/authorize', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'host-admin') {
+      return res.status(403).json({ error: 'Organizer access is required to connect Stripe.' });
+    }
+    if (!stripe || !process.env.STRIPE_CONNECT_CLIENT_ID) {
+      return res.status(503).json({
+        error: 'Stripe Connect is not configured. Set STRIPE_CONNECT_CLIENT_ID and register the callback URL.',
+      });
+    }
+    const profile = db.hostProfiles.find((entry) => entry.userId === identity.userId);
+    if (!profile?.setupCompletedAt) {
+      return res.status(409).json({ error: 'Complete organizer onboarding before connecting Stripe.' });
+    }
+    const state = randomBytes(32).toString('hex');
+    profile.stripeConnectState = state;
+    profile.stripeConnectStateExpiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+    saveDatabase(db);
+    const authorizeUrl = new URL('https://connect.stripe.com/oauth/authorize');
+    authorizeUrl.searchParams.set('response_type', 'code');
+    authorizeUrl.searchParams.set('client_id', process.env.STRIPE_CONNECT_CLIENT_ID);
+    authorizeUrl.searchParams.set('scope', 'read_write');
+    authorizeUrl.searchParams.set('state', state);
+    authorizeUrl.searchParams.set('redirect_uri', `${appBaseUrl()}/api/hosting/stripe-connect/callback`);
+    return res.json({ authorizeUrl: authorizeUrl.toString() });
+  });
+
+  app.get('/api/hosting/stripe-connect/callback', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    const profile = db.hostProfiles.find((entry) => entry.userId === identity.userId);
+    const state = typeof req.query.state === 'string' ? req.query.state : '';
+    const stateExpiry = Date.parse(profile?.stripeConnectStateExpiresAt || '');
+    if (
+      !profile ||
+      !state ||
+      !profile.stripeConnectState ||
+      state !== profile.stripeConnectState ||
+      !Number.isFinite(stateExpiry) ||
+      stateExpiry <= Date.now()
+    ) {
+      return res.redirect(`${appBaseUrl()}/admin?stripeConnect=invalid`);
+    }
+    profile.stripeConnectState = undefined;
+    profile.stripeConnectStateExpiresAt = undefined;
+    saveDatabase(db);
+    if (req.query.error) return res.redirect(`${appBaseUrl()}/admin?stripeConnect=denied`);
+    const code = typeof req.query.code === 'string' ? req.query.code : '';
+    if (!stripe || !code) return res.redirect(`${appBaseUrl()}/admin?stripeConnect=error`);
+    try {
+      const token = await stripe.oauth.token({ grant_type: 'authorization_code', code });
+      if (!token.stripe_user_id) throw new Error('Stripe Connect authorization returned no account ID.');
+      const account = await stripe.accounts.retrieve(token.stripe_user_id);
+      if ('deleted' in account) throw new Error('Stripe returned a deleted connected account.');
+      profile.stripeAccountId = account.id;
+      profile.stripeAccountChargesEnabled = account.charges_enabled;
+      profile.stripeAccountPayoutsEnabled = account.payouts_enabled;
+      profile.stripeAccountConnectedAt = new Date().toISOString();
+      saveDatabase(db);
+      return res.redirect(`${appBaseUrl()}/admin?stripeConnect=success`);
+    } catch (error) {
+      console.error(`Unable to connect Stripe for host ${identity.userId}.`, error);
+      return res.redirect(`${appBaseUrl()}/admin?stripeConnect=error`);
+    }
+  });
+
+  app.post('/api/hosting/platform-fee-addon/checkout', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'host-admin') {
+      return res.status(403).json({ error: 'Organizer access is required to purchase this add-on.' });
+    }
+    const offer = db.platformFeeAddonOffer;
+    if (!offer?.active || offer.monthlyPriceCad <= 0) {
+      return res.status(409).json({ error: 'The no-percentage-fee add-on is not currently available.' });
+    }
+    if (activePlatformFeeAddon(identity.userId)) {
+      return res.json({ alreadyActive: true, message: 'Your no-percentage-fee add-on is already active.' });
+    }
+    if (
+      db.platformFeeAddonSubscriptions?.some(
+        (subscription) => subscription.userId === identity.userId && subscription.status === 'past_due'
+      )
+    ) {
+      return res.status(409).json({
+        error: 'Resolve or cancel the existing no-percentage-fee subscription before starting another.',
+      });
+    }
+    const profile = db.hostProfiles.find((entry) => entry.userId === identity.userId);
+    if (!profile?.stripeAccountId) {
+      return res.status(409).json({ error: 'Connect a Stripe account before purchasing this add-on.' });
+    }
+    const paymentClient = requireStripe(res);
+    if (!paymentClient) return;
+    try {
+      const account = await paymentClient.accounts.retrieve(profile.stripeAccountId);
+      if ('deleted' in account || !account.charges_enabled || !account.payouts_enabled) {
+        return res.status(409).json({ error: 'Finish Stripe account setup before purchasing this add-on.' });
+      }
+      const pending = db.platformFeeAddonSubscriptions?.find(
+        (subscription) => subscription.userId === identity.userId && subscription.status === 'pending'
+      );
+      if (pending?.stripeCheckoutSessionId) {
+        const previousSession = await paymentClient.checkout.sessions.retrieve(pending.stripeCheckoutSessionId);
+        if (previousSession.status === 'open' && previousSession.url) {
+          return res.json({ checkoutUrl: previousSession.url });
+        }
+        if (previousSession.status === 'complete' && previousSession.payment_status === 'paid') {
+          return res.status(409).json({
+            error: 'Stripe is confirming your add-on subscription. Refresh this page before trying again.',
+          });
+        }
+        pending.status = 'cancelled';
+      }
+      const subscription: PlatformFeeAddonSubscription = {
+        userId: identity.userId,
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      };
+      db.platformFeeAddonSubscriptions = db.platformFeeAddonSubscriptions || [];
+      db.platformFeeAddonSubscriptions.push(subscription);
+      const metadata = { purpose: 'platform_fee_addon', userId: identity.userId };
+      const checkout = await paymentClient.checkout.sessions.create({
+        mode: 'subscription',
+        customer_email: identity.email,
+        line_items: [{
+          quantity: 1,
+          price_data: {
+            currency: 'cad',
+            unit_amount: Math.round(offer.monthlyPriceCad * 100),
+            recurring: { interval: 'month' },
+            product_data: { name: offer.title },
+          },
+        }],
+        metadata,
+        subscription_data: { metadata },
+        success_url: `${appBaseUrl()}/admin?platform-fee-addon=success`,
+        cancel_url: `${appBaseUrl()}/admin?platform-fee-addon=cancelled`,
+      });
+      if (!checkout.url) throw new Error('Stripe did not return an add-on checkout URL.');
+      subscription.stripeCheckoutSessionId = checkout.id;
+      saveDatabase(db);
+      return res.json({ checkoutUrl: checkout.url });
+    } catch (error) {
+      console.error(`Unable to create platform fee add-on checkout for host ${identity.userId}.`, error);
+      return res.status(500).json({ error: 'Could not open add-on checkout. Please try again.' });
+    }
+  });
+
+  app.post('/api/hosting/platform-fee-addon/cancel', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'host-admin') {
+      return res.status(403).json({ error: 'Organizer access is required to manage this add-on.' });
+    }
+    const subscription = db.platformFeeAddonSubscriptions?.find(
+      (entry) =>
+        entry.userId === identity.userId &&
+        (entry.status === 'active' || entry.status === 'past_due')
+    );
+    if (!subscription?.stripeSubscriptionId) {
+      return res.status(404).json({ error: 'No active no-percentage-fee add-on was found.' });
+    }
+    const paymentClient = requireStripe(res);
+    if (!paymentClient) return;
+    try {
+      const updated = await paymentClient.subscriptions.update(subscription.stripeSubscriptionId, {
+        cancel_at_period_end: true,
+      });
+      const periodEnd = updated.items.data
+        .map((item) => item.current_period_end)
+        .filter((timestamp) => timestamp > 0)
+        .sort((left, right) => left - right)[0];
+      subscription.cancelAtPeriodEnd = true;
+      if (periodEnd) subscription.currentPeriodEnd = new Date(periodEnd * 1000).toISOString();
+      saveDatabase(db);
+      const visibleLeagueIds = await visibleLeagueIdsForRequest(req, identity);
+      return res.json({ db: scopeLeagueDatabase(db, visibleLeagueIds, identity) });
+    } catch (error) {
+      console.error(`Unable to schedule platform fee add-on cancellation for host ${identity.userId}.`, error);
+      return res.status(500).json({ error: 'Could not schedule add-on cancellation. Please try again.' });
+    }
   });
 
   app.post('/api/hosting/checkout', async (req, res) => {
@@ -10641,6 +11105,7 @@ export async function createApp() {
                 totalFee,
                 Math.round((totalFee / Math.max(1, targetPlayers)) * 100) / 100
               );
+        const routing = await registrationPaymentRouting(league, captainPaymentDue);
         const registrationSession = await paymentClient.checkout.sessions.create({
           mode: 'payment',
           customer: customer.id,
@@ -10656,6 +11121,7 @@ export async function createApp() {
             },
           ],
           payment_intent_data: {
+            ...routing.paymentIntentData,
             capture_method: 'automatic',
             setup_future_usage: 'off_session',
             metadata: {
@@ -10663,6 +11129,7 @@ export async function createApp() {
               teamId,
               captainId,
               captainAccountId: identity.userId,
+              ...routing.metadata,
             },
           },
           metadata: {
@@ -10670,6 +11137,7 @@ export async function createApp() {
             teamId,
             captainId,
             captainAccountId: identity.userId,
+            ...routing.metadata,
           },
           success_url: `${appBaseUrl()}/programs?registrationPayment=success&registrationTeamId=${encodeURIComponent(teamId)}`,
           cancel_url: `${appBaseUrl()}/programs?registrationPayment=cancelled`,
@@ -10680,7 +11148,9 @@ export async function createApp() {
       }
     } catch (error) {
       console.error(`Unable to create Stripe registration payment for team ${teamId}.`, error);
-      return res.status(502).json({ error: 'Could not start secure registration payment. Please try again.' });
+      return res.status(502).json({
+        error: registrationPaymentErrorMessage(error, 'Could not start secure registration payment. Please try again.'),
+      });
     }
     newTeam.stripeCustomerId = stripeCustomerId;
     newTeam.captainRegistrationSessionId = captainRegistrationSessionId;
@@ -10965,9 +11435,10 @@ export async function createApp() {
         feeDue: expectedShare,
       };
       try {
+        const routing = await registrationPaymentRouting(league, expectedShare);
         const session = await paymentClient.checkout.sessions.create({
           mode: 'payment',
-          payment_intent_data: { capture_method: 'automatic' },
+          payment_intent_data: { ...routing.paymentIntentData, capture_method: 'automatic' },
           customer_email: identity.email,
           allowed_payment_method_types: ['card'],
           line_items: [
@@ -10984,6 +11455,7 @@ export async function createApp() {
             purpose: 'roster_invite_payment',
             teamInviteId: invite.id,
             teamId: team.id,
+            ...routing.metadata,
           },
           success_url: `${appBaseUrl()}/programs?invitePayment=success`,
           cancel_url: `${appBaseUrl()}/programs?invitePayment=cancelled`,
@@ -10995,7 +11467,9 @@ export async function createApp() {
         return res.json({ checkoutUrl: session.url, db, team, invite, amountDue: expectedShare });
       } catch (error) {
         console.error(`Unable to create split-pay checkout for team ${team.id}.`, error);
-        return res.status(502).json({ error: 'Could not start secure checkout. Please try again.' });
+        return res.status(502).json({
+          error: registrationPaymentErrorMessage(error, 'Could not start secure checkout. Please try again.'),
+        });
       }
     }
 
@@ -11252,7 +11726,9 @@ export async function createApp() {
         });
       } catch (error) {
         console.error(`Unable to create free-agent checkout for player ${existingPlayer.id}.`, error);
-        return res.status(502).json({ error: 'Could not start secure registration payment. Please try again.' });
+        return res.status(502).json({
+          error: registrationPaymentErrorMessage(error, 'Could not start secure registration payment. Please try again.'),
+        });
       }
     }
 
@@ -11448,7 +11924,9 @@ export async function createApp() {
         );
       } catch (error) {
         console.error(`Unable to create free-agent checkout for player ${newPlayer.id}.`, error);
-        return res.status(502).json({ error: 'Could not start secure registration payment. Please try again.' });
+        return res.status(502).json({
+          error: registrationPaymentErrorMessage(error, 'Could not start secure registration payment. Please try again.'),
+        });
       }
     }
     if (paymentProcessed && onCallPartner && fullFee > 0) {
@@ -11477,7 +11955,10 @@ export async function createApp() {
       } catch (error) {
         console.error('Unable to create on-call partner checkout.', error);
         return res.status(502).json({
-          error: 'Could not create the partner’s secure payment link. Please try again.',
+          error: registrationPaymentErrorMessage(
+            error,
+            'Could not create the partner’s secure payment link. Please try again.'
+          ),
         });
       }
     }
@@ -12201,10 +12682,16 @@ export async function createApp() {
     const paymentClient = requireStripe(res);
     if (!paymentClient) return;
     try {
+      const routing = await registrationPaymentRouting(league, invite.friendFee);
       if (invite.checkoutSessionId) {
         const previousSession = await paymentClient.checkout.sessions.retrieve(invite.checkoutSessionId);
         if (previousSession.status === 'open' && previousSession.url) {
-          return res.json({ checkoutUrl: previousSession.url });
+          const sameRouting =
+            previousSession.metadata?.stripeDestinationAccountId ===
+              routing.metadata.stripeDestinationAccountId &&
+            previousSession.metadata?.platformFeeAmountCents === routing.metadata.platformFeeAmountCents;
+          if (sameRouting) return res.json({ checkoutUrl: previousSession.url });
+          await paymentClient.checkout.sessions.expire(previousSession.id);
         }
         if (previousSession.status === 'complete') {
           return res.status(409).json({ error: 'Payment is processing. Refresh your registration shortly.' });
@@ -12212,7 +12699,7 @@ export async function createApp() {
       }
       const session = await paymentClient.checkout.sessions.create({
         mode: 'payment',
-        payment_intent_data: { capture_method: 'automatic' },
+        payment_intent_data: { ...routing.paymentIntentData, capture_method: 'automatic' },
         customer_email: identity.email,
         allowed_payment_method_types: ['card'],
         line_items: [
@@ -12229,6 +12716,7 @@ export async function createApp() {
           purpose: 'free_agent_friend_payment',
           inviteId: invite.id,
           inviterPlayerId: inviter.id,
+          ...routing.metadata,
         },
         success_url: `${appBaseUrl()}/programs?registrationPayment=success`,
         cancel_url: `${appBaseUrl()}/programs?registrationPayment=cancelled`,
@@ -12239,7 +12727,9 @@ export async function createApp() {
       return res.json({ checkoutUrl: session.url });
     } catch (error) {
       console.error(`Unable to create friend registration Checkout session for invite ${invite.id}.`, error);
-      return res.status(502).json({ error: 'Could not start secure friend registration payment. Please try again.' });
+      return res.status(502).json({
+        error: registrationPaymentErrorMessage(error, 'Could not start secure friend registration payment. Please try again.'),
+      });
     }
   });
 
@@ -12321,7 +12811,9 @@ export async function createApp() {
         return res.status(409).json({ error: error.message });
       }
       console.error(`Unable to create free-agent checkout for player ${player.id}.`, error);
-      return res.status(502).json({ error: 'Could not start secure registration payment. Please try again.' });
+      return res.status(502).json({
+        error: registrationPaymentErrorMessage(error, 'Could not start secure registration payment. Please try again.'),
+      });
     }
   });
 
@@ -12459,12 +12951,18 @@ export async function createApp() {
       const paymentClient = requireStripe(res);
       if (!paymentClient) return;
       try {
+        const routing = await registrationPaymentRouting(league, fee);
         if (existing?.registrationCheckoutSessionId) {
           const previousSession = await paymentClient.checkout.sessions.retrieve(
             existing.registrationCheckoutSessionId
           );
           if (previousSession.status === 'open' && previousSession.url) {
-            return res.json({ db, checkoutUrl: previousSession.url });
+            const sameRouting =
+              previousSession.metadata?.stripeDestinationAccountId ===
+                routing.metadata.stripeDestinationAccountId &&
+              previousSession.metadata?.platformFeeAmountCents === routing.metadata.platformFeeAmountCents;
+            if (sameRouting) return res.json({ db, checkoutUrl: previousSession.url });
+            await paymentClient.checkout.sessions.expire(previousSession.id);
           }
           if (previousSession.status === 'complete') {
             return res.status(409).json({ error: 'Payment is processing. Refresh your standby registration shortly.' });
@@ -12472,7 +12970,7 @@ export async function createApp() {
         }
         const session = await paymentClient.checkout.sessions.create({
           mode: 'payment',
-          payment_intent_data: { capture_method: 'automatic' },
+          payment_intent_data: { ...routing.paymentIntentData, capture_method: 'automatic' },
           customer_email: normalizedEmail,
           allowed_payment_method_types: ['card'],
           line_items: [
@@ -12491,6 +12989,7 @@ export async function createApp() {
             leagueId: league.id,
             standbyEntryId: entry.id,
             accountEmail: normalizedEmail,
+            ...routing.metadata,
           },
           success_url: `${appBaseUrl()}/programs?registrationPayment=success`,
           cancel_url: `${appBaseUrl()}/programs?registrationPayment=cancelled`,
@@ -12503,7 +13002,9 @@ export async function createApp() {
         return res.json({ db, checkoutUrl: session.url });
       } catch (error) {
         console.error('Unable to create standby registration Checkout session.', error);
-        return res.status(502).json({ error: 'Could not start secure standby payment. Please try again.' });
+        return res.status(502).json({
+          error: registrationPaymentErrorMessage(error, 'Could not start secure standby payment. Please try again.'),
+        });
       }
     }
     if (existing) Object.assign(existing, entry);
