@@ -148,7 +148,12 @@ function getRouteState(): {
     'sponsors',
   ];
 
-  if (pathname === '/admin' || pathname.startsWith('/admin/')) {
+  if (
+    pathname === '/admin' ||
+    pathname.startsWith('/admin/') ||
+    pathname === '/super-admin' ||
+    pathname.startsWith('/super-admin/')
+  ) {
     return {
       tab: 'admin',
       leagueType: 'All',
@@ -197,6 +202,10 @@ export default function App() {
   const [playerNavigationUnlocked, setPlayerNavigationUnlocked] = useState(
     () => window.location.pathname === '/player-leagues'
   );
+  const isOrganizerAdminRoute =
+    currentPath === '/admin' || currentPath.startsWith('/admin/');
+  const isSuperAdminRoute =
+    currentPath === '/super-admin' || currentPath.startsWith('/super-admin/');
   const organizerSlug = /^\/o\/([^/]+)$/i.exec(currentPath)?.[1]?.toLowerCase();
   const [communitySection, setCommunitySection] = useState<CommunitySection>('chat');
   const [marketSubTab, setMarketSubTab] = useState<
@@ -289,7 +298,7 @@ export default function App() {
       community: '/community',
       'player-leagues': '/player-leagues',
       account: '/dashboard',
-      admin: '/admin',
+      admin: '/super-admin',
     };
     const nextPath = routes[tab];
     if (tab === 'player-leagues') setPlayerNavigationUnlocked(true);
@@ -397,7 +406,7 @@ export default function App() {
   };
 
   const navigateToAdminSection = (section: AdminSection) => {
-    const nextPath = section === 'leagues' ? '/admin' : `/admin/${section}`;
+    const nextPath = section === 'leagues' ? '/super-admin' : `/super-admin/${section}`;
     setActiveAdminSection(section);
     setActiveTab('admin');
     if (window.location.pathname !== nextPath) window.history.pushState({}, '', nextPath);
@@ -408,7 +417,12 @@ export default function App() {
   const navigateToPage = (path: string) => {
     if (window.location.pathname !== path) window.history.pushState({}, '', path);
     setCurrentPath(path);
-    if (path === '/admin' || path.startsWith('/admin/')) {
+    if (
+      path === '/admin' ||
+      path.startsWith('/admin/') ||
+      path === '/super-admin' ||
+      path.startsWith('/super-admin/')
+    ) {
       const section = path.split('/')[2] as AdminSection | undefined;
       const validSections: AdminSection[] = [
         'referee', 'leagues', 'supercup', 'customizer', 'staff', 'ops', 'community',
@@ -437,6 +451,23 @@ export default function App() {
     }
     window.scrollTo({ top: 0 });
   };
+
+  useEffect(() => {
+    if (!auth.isLoaded || !auth.isSignedIn) return;
+    if (isOrganizerAdminRoute && auth.isAdmin) {
+      navigateToPage(`/super-admin${currentPath.slice('/admin'.length)}`);
+    } else if (isSuperAdminRoute && auth.isHostAdmin) {
+      navigateToPage('/admin');
+    }
+  }, [
+    auth.isAdmin,
+    auth.isHostAdmin,
+    auth.isLoaded,
+    auth.isSignedIn,
+    currentPath,
+    isOrganizerAdminRoute,
+    isSuperAdminRoute,
+  ]);
 
   useEffect(() => {
     if (!auth.isSignedIn) {
@@ -1099,7 +1130,10 @@ export default function App() {
             }}
           />
         )}
-        {activeTab === 'admin' && auth.isLoaded && auth.isHostAdmin && (
+        {activeTab === 'admin' &&
+          isOrganizerAdminRoute &&
+          auth.isLoaded &&
+          auth.isHostAdmin && (
           <HostAdminPortal
             db={db}
             onDatabaseUpdate={handleDatabaseUpdate}
@@ -1243,7 +1277,10 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'admin' && auth.isLoaded && auth.isAdmin && (
+        {activeTab === 'admin' &&
+          isSuperAdminRoute &&
+          auth.isLoaded &&
+          auth.isAdmin && (
           <AdminRefDashboard
             db={db}
             initialSection={activeAdminSection}

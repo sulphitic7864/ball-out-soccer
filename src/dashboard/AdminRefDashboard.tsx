@@ -332,7 +332,7 @@ export const AdminRefDashboard: React.FC<AdminRefDashboardProps> = ({
                     return (
                       <a
                         key={item.id}
-                        href={item.id === 'leagues' ? '/admin' : `/admin/${item.id}`}
+                        href={item.id === 'leagues' ? '/super-admin' : `/super-admin/${item.id}`}
                         aria-label={item.label}
                         aria-current={isActive ? 'page' : undefined}
                         title={adminSidebarCollapsed ? item.label : undefined}

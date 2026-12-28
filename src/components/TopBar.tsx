@@ -374,15 +374,15 @@ export const TopBar: React.FC<TopBarProps> = ({
                   )}
                   {auth.isLoaded && auth.isSignedIn && auth.isAdmin && (
                     <a
-                      href="/admin"
+                      href="/super-admin"
                       onClick={(event) => {
                         event.preventDefault();
                         setAccountMenuOpen(false);
-                        onNavigateToPage('/admin');
+                        onNavigateToPage('/super-admin');
                       }}
                       className="flex min-h-10 w-full items-center rounded-lg px-3 text-left text-sm font-medium text-slate-300 hover:bg-white/10 hover:text-white"
                     >
-                      Platform owner
+                      Super Admin
                     </a>
                   )}
                   <button
