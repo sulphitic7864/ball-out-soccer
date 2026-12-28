@@ -17,13 +17,17 @@ import type {
   TournamentEventFormat,
   Venue,
   HostingPlan,
+  HostingLayoutId,
+  LeagueTheme,
 } from '../../types.ts';
 
 import type { AdminDashboardPageScope } from '../useAdminDashboardState.tsx';
 import { DEFAULT_WHAT_ARE_WE_COPY } from '../../utils/whatAreWeCopy.ts';
+import { HOSTING_LAYOUTS } from '../../utils/hostingPlanTiers.ts';
+import { HostingLayoutPicker } from '../../components/HostingLayoutPicker.tsx';
 
 export function CustomizerPage({ scope }: { scope: AdminDashboardPageScope }) {
-  const { Palette, Save, StandardModal, Trophy, brandAbout, brandBannerEnabled, brandBannerText, brandName, brandRules, brandTagline, brandWaiverDocumentName, brandWaiverDocumentUrl, busy, db, handleApplyColorSwatch, handleSaveBrand, handleWaiverDocumentUpload, setBrandAbout, setBrandBannerEnabled, setBrandBannerText, setBrandName, setBrandRules, setBrandTagline, setBrandWaiverDocumentName, setBrandWaiverDocumentUrl, setWaiverUploadStatus, waiverUploadStatus, waiverUploading } = scope;
+  const { Palette, StandardModal, brandAbout, brandBannerEnabled, brandBannerText, brandName, brandRules, brandTagline, brandWaiverDocumentName, brandWaiverDocumentUrl, busy, db, handleApplyColorSwatch, handlePatchLeague, handleSaveBrand, handleWaiverDocumentUpload, setBrandAbout, setBrandBannerEnabled, setBrandBannerText, setBrandName, setBrandRules, setBrandTagline, setBrandWaiverDocumentName, setBrandWaiverDocumentUrl, setWaiverUploadStatus, waiverUploadStatus, waiverUploading } = scope;
   const [whatAreWeCopy, setWhatAreWeCopy] = useState<Record<string, string>>({
     ...DEFAULT_WHAT_ARE_WE_COPY,
     ...db.brand.whatAreWeCopy,
@@ -36,6 +40,37 @@ export function CustomizerPage({ scope }: { scope: AdminDashboardPageScope }) {
   const [brandModalOpen, setBrandModalOpen] = useState(false);
   const [copyModalOpen, setCopyModalOpen] = useState(false);
   const [pendingSwatch, setPendingSwatch] = useState<{ name: string; primary: string; accent: string } | null>(null);
+  const [selectedLeagueId, setSelectedLeagueId] = useState(db.leagues[0]?.id || '');
+  const selectedLeague = db.leagues.find((league) => league.id === selectedLeagueId);
+  const [selectedLayoutId, setSelectedLayoutId] = useState<HostingLayoutId>(
+    selectedLeague?.layoutId || 'classic'
+  );
+  const [leagueThemeDraft, setLeagueThemeDraft] = useState<LeagueTheme>(
+    selectedLeague?.theme || {
+      primary: '#10B981',
+      secondary: '#059669',
+      background: '#090D12',
+      surface: '#111821',
+      textAccent: '#34D399',
+    }
+  );
+  const [savingLeagueBrand, setSavingLeagueBrand] = useState(false);
+  const [leagueBrandStatus, setLeagueBrandStatus] = useState('');
+  useEffect(() => {
+    if (!db.leagues.some((league) => league.id === selectedLeagueId)) {
+      setSelectedLeagueId(db.leagues[0]?.id || '');
+    }
+  }, [db.leagues, selectedLeagueId]);
+  useEffect(() => {
+    setSelectedLayoutId(selectedLeague?.layoutId || 'classic');
+    setLeagueThemeDraft(selectedLeague?.theme || {
+      primary: '#10B981',
+      secondary: '#059669',
+      background: '#090D12',
+      surface: '#111821',
+      textAccent: '#34D399',
+    });
+  }, [selectedLeague?.id, selectedLeague?.layoutId, selectedLeague?.theme]);
   useEffect(() => {
     setWhatAreWeCopy({ ...DEFAULT_WHAT_ARE_WE_COPY, ...db.brand.whatAreWeCopy });
   }, [db.brand.whatAreWeCopy]);
@@ -82,6 +117,23 @@ export function CustomizerPage({ scope }: { scope: AdminDashboardPageScope }) {
       setSavingWhatAreWeCopy(false);
     }
   };
+  const saveLeagueBrand = async () => {
+    if (!selectedLeague) return;
+    setSavingLeagueBrand(true);
+    setLeagueBrandStatus('');
+    try {
+      const saved = await handlePatchLeague(selectedLeague.id, {
+        layoutId: selectedLayoutId,
+        theme: leagueThemeDraft,
+        primaryColor: leagueThemeDraft.primary,
+      });
+      setLeagueBrandStatus(saved ? 'League layout and colors saved.' : 'Could not save this league’s branding.');
+    } catch (error) {
+      setLeagueBrandStatus(error instanceof Error ? error.message : 'Could not save this league’s branding.');
+    } finally {
+      setSavingLeagueBrand(false);
+    }
+  };
   const whatAreWeCopySections = Object.keys(DEFAULT_WHAT_ARE_WE_COPY).reduce<Record<string, string[]>>(
     (sections, key) => {
       const section = key.split('.')[0] || 'other';
@@ -92,6 +144,77 @@ export function CustomizerPage({ scope }: { scope: AdminDashboardPageScope }) {
   );
   return (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <section className="lg:col-span-12 rounded-2xl border border-white/10 bg-[#111821] p-6">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <h2 className="font-display text-xl font-bold text-white">League Brand Customization</h2>
+                <p className="mt-1 text-xs text-slate-400">
+                  Preview all ten player-page layouts and apply a layout and five-color theme to any league.
+                </p>
+              </div>
+              <label className="min-w-60 text-xs text-slate-300">
+                Choose league
+                <select
+                  value={selectedLeagueId}
+                  onChange={(event) => setSelectedLeagueId(event.target.value)}
+                  disabled={db.leagues.length === 0 || savingLeagueBrand}
+                  className="mt-1.5 min-h-10 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 text-sm text-white disabled:opacity-50"
+                >
+                  {db.leagues.length === 0 && <option value="">No leagues available</option>}
+                  {db.leagues.map((league) => (
+                    <option key={league.id} value={league.id}>{league.name}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            {selectedLeague ? (
+              <>
+                <div className="mt-5">
+                  <HostingLayoutPicker
+                    layouts={HOSTING_LAYOUTS}
+                    selectedLayoutId={selectedLayoutId}
+                    onSelect={setSelectedLayoutId}
+                    disabled={savingLeagueBrand}
+                  />
+                </div>
+                <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                  {([
+                    ['primary', 'Primary'],
+                    ['secondary', 'Secondary'],
+                    ['background', 'Background'],
+                    ['surface', 'Surface / card'],
+                    ['textAccent', 'Text / accent'],
+                  ] as const).map(([key, label]) => (
+                    <label key={key} className="text-xs text-slate-400">{label}
+                      <input
+                        type="color"
+                        value={leagueThemeDraft[key]}
+                        onChange={(event) =>
+                          setLeagueThemeDraft((current) => ({ ...current, [key]: event.target.value }))
+                        }
+                        className="mt-1 h-10 w-full rounded-lg border border-white/10 bg-[#111821] p-1"
+                      />
+                    </label>
+                  ))}
+                </div>
+                <div className="mt-4 flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    disabled={savingLeagueBrand}
+                    onClick={() => void saveLeagueBrand()}
+                    className="min-h-10 rounded-lg bg-emerald-500 px-4 text-xs font-bold text-slate-950 disabled:opacity-50"
+                  >
+                    {savingLeagueBrand ? 'Saving…' : 'Save league branding'}
+                  </button>
+                  {leagueBrandStatus && <p role="status" className="text-xs text-slate-300">{leagueBrandStatus}</p>}
+                </div>
+              </>
+            ) : (
+              <p className="mt-5 rounded-lg border border-white/10 bg-[#090D12] p-4 text-sm text-slate-400">
+                Create a league to preview and set its player-page layout and colors here.
+              </p>
+            )}
+          </section>
           <div className="lg:col-span-7 rounded-2xl border border-white/10 bg-[#111821] p-6">
             <h2 className="font-display text-xl font-bold text-white">Visual Site &amp; Brand Customizer</h2>
             <p className="mt-1 text-xs text-slate-400">Edit site identity, banner, and waiver content in a focused editor.</p>

@@ -22,6 +22,7 @@ import {
   HOSTING_PLAN_TIER_DETAILS,
 } from '../utils/hostingPlanTiers.ts';
 import { SupportDeskPanel } from '../components/SupportDeskPanel.tsx';
+import { HostingLayoutPicker } from '../components/HostingLayoutPicker.tsx';
 
 interface HostAdminPortalProps {
   db: LeagueDatabase;
@@ -1614,18 +1615,20 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                   </div>
                   <div className="space-y-3 rounded-xl border border-white/10 bg-[#090D12] p-3">
                     <div>
-                      <h4 className="text-sm font-semibold text-white">Customization studio</h4>
+                      <h4 className="text-sm font-semibold text-white">Brand customization</h4>
                       <p className="mt-1 text-xs text-slate-400">
-                        Choose a layout and five colors. These theme settings are applied to player-facing pages.
+                      Preview your plan’s available layouts, then choose one and set five colors for player-facing pages.
                       </p>
                     </div>
-                    <label className="block text-xs text-slate-400">Player-facing layout
-                      <select value={layoutDraft} disabled={availableLayouts.length === 0} onChange={(event) => setLayoutDraft(event.target.value as HostingLayoutId)} className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#111821] px-3 text-sm text-white disabled:opacity-50">
-                        {availableLayouts.length === 0 && <option value="classic">No layouts included</option>}
-                        {availableLayouts.map((layout) => <option key={layout.id} value={layout.id}>{layout.name}</option>)}
-                      </select>
-                      <span className="mt-1 block">Your {activePlan?.name || planTierDetails.displayName} plan includes {planTierDetails.uiLayouts} assigned layout options.</span>
-                    </label>
+                    <p className="text-xs text-slate-400">
+                    Your {activePlan?.name || planTierDetails.displayName} plan includes {planTierDetails.uiLayouts} assigned layout options.
+                    </p>
+                    <HostingLayoutPicker
+                    layouts={availableLayouts}
+                    selectedLayoutId={layoutDraft}
+                    onSelect={setLayoutDraft}
+                    disabled={busyAction === 'save-settings'}
+                    />
                     <div className="grid gap-3 sm:grid-cols-2">
                       {([
                         ['primary', 'Primary'],

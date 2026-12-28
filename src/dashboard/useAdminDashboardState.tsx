@@ -355,6 +355,12 @@ export function useAdminDashboardState({ db, initialSection, onNavigateSection, 
         { id: 'customizer' as const, label: 'Brand Customizer', icon: <Palette className="h-4 w-4" />, adminOnly: true },
       ],
     },
+    {
+      label: 'Workspace Preview',
+      items: [
+        { id: 'admin-preview' as const, label: 'Admin', icon: <Eye className="h-4 w-4" />, adminOnly: true },
+      ],
+    },
   ]
     .map((group) => ({
       ...group,
@@ -1044,12 +1050,12 @@ export function useAdminDashboardState({ db, initialSection, onNavigateSection, 
     }
   };
 
-  const handlePatchLeague = async (lid: string, patch: Record<string, unknown>) => {
+  const handlePatchLeague = async (lid: string, patch: Record<string, unknown>): Promise<boolean> => {
     const token = await account.getToken();
     if (!token) {
       account.openSignIn();
       setStatusMsg('Your sign-in session has expired. Sign in again before updating this league.');
-      return;
+      return false;
     }
     const res = await fetch(`/api/leagues/${lid}`, {
       method: 'PATCH',
@@ -1065,8 +1071,10 @@ export function useAdminDashboardState({ db, initialSection, onNavigateSection, 
       setStatusMsg(
         `League & field configuration updated live.${waitlistNotificationMessage(data.waitlistNotification)}${capacityWaitlistNotificationMessage(data.capacityWaitlistNotification)}`
       );
+      return true;
     } else {
       setStatusMsg(data.error || 'Could not update league');
+      return false;
     }
   };
 
