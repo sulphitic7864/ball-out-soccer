@@ -372,7 +372,11 @@ export const TopBar: React.FC<TopBarProps> = ({
                       Organizer portal
                     </a>
                   )}
-                  {auth.isLoaded && auth.isSignedIn && auth.isAdmin && (
+                  {auth.isLoaded &&
+                    auth.isSignedIn &&
+                    auth.isAdmin &&
+                    activePath !== '/' &&
+                    activePath !== '/what-are-we' && (
                     <a
                       href="/super-admin"
                       onClick={(event) => {
