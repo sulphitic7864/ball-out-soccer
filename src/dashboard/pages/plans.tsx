@@ -73,8 +73,23 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
         : feature.planIds.filter((id) => id !== planId),
     }));
   };
+  const addFeatureDraft = () => {
+    setFeatureDrafts((current) => [
+      ...current,
+      { id: `custom-${crypto.randomUUID()}`, title: '', description: '', planIds: [] },
+    ]);
+  };
+  const removeFeatureDraft = (featureId: string) => {
+    setFeatureDrafts((current) => current.filter((feature) => feature.id !== featureId));
+  };
 
   const saveCatalog = async () => {
+    if (featureDrafts.some((feature) =>
+      !feature.title.trim() || (feature.id.startsWith('custom-') && !feature.description.trim())
+    )) {
+      setStatusMsg('Give every feature a name and describe each new feature before saving.');
+      return;
+    }
     setSavingCatalog(true);
     setStatusMsg('');
     try {
@@ -368,14 +383,24 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
               </article>
             ))}
           </div>
-          {featureDrafts.length > 0 && (
-            <>
-            <div className="space-y-1">
-              <h3 className="font-display text-xl font-bold text-white">Choose features for each plan</h3>
-              <p className="text-sm text-slate-400">
-                Select a plan column to control which features appear in that plan on public pricing pages.
-              </p>
+          <section className="space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-1">
+                <h3 className="font-display text-xl font-bold text-white">Choose features for each plan</h3>
+                <p className="text-sm text-slate-400">
+                  Add as many features as you need, explain each one, and select which plans include it.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={addFeatureDraft}
+                className="min-h-10 rounded-lg border border-emerald-400/30 bg-emerald-400/10 px-4 text-sm font-semibold text-emerald-200 hover:bg-emerald-400/20"
+              >
+                + Add feature
+              </button>
             </div>
+            {featureDrafts.length > 0 ? (
+            <>
             <div className="hidden overflow-x-auto rounded-xl border border-white/10 md:block">
               <table className="w-full min-w-[700px] text-left text-sm">
                 <thead className="bg-[#090D12] text-slate-300">
@@ -393,6 +418,7 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                         <input
                           value={feature.title}
                           maxLength={120}
+                          placeholder="Feature name"
                           aria-label={`${feature.id} feature title`}
                           onChange={(event) =>
                             updateFeatureDraft(feature.id, (entry) => ({
@@ -405,6 +431,7 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                         <textarea
                           value={feature.description}
                           maxLength={500}
+                          placeholder="Explain what this feature includes"
                           rows={2}
                           aria-label={`${feature.id} feature description`}
                           onChange={(event) =>
@@ -415,6 +442,15 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                           }
                           className="w-full resize-y rounded-lg border border-white/10 bg-[#111821] px-2 py-1.5 text-xs text-slate-300"
                         />
+                        {feature.id.startsWith('custom-') && (
+                          <button
+                            type="button"
+                            onClick={() => removeFeatureDraft(feature.id)}
+                            className="text-xs font-medium text-rose-300 hover:text-rose-200"
+                          >
+                            Remove feature
+                          </button>
+                        )}
                       </td>
                       {hostingPlansDraft.map((plan) => (
                         <td key={plan.id} className="px-4 py-3 text-center">
@@ -442,6 +478,7 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                     <input
                       value={feature.title}
                       maxLength={120}
+                      placeholder="Feature name"
                       aria-label={`${feature.id} feature title`}
                       onChange={(event) =>
                         updateFeatureDraft(feature.id, (entry) => ({
@@ -457,6 +494,7 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                     <textarea
                       value={feature.description}
                       maxLength={500}
+                      placeholder="Explain what this feature includes"
                       rows={2}
                       aria-label={`${feature.id} feature description`}
                       onChange={(event) =>
@@ -468,6 +506,15 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                       className="mt-1 w-full resize-y rounded-lg border border-white/10 bg-[#111821] px-2 py-2 text-sm text-slate-300"
                     />
                   </label>
+                  {feature.id.startsWith('custom-') && (
+                    <button
+                      type="button"
+                      onClick={() => removeFeatureDraft(feature.id)}
+                      className="text-xs font-medium text-rose-300 hover:text-rose-200"
+                    >
+                      Remove feature
+                    </button>
+                  )}
                   <fieldset>
                     <legend className="mb-2 text-xs font-semibold text-slate-300">Included in</legend>
                     <div className="grid gap-2 sm:grid-cols-3">
@@ -490,7 +537,12 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
               ))}
             </div>
             </>
-          )}
+            ) : (
+              <p className="rounded-lg border border-dashed border-white/15 p-4 text-sm text-slate-400">
+                No features yet. Add a feature to include it in your plans.
+              </p>
+            )}
+          </section>
           <section className="space-y-4 rounded-xl border border-white/10 bg-[#090D12] p-4">
             <div>
               <h3 className="font-display text-lg font-bold text-white">Optional add-ons</h3>

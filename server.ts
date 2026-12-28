@@ -6305,7 +6305,6 @@ export async function createApp() {
         typeof plan.description !== 'string' ||
         plan.description.length > 500 ||
         !Array.isArray(plan.features) ||
-        plan.features.length > 30 ||
         plan.features.some(
           (feature: unknown) => typeof feature !== 'string' || !feature.trim() || feature.length > 160
         ) ||
@@ -6398,10 +6397,11 @@ export async function createApp() {
     }
 
     if (features !== undefined) {
-      if (!Array.isArray(features) || features.length > 50) {
+      if (!Array.isArray(features)) {
         return res.status(400).json({ error: 'Submit a valid organizer feature list.' });
       }
       const normalizedFeatures: HostingFeature[] = [];
+      const featureIds = new Set<string>();
       for (const feature of features) {
         if (
           !feature ||
@@ -6412,12 +6412,17 @@ export async function createApp() {
           !feature.title.trim() ||
           feature.title.trim().length > 120 ||
           typeof feature.description !== 'string' ||
+          (feature.id.startsWith('custom-') && !feature.description.trim()) ||
           feature.description.trim().length > 500 ||
           !Array.isArray(feature.planIds) ||
           feature.planIds.some((id: unknown) => !['starter', 'league', 'club'].includes(String(id)))
         ) {
           return res.status(400).json({ error: 'One or more feature settings are invalid.' });
         }
+        if (featureIds.has(feature.id)) {
+          return res.status(400).json({ error: 'Feature IDs must be unique.' });
+        }
+        featureIds.add(feature.id);
         normalizedFeatures.push({
           id: feature.id,
           title: feature.title.trim(),
