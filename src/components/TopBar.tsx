@@ -113,7 +113,7 @@ export const TopBar: React.FC<TopBarProps> = ({
     auth.isSignedIn &&
     (activePath === '/player-leagues' ||
       (playerLeagues.length > 0 &&
-        ['/schedule', '/market', '/teams', '/community', '/dashboard', '/player'].includes(activePath)));
+        ['/schedule', '/market', '/teams', '/community', '/league-community', '/dashboard', '/player'].includes(activePath)));
   const playerNavItems: typeof publicNavItems = [
     {
       label: 'My Leagues',
@@ -121,6 +121,14 @@ export const TopBar: React.FC<TopBarProps> = ({
       isActive: activePath === '/player-leagues',
       onClick: () => onNavigateToPage('/player-leagues'),
     },
+    ...(playerLeagues.length > 0
+      ? [{
+          label: 'League Community',
+          href: '/league-community',
+          isActive: activePath === '/league-community',
+          onClick: () => onNavigateToPage('/league-community'),
+        }]
+      : []),
     {
       label: 'Support',
       href: '/support',
@@ -176,16 +184,26 @@ export const TopBar: React.FC<TopBarProps> = ({
     isActive: activePath === '/player-leagues',
     onClick: () => onNavigateToPage('/player-leagues'),
   };
+  const leagueCommunityNavItem = {
+    label: 'League Community',
+    href: '/league-community',
+    isActive: activePath === '/league-community',
+    onClick: () => onNavigateToPage('/league-community'),
+  };
   const navItems = auth.isSignedIn
     ? publicNavItems.flatMap((item) =>
-        item.label === 'Leagues' ? [item, myLeaguesNavItem] : [item]
+        item.label === 'Leagues'
+          ? [
+              item,
+              myLeaguesNavItem,
+              ...(playerLeagues.length > 0 ? [leagueCommunityNavItem] : []),
+            ]
+          : [item]
       )
     : publicNavItems;
   const mobileNavItems = isPlayerWorkspace
     ? playerNavItems
-    : auth.isSignedIn
-      ? navItems.filter((item) => item.label !== 'Community')
-      : navItems;
+    : navItems;
   const activeLeague = playerLeagues.find((league) => league.id === selectedLeagueId);
   const displayedLeague =
     activeLeague || (!selectedLeagueId ? playerLeagues[0] : undefined);

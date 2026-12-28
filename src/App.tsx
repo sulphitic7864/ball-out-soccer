@@ -169,6 +169,7 @@ function getRouteState(): {
   if (pathname === '/schedule') return { tab: 'hub', leagueType: 'All', adminSection: 'leagues' };
   if (pathname === '/teams') return { tab: 'clubhouse', leagueType: 'All', adminSection: 'leagues' };
   if (pathname === '/community') return { tab: 'community', leagueType: 'All', adminSection: 'leagues' };
+  if (pathname === '/league-community') return { tab: 'community', leagueType: 'All', adminSection: 'leagues' };
   if (pathname === '/market') return { tab: 'market', leagueType: 'All', adminSection: 'leagues' };
   if (pathname === '/dashboard') return { tab: 'account', leagueType: 'All', adminSection: 'leagues' };
   if (pathname === '/player') return { tab: 'account', leagueType: 'All', adminSection: 'leagues' };
@@ -439,7 +440,7 @@ export default function App() {
     } else if (path === '/public-schedules') {
       setActiveTab('leagues');
       setSelectedLeagueType('All');
-    } else if (['/schedule', '/teams', '/community', '/market'].includes(path)) {
+    } else if (['/schedule', '/teams', '/community', '/league-community', '/market'].includes(path)) {
       const route = getRouteState();
       setActiveTab(route.tab);
       setSelectedLeagueType(route.leagueType);
@@ -927,7 +928,7 @@ export default function App() {
   const isTeamWorkspaceRoute =
     auth.isSignedIn &&
     (workspaceLeagues.length > 0 || currentPath === '/player-leagues') &&
-    ['/schedule', '/market', '/teams', '/community', '/dashboard', '/player', '/player-leagues'].includes(currentPath);
+    ['/schedule', '/market', '/teams', '/community', '/league-community', '/dashboard', '/player', '/player-leagues'].includes(currentPath);
   return (
     <div className="min-h-screen bg-[#090D12] text-slate-100 flex flex-col">
       {(activeTab !== 'admin' || auth.isHostAdmin) && (
@@ -947,7 +948,7 @@ export default function App() {
           onOpenLogin={auth.openSignIn}
           onGetStarted={() => auth.openRegister('player')}
           playerLeagues={auth.isSignedIn ? workspaceLeagues : []}
-          selectedLeagueId={selectedLeagueId}
+          selectedLeagueId={currentPath === '/league-community' ? selectedLeagueId : ''}
           onSelectLeague={selectActiveLeague}
           onSelectTeam={selectActiveTeam}
           selectedTeamId={selectedTeamId}
@@ -1251,7 +1252,7 @@ export default function App() {
                   : 'my-leagues'
                 : communitySection
             }
-            lockToActiveLeague={activeTab === 'community' && playerLeagues.length > 0}
+            lockToActiveLeague={currentPath === '/league-community' && playerLeagues.length > 0}
             playerWideOnly={activeTab === 'player-leagues'}
           />
         )}
