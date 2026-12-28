@@ -947,6 +947,11 @@ export default function App() {
           onSelectTab={navigateToTab}
           onSelectLeagueType={navigateToLeagueType}
           onNavigateToPage={navigateToPage}
+          onOpenScout={() => navigateToCommunity('scout')}
+          onOpenPlayerSubs={() => {
+            setMarketSubTab('subs');
+            navigateToTab('market');
+          }}
           onNavigateToDashboard={() => navigateToTab('account')}
           onOpenLogin={auth.openSignIn}
           onGetStarted={() => auth.openRegister('player')}
@@ -1113,6 +1118,7 @@ export default function App() {
             plans={db.hostingPlans}
             hostingFeatures={db.hostingFeatures?.length ? db.hostingFeatures : undefined}
             hostingAddons={db.hostingAddons}
+            linkLeagueOffering={db.linkLeagueOffering}
             onHostSignUp={() => navigateToPage('/admin')}
           />
         )}
@@ -1235,7 +1241,7 @@ export default function App() {
               navigateToTab('hub');
             }}
             onOpenMarket={(tab, leagueId) => {
-              selectActiveLeague(leagueId);
+              if (leagueId) selectActiveLeague(leagueId);
               setMarketSubTab(tab);
               navigateToTab('market');
             }}

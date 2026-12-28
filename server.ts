@@ -48,6 +48,7 @@ import type {
   Venue,
   WaitlistEntry,
   HostingFeature,
+  LinkLeagueOffering,
   SuperAdminAuditEntry,
   HostSport,
 } from './src/types.ts';
@@ -60,7 +61,12 @@ import {
   MATCH_OF_NIGHT_HYPE_THRESHOLD,
 } from './src/utils/leagueHelpers.ts';
 import { HOSTING_LAYOUTS, HOSTING_PLAN_TIER_DETAILS } from './src/utils/hostingPlanTiers.ts';
-import { DEFAULT_HOSTING_ADDONS, DEFAULT_HOSTING_FEATURES, DEFAULT_HOSTING_PLANS } from './src/utils/hostingPlanTiers.ts';
+import {
+  DEFAULT_HOSTING_ADDONS,
+  DEFAULT_HOSTING_FEATURES,
+  DEFAULT_HOSTING_PLANS,
+  DEFAULT_LINK_LEAGUE_OFFERING,
+} from './src/utils/hostingPlanTiers.ts';
 import { DEFAULT_WHAT_ARE_WE_COPY } from './src/utils/whatAreWeCopy.ts';
 
 dotenv.config({ path: '.env.local' });
@@ -314,6 +320,8 @@ function createEmptyDatabase(): LeagueDatabase {
     hostingPromoCodes: [],
     hostingConversionEvents: [],
     hostingSubscriptions: [],
+    linkLeagueOffering: { ...DEFAULT_LINK_LEAGUE_OFFERING },
+    leagueLinkSubscriptions: [],
     hostProfiles: [],
     hostPerks: [],
     superAdminAuditLog: [],
@@ -453,6 +461,13 @@ function normalizeLeagueDatabase(state: LeagueDatabase): LeagueDatabase {
     ])
   );
   state.hostingAddons = Array.isArray(state.hostingAddons) ? state.hostingAddons : DEFAULT_HOSTING_ADDONS;
+  state.linkLeagueOffering = {
+    ...DEFAULT_LINK_LEAGUE_OFFERING,
+    ...(state.linkLeagueOffering || {}),
+  };
+  state.leagueLinkSubscriptions = Array.isArray(state.leagueLinkSubscriptions)
+    ? state.leagueLinkSubscriptions
+    : [];
   state.hostingPromoCodes = Array.isArray(state.hostingPromoCodes)
     ? state.hostingPromoCodes.map((promo) => ({
         ...promo,
@@ -781,9 +796,22 @@ function scopeLeagueDatabase(
     const ownerProfile = source.hostProfiles.find(
       (profile) => profile.userId === league.ownerUserId
     );
-    if (league.hostOrganizationType || !ownerProfile?.organizationType) return league;
+    const ownsLeague = Boolean(identity && league.ownerUserId === identity.userId);
+    const externalLinkPaid = source.leagueLinkSubscriptions?.some((subscription) =>
+      subscription.leagueId === league.id &&
+      subscription.status === 'active' &&
+      (!subscription.currentPeriodEnd || Date.parse(subscription.currentPeriodEnd) > Date.now())
+    ) ?? false;
+    const externalRegistrationUrl =
+      ownsLeague || identity?.role === 'admin' || externalLinkPaid
+        ? league.externalRegistrationUrl
+        : undefined;
+    if (league.hostOrganizationType || !ownerProfile?.organizationType) {
+      return { ...league, externalRegistrationUrl };
+    }
     return {
       ...league,
+      externalRegistrationUrl,
       hostOrganizationType: ownerProfile.organizationType,
       hostOrganizationName:
         ownerProfile.organizationType === 'school'
@@ -991,6 +1019,9 @@ function scopeLeagueDatabase(
       (subscription) =>
         subscription.userId === identity?.userId &&
         (subscription.status === 'active' || subscription.status === 'past_due')
+    ),
+    leagueLinkSubscriptions: (source.leagueLinkSubscriptions || []).filter(
+      (subscription) => ownedLeagueIds.has(subscription.leagueId)
     ),
     hostProfiles: source.hostProfiles.filter((profile) => profile.userId === identity?.userId),
     hostPerks: source.hostPerks.filter((perk) => perk.userId === identity?.userId),
@@ -4384,6 +4415,41 @@ export async function createApp() {
             await activateHostingCheckout(stripe, session, hostingSubscription);
           }
         }
+        if (metadata.purpose === 'league_link_subscription') {
+          const linkSubscription = db.leagueLinkSubscriptions?.find(
+            (entry) =>
+              entry.userId === metadata.userId &&
+              entry.leagueId === metadata.leagueId &&
+              entry.stripeCheckoutSessionId === session.id
+          );
+          if (!linkSubscription) {
+            throw new Error('League link checkout does not match a recorded purchase.');
+          }
+          const stripeSubscriptionId =
+            typeof session.subscription === 'string'
+              ? session.subscription
+              : session.subscription?.id;
+          if (!stripeSubscriptionId) {
+            throw new Error('League link checkout is missing its Stripe subscription.');
+          }
+          const stripeSubscription = await stripe.subscriptions.retrieve(stripeSubscriptionId);
+          linkSubscription.stripeSubscriptionId = stripeSubscription.id;
+          linkSubscription.stripeCustomerId =
+            typeof stripeSubscription.customer === 'string'
+              ? stripeSubscription.customer
+              : stripeSubscription.customer.id;
+          linkSubscription.status =
+            stripeSubscription.status === 'active' || stripeSubscription.status === 'trialing'
+              ? 'active'
+              : stripeSubscription.status === 'past_due'
+                ? 'past_due'
+                : 'pending';
+          const periodEnd = stripeSubscription.items.data
+            .map((item) => item.current_period_end)
+            .filter((timestamp) => timestamp > 0)
+            .sort((left, right) => left - right)[0];
+          if (periodEnd) linkSubscription.currentPeriodEnd = new Date(periodEnd * 1000).toISOString();
+        }
         if (metadata.purpose === 'captain_payment_method' && session.mode === 'setup') {
           const team = db.teams.find((entry) => entry.id === metadata.teamId);
           const setupIntentId =
@@ -4884,6 +4950,14 @@ export async function createApp() {
             pending.expiresAt = new Date().toISOString();
           }
         }
+        if (session.metadata?.purpose === 'league_link_subscription') {
+          const pending = db.leagueLinkSubscriptions?.find(
+            (entry) =>
+              entry.stripeCheckoutSessionId === session.id &&
+              entry.status === 'pending'
+          );
+          if (pending) pending.status = 'cancelled';
+        }
       } else if (event.type.startsWith('customer.subscription.')) {
         const stripeSubscription = event.data.object as Stripe.Subscription;
         const hostingSubscription = db.hostingSubscriptions.find(
@@ -4915,6 +4989,35 @@ export async function createApp() {
               ? new Date(periodEnd * 1000).toISOString()
               : hostingSubscription.currentPeriodEnd;
           hostingSubscription.expiresAt = hostingSubscription.currentPeriodEnd;
+          hostingSubscription.cancelAtPeriodEnd = stripeSubscription.cancel_at_period_end;
+          if (
+            hostingSubscription.scheduledPlanId &&
+            hostingSubscription.planId === hostingSubscription.scheduledPlanId
+          ) {
+            hostingSubscription.scheduledPlanId = undefined;
+            hostingSubscription.scheduledPlanAt = undefined;
+            hostingSubscription.stripeSubscriptionScheduleId = undefined;
+          }
+        }
+        const leagueLinkSubscription = db.leagueLinkSubscriptions?.find(
+          (entry) => entry.stripeSubscriptionId === stripeSubscription.id
+        );
+        if (leagueLinkSubscription) {
+          leagueLinkSubscription.status =
+            stripeSubscription.status === 'active' || stripeSubscription.status === 'trialing'
+              ? 'active'
+              : stripeSubscription.status === 'canceled'
+                ? 'cancelled'
+                : stripeSubscription.status === 'past_due' || stripeSubscription.status === 'unpaid'
+                  ? 'past_due'
+                  : leagueLinkSubscription.status;
+          const periodEnd = stripeSubscription.items.data
+            .map((item) => item.current_period_end)
+            .filter((timestamp) => timestamp > 0)
+            .sort((left, right) => left - right)[0];
+          if (periodEnd) {
+            leagueLinkSubscription.currentPeriodEnd = new Date(periodEnd * 1000).toISOString();
+          }
         }
       }
 
@@ -6347,6 +6450,13 @@ export async function createApp() {
       ) {
         return res.status(400).json({ error: 'Promo access terms must be 4, 8, or 12 months.' });
       }
+      if (
+        plan.promoEndsAt !== undefined &&
+        plan.promoEndsAt !== null &&
+        (typeof plan.promoEndsAt !== 'string' || !Number.isFinite(Date.parse(plan.promoEndsAt)))
+      ) {
+        return res.status(400).json({ error: 'Choose a valid promo expiration date and time.' });
+      }
 
       normalizedPlans.push({
         id: plan.id,
@@ -6361,6 +6471,7 @@ export async function createApp() {
           : Number(plan.promoPurchaseTermMonths) as 4 | 8 | 12,
         promoTargetPlanId: plan.promoTargetPlanId || null,
         promoTermMonths: plan.promoTermMonths === undefined ? 4 : Number(plan.promoTermMonths) as 4 | 8 | 12,
+        promoEndsAt: plan.promoEndsAt || null,
         features: plan.features.map((feature: string) => feature.trim()),
         featureIds: Array.isArray(plan.featureIds)
           ? plan.featureIds.filter((id: unknown) => typeof id === 'string')
@@ -6469,6 +6580,34 @@ export async function createApp() {
         return res.status(400).json({ error: 'Submit each organizer add-on exactly once.' });
       }
       db.hostingAddons = normalizedAddons;
+    }
+    const linkLeagueOffering = req.body?.linkLeagueOffering;
+    if (linkLeagueOffering !== undefined) {
+      if (
+        !linkLeagueOffering ||
+        typeof linkLeagueOffering !== 'object' ||
+        typeof linkLeagueOffering.active !== 'boolean' ||
+        typeof linkLeagueOffering.public !== 'boolean' ||
+        typeof linkLeagueOffering.priceCad !== 'number' ||
+        !Number.isFinite(linkLeagueOffering.priceCad) ||
+        linkLeagueOffering.priceCad <= 0 ||
+        linkLeagueOffering.priceCad > 10000 ||
+        typeof linkLeagueOffering.title !== 'string' ||
+        !linkLeagueOffering.title.trim() ||
+        linkLeagueOffering.title.trim().length > 100 ||
+        typeof linkLeagueOffering.description !== 'string' ||
+        !linkLeagueOffering.description.trim() ||
+        linkLeagueOffering.description.trim().length > 500
+      ) {
+        return res.status(400).json({ error: 'Configure a valid Link Your League offer.' });
+      }
+      db.linkLeagueOffering = {
+        active: linkLeagueOffering.active,
+        public: linkLeagueOffering.public,
+        priceCad: linkLeagueOffering.priceCad,
+        title: linkLeagueOffering.title.trim(),
+        description: linkLeagueOffering.description.trim(),
+      };
     }
     if (features !== undefined) {
       for (const plan of normalizedPlans) {
@@ -6608,6 +6747,13 @@ export async function createApp() {
       return res.status(409).json({
         error: 'This plan does not have an active Super Admin promo unlock configured.',
       });
+    }
+    if (
+      billingCycle === 'promo' &&
+      plan.promoEndsAt &&
+      Date.parse(plan.promoEndsAt) <= Date.now()
+    ) {
+      return res.status(409).json({ error: 'This plan promo has expired.' });
     }
     const requestedTermMonths = Number(req.body?.billingTermMonths);
     const seasonTermMonths =
@@ -6951,6 +7097,177 @@ export async function createApp() {
         (profile) => profile.setupCode === code && profile.userId !== identity.userId
       ),
     });
+  });
+
+  app.post('/api/hosting/league-links/checkout', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'host-admin') {
+      return res.status(403).json({ error: 'Organizer access is required to link a league website.' });
+    }
+    const offering = db.linkLeagueOffering;
+    if (!offering?.active) {
+      return res.status(409).json({ error: 'Link Your League is not currently available.' });
+    }
+    const leagueId = typeof req.body?.leagueId === 'string' ? req.body.leagueId : '';
+    const league = db.leagues.find(
+      (entry) => entry.id === leagueId && entry.ownerUserId === identity.userId
+    );
+    if (!league) return res.status(404).json({ error: 'Choose a league owned by your host account.' });
+    if (!league.externalRegistrationUrl || !isValidPublicHttpUrl(league.externalRegistrationUrl)) {
+      return res.status(400).json({ error: 'Save a valid external registration website before checkout.' });
+    }
+    const activeLink = db.leagueLinkSubscriptions?.find((entry) => {
+      if (entry.leagueId !== league.id || entry.status !== 'active') return false;
+      return !entry.currentPeriodEnd || Date.parse(entry.currentPeriodEnd) > Date.now();
+    });
+    if (activeLink) {
+      return res.status(409).json({ error: 'This league already has an active website-link subscription.' });
+    }
+    const paymentClient = requireStripe(res);
+    if (!paymentClient) return;
+    const pending = db.leagueLinkSubscriptions?.find(
+      (entry) => entry.leagueId === league.id && entry.userId === identity.userId && entry.status === 'pending'
+    );
+    if (pending?.stripeCheckoutSessionId) {
+      const previousSession = await paymentClient.checkout.sessions.retrieve(pending.stripeCheckoutSessionId);
+      if (previousSession.status === 'open' && previousSession.url) {
+        return res.json({ checkoutUrl: previousSession.url });
+      }
+      pending.status = 'cancelled';
+    }
+    try {
+      const metadata = {
+        purpose: 'league_link_subscription',
+        userId: identity.userId,
+        leagueId: league.id,
+      };
+      const checkout = await paymentClient.checkout.sessions.create({
+        mode: 'subscription',
+        customer_email: identity.email,
+        line_items: [{
+          quantity: 1,
+          price_data: {
+            currency: 'cad',
+            unit_amount: Math.round(offering.priceCad * 100),
+            recurring: { interval: 'month' },
+            product_data: { name: `${league.name} website registration link` },
+          },
+        }],
+        metadata,
+        subscription_data: { metadata },
+        success_url: `${appBaseUrl()}/admin?league-link=success`,
+        cancel_url: `${appBaseUrl()}/admin?league-link=cancelled`,
+      });
+      if (!checkout.url) throw new Error('Stripe did not return a league-link checkout URL.');
+      db.leagueLinkSubscriptions = db.leagueLinkSubscriptions || [];
+      db.leagueLinkSubscriptions.push({
+        leagueId: league.id,
+        userId: identity.userId,
+        status: 'pending',
+        stripeCheckoutSessionId: checkout.id,
+      });
+      saveDatabase(db);
+      return res.json({ checkoutUrl: checkout.url });
+    } catch (error) {
+      console.error(`Unable to start Link Your League checkout for league ${league.id}.`, error);
+      return res.status(502).json({ error: 'Could not start Link Your League checkout. Please try again.' });
+    }
+  });
+
+  app.post('/api/hosting/downgrade-to-starter', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'host-admin') {
+      return res.status(403).json({ error: 'Organizer access is required to schedule a plan downgrade.' });
+    }
+    const subscription = db.hostingSubscriptions.find((entry) =>
+      entry.userId === identity.userId &&
+      entry.status === 'active' &&
+      entry.billingCycle === 'monthly' &&
+      entry.stripeSubscriptionId &&
+      (!entry.currentPeriodEnd || Date.parse(entry.currentPeriodEnd) > Date.now())
+    );
+    if (!subscription?.stripeSubscriptionId) {
+      return res.status(409).json({ error: 'Only an active monthly hosting subscription can be scheduled for Starter.' });
+    }
+    if (subscription.planId === 'starter') {
+      return res.status(409).json({ error: 'Your hosting plan is already Starter.' });
+    }
+    if (subscription.scheduledPlanId === 'starter' && subscription.stripeSubscriptionScheduleId) {
+      return res.status(409).json({ error: 'A Starter downgrade is already scheduled for the end of this term.' });
+    }
+    const starterPlan = db.hostingPlans.find((plan) => plan.id === 'starter' && plan.active);
+    if (!starterPlan || !Number.isFinite(starterPlan.monthlyPriceCad) || Number(starterPlan.monthlyPriceCad) <= 0) {
+      return res.status(409).json({ error: 'The Starter monthly price is not configured.' });
+    }
+    const paymentClient = requireStripe(res);
+    if (!paymentClient) return;
+    try {
+      const stripeSubscription = await paymentClient.subscriptions.retrieve(subscription.stripeSubscriptionId);
+      if (!['active', 'trialing'].includes(stripeSubscription.status)) {
+        return res.status(409).json({ error: 'The Stripe subscription is not active and cannot be scheduled.' });
+      }
+      const item = stripeSubscription.items.data[0];
+      if (stripeSubscription.items.data.length !== 1 || !item) {
+        return res.status(409).json({ error: 'This subscription has multiple billing items. Contact platform support before changing it.' });
+      }
+      const periodEnd = item.current_period_end;
+      if (!periodEnd || periodEnd <= Math.floor(Date.now() / 1000)) {
+        return res.status(409).json({ error: 'Could not determine the current billing term end date.' });
+      }
+      const product = await paymentClient.products.create({
+        name: `${starterPlan.name} organizer hosting`,
+        metadata: { purpose: 'hosting_subscription', planId: starterPlan.id },
+      });
+      const starterPrice = await paymentClient.prices.create({
+        product: product.id,
+        currency: 'cad',
+        unit_amount: Math.round(Number(starterPlan.monthlyPriceCad) * 100),
+        recurring: { interval: 'month' },
+        nickname: `${starterPlan.name} - monthly`,
+      });
+      const schedule = await paymentClient.subscriptionSchedules.create({
+        from_subscription: stripeSubscription.id,
+      });
+      const currentPhase = schedule.phases[0];
+      if (!currentPhase) throw new Error('Stripe returned no current subscription schedule phase.');
+      await paymentClient.subscriptionSchedules.update(schedule.id, {
+        end_behavior: 'release',
+        phases: [
+          {
+            start_date: currentPhase.start_date,
+            end_date: periodEnd,
+            items: currentPhase.items.map((phaseItem) => ({
+              price: typeof phaseItem.price === 'string' ? phaseItem.price : phaseItem.price.id,
+              quantity: phaseItem.quantity || 1,
+            })),
+            proration_behavior: 'none',
+          },
+          {
+            start_date: periodEnd,
+            items: [{ price: starterPrice.id, quantity: 1 }],
+            metadata: {
+              purpose: 'hosting_subscription',
+              userId: identity.userId,
+              planId: 'starter',
+              billingCycle: 'monthly',
+              billingTermMonths: '1',
+            },
+            proration_behavior: 'none',
+          },
+        ],
+      });
+      subscription.scheduledPlanId = 'starter';
+      subscription.scheduledPlanAt = new Date(periodEnd * 1000).toISOString();
+      subscription.stripeSubscriptionScheduleId = schedule.id;
+      subscription.cancelAtPeriodEnd = false;
+      saveDatabase(db);
+      return res.json({ db });
+    } catch (error) {
+      console.error(`Unable to schedule Starter downgrade for host ${identity.userId}.`, error);
+      return res.status(502).json({ error: 'Could not schedule the Starter downgrade. Contact platform support if this continues.' });
+    }
   });
 
   app.post('/api/hosting/setup', async (req, res) => {
@@ -8295,6 +8612,14 @@ export async function createApp() {
         return res.status(409).json({ error: 'That custom URL slug is already in use.' });
       }
     }
+    if (
+      body.externalRegistrationUrl !== undefined &&
+      (typeof body.externalRegistrationUrl !== 'string' ||
+        body.externalRegistrationUrl.trim().length > 2048 ||
+        (body.externalRegistrationUrl.trim() !== '' && !isValidPublicHttpUrl(body.externalRegistrationUrl)))
+    ) {
+      return res.status(400).json({ error: 'Enter a valid HTTP(S) external registration website.' });
+    }
     for (const [label, value, isImage] of [
       ['Sponsor URL', body.sponsorUrl, false],
       ['Sponsor image URL', body.sponsorImageUrl, true],
@@ -8709,6 +9034,14 @@ export async function createApp() {
         return res.status(403).json({ error: 'Custom event URLs are available on the Enterprise plan.' });
       }
     }
+    if (
+      body.externalRegistrationUrl !== undefined &&
+      (typeof body.externalRegistrationUrl !== 'string' ||
+        body.externalRegistrationUrl.trim().length > 2048 ||
+        (body.externalRegistrationUrl.trim() !== '' && !isValidPublicHttpUrl(body.externalRegistrationUrl)))
+    ) {
+      return res.status(400).json({ error: 'Enter a valid HTTP(S) external registration website.' });
+    }
     for (const [label, value, isImage] of [
       ['Sponsor URL', body.sponsorUrl, false],
       ['Sponsor image URL', body.sponsorImageUrl, true],
@@ -8985,6 +9318,9 @@ export async function createApp() {
         ? { hostSocialUrl: nextManagedByBallOut ? undefined : hostSocialUrl || undefined }
         : {}),
     });
+    if (body.externalRegistrationUrl !== undefined) {
+      league.externalRegistrationUrl = body.externalRegistrationUrl.trim() || undefined;
+    }
     if (identity.role === 'admin' && body.hostEmail !== undefined) {
       league.ownerUserId = await findHostUserId(hostEmail);
     } else if (identity.role === 'host-admin') {

@@ -26,7 +26,11 @@ interface CommunityHubProps {
   onDatabaseUpdate: (db: LeagueDatabase) => void;
   onBrowseLeagues: () => void;
   onOpenLeague: (leagueId: string) => void;
-  onOpenMarket: (tab: 'deals', leagueId: string) => void;
+  onOpenMarket: (
+    tab: 'board' | 'requests' | 'subs' | 'deals' | 'roster',
+    leagueId?: string,
+    playerId?: string
+  ) => void;
   initialSection?: CommunitySection;
   lockToActiveLeague?: boolean;
   playerWideOnly?: boolean;
@@ -138,7 +142,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   const hasLiveEvent = db.leagues.some((entry) => entry.status === 'LIVE');
   const visibleSections = sections.filter((entry) =>
     playerWideOnly
-      ? playerWideSectionIds.has(entry.id)
+      ? playerWideSectionIds.has(entry.id) || entry.id === 'subs'
       : !playerWideSectionIds.has(entry.id)
   );
   const sectionInfo = visibleSections.find((entry) => entry.id === section);
@@ -812,7 +816,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
             </h1>
             <p className="mt-2 max-w-2xl text-sm text-slate-400">
               {playerWideOnly
-                ? 'See every league you host or play in, scout public leagues, and find open roster spots.'
+                ? 'See your leagues, scout public leagues, find roster spots, and browse open sub requests.'
                 : 'Soccer, Basketball, and Volleyball share the Players Community; each league keeps its own separate conversation, alongside polls, private messages, rides, and sub requests.'}
             </p>
           </div>
@@ -880,7 +884,13 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                 type="button"
                 aria-label={`${label}. ${description}`}
                 aria-pressed={section === item.id}
-                onClick={() => setSection(item.id)}
+                onClick={() => {
+                  if (playerWideOnly && item.id === 'subs') {
+                    onOpenMarket('subs', selectedLeagueId || undefined);
+                    return;
+                  }
+                  setSection(item.id);
+                }}
                 className={`flex min-h-16 items-center rounded-xl border p-3 text-left transition-colors cursor-pointer ${
                   section === item.id
                     ? 'border-emerald-400/50 bg-emerald-500/10'

@@ -96,6 +96,15 @@ function planPrice(
     : fourMonthPrice * (plan.promoPurchaseTermMonths || 4) / 4;
 }
 
+function formatPromoCountdown(milliseconds: number): string {
+  const totalSeconds = Math.max(0, Math.floor(milliseconds / 1000));
+  const days = Math.floor(totalSeconds / 86_400);
+  const hours = Math.floor((totalSeconds % 86_400) / 3_600);
+  const minutes = Math.floor((totalSeconds % 3_600) / 60);
+  const seconds = totalSeconds % 60;
+  return `${days}d ${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+}
+
 interface FirstEventDraft {
   competitionName?: string;
   competitionCity?: string;
@@ -148,6 +157,7 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
     db.hostingPlans.find((plan) => plan.active)?.id || 'starter'
   );
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'season' | 'promo'>('monthly');
+  const [clockNow, setClockNow] = useState(Date.now());
   const [seasonTermMonths, setSeasonTermMonths] = useState<4 | 8 | 12>(4);
   const [hostingPromoCode, setHostingPromoCode] = useState('');
   const [hostingSafetyAcknowledged, setHostingSafetyAcknowledged] = useState(false);
@@ -191,6 +201,7 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
   });
   const [layoutDraft, setLayoutDraft] = useState<HostingLayoutId>('classic');
   const [customSlugDraft, setCustomSlugDraft] = useState('');
+  const [externalRegistrationUrlDraft, setExternalRegistrationUrlDraft] = useState('');
   const [sponsorNameDraft, setSponsorNameDraft] = useState('');
   const [sponsorUrlDraft, setSponsorUrlDraft] = useState('');
   const [sponsorImageUrlDraft, setSponsorImageUrlDraft] = useState('');
@@ -225,6 +236,11 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
     window.addEventListener('pageshow', handlePageShow);
     return () => window.removeEventListener('pageshow', handlePageShow);
   }, []);
+  useEffect(() => {
+    if (!db.hostingPlans.some((plan) => plan.promoEndsAt)) return;
+    const timer = window.setInterval(() => setClockNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [db.hostingPlans]);
 
   const activeSubscription = db.hostingSubscriptions.find((subscription) => {
     if (subscription.userId !== auth.userId || subscription.status !== 'active') return false;
@@ -245,6 +261,11 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
   const hostingAccessActive =
     hostProfile?.status !== 'paused' && Boolean(activeSubscription || activePass || gracePeriodActive);
   const activePlanId: HostingPlan['id'] = activeSubscription?.planId || 'starter';
+  const activeLeagueLink = db.leagueLinkSubscriptions?.find((entry) =>
+    entry.leagueId === selectedLeagueId &&
+    entry.status === 'active' &&
+    (!entry.currentPeriodEnd || Date.parse(entry.currentPeriodEnd) > Date.now())
+  );
   const activePlan = db.hostingPlans.find((plan) => plan.id === activePlanId);
   const hostingFeatureEnabled = (featureId: string) =>
     Boolean(db.hostingFeatures?.some((feature) =>
@@ -303,7 +324,8 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
   const promoOfferAvailable = Boolean(
     selectedPlan &&
       planPrice(selectedPlan, 'promo', seasonTermMonths) &&
-      promoTargetPlan
+      promoTargetPlan &&
+      (!selectedPlan.promoEndsAt || Date.parse(selectedPlan.promoEndsAt) > clockNow)
   );
   const capacityRows = [
     { label: 'Active events', count: activeHostedLeagues.length, limit: planTierDetails.maxEvents },
@@ -441,6 +463,7 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
         : availableLayouts[0]?.id || 'classic'
     );
     setCustomSlugDraft(activeLeague.customSlug || '');
+    setExternalRegistrationUrlDraft(activeLeague.externalRegistrationUrl || '');
     setSponsorNameDraft(activeLeague.sponsorName || '');
     setSponsorUrlDraft(activeLeague.sponsorUrl || '');
     setSponsorImageUrlDraft(activeLeague.sponsorImageUrl || '');
@@ -709,15 +732,51 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
           ? layoutDraft
           : undefined,
         customSlug: customSlugDraft.trim().toLowerCase(),
+        externalRegistrationUrl: externalRegistrationUrlDraft.trim(),
         sponsorName: sponsorNameDraft.trim(),
         sponsorUrl: sponsorUrlDraft.trim(),
         sponsorImageUrl: sponsorImageUrlDraft.trim(),
         logoUrl: leagueLogoUrlDraft.trim(),
         bannerUrl: leagueBannerUrlDraft.trim(),
       }, 'PATCH');
-      setFeedback('Competition settings, theme, layout, and sponsor details saved.');
+      setFeedback('Competition settings, theme, layout, registration website, and sponsor details saved.');
     } catch (error) {
       setFeedback(error instanceof Error ? error.message : 'Could not save competition settings.');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleLeagueLinkCheckout = async () => {
+    if (!activeLeague) return;
+    setBusyAction('league-link-checkout');
+    setFeedback('');
+    try {
+      await makeRequest(`/api/leagues/${activeLeague.id}`, {
+        externalRegistrationUrl: externalRegistrationUrlDraft.trim(),
+      }, 'PATCH');
+      const result = await makeRequest('/api/hosting/league-links/checkout', {
+        leagueId: activeLeague.id,
+      });
+      if (!result.checkoutUrl) throw new Error('Stripe did not return a Link Your League checkout URL.');
+      window.location.assign(result.checkoutUrl);
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : 'Could not start Link Your League checkout.');
+      setBusyAction('');
+    }
+  };
+
+  const handleScheduleStarterDowngrade = async () => {
+    if (!window.confirm('Keep your current plan through the paid term, then switch to Starter at the renewal date?')) {
+      return;
+    }
+    setBusyAction('schedule-downgrade');
+    setFeedback('');
+    try {
+      await makeRequest('/api/hosting/downgrade-to-starter', {});
+      setFeedback('Starter is scheduled to begin at the end of your current paid term.');
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : 'Could not schedule the Starter downgrade.');
     } finally {
       setBusyAction('');
     }
@@ -1229,6 +1288,21 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                   ` · ${activeSubscription.billingCycle === 'monthly' ? 'Next renewal' : 'Access through'} ${new Date(activeSubscription.currentPeriodEnd || activeSubscription.expiresAt || '').toLocaleDateString()}`}
               </p>
             )}
+            {activeSubscription?.scheduledPlanId === 'starter' && activeSubscription.scheduledPlanAt ? (
+              <p className="rounded-lg border border-amber-300/20 bg-amber-300/5 p-3 text-amber-100">
+                Starter is scheduled for {new Date(activeSubscription.scheduledPlanAt).toLocaleDateString()}.
+                Your current plan stays active until then.
+              </p>
+            ) : activeSubscription?.billingCycle === 'monthly' && activeSubscription.planId !== 'starter' ? (
+              <button
+                type="button"
+                disabled={busyAction === 'schedule-downgrade'}
+                onClick={() => void handleScheduleStarterDowngrade()}
+                className="min-h-10 rounded-lg border border-amber-300/30 px-3 py-2 text-xs font-semibold text-amber-100 disabled:opacity-50"
+              >
+                {busyAction === 'schedule-downgrade' ? 'Scheduling…' : 'Switch to Starter at renewal'}
+              </button>
+            ) : null}
             {gracePeriodActive && hostProfile.gracePeriodEndsAt && (
               <p>Owner-granted grace access through {new Date(hostProfile.gracePeriodEndsAt).toLocaleDateString()}.</p>
             )}
@@ -1390,6 +1464,11 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
               <p className="self-end rounded-lg border border-violet-300/20 bg-violet-300/5 px-3 py-2 text-xs text-violet-100 sm:col-span-2 xl:col-span-1">
                 Pay the {selectedPlan.promoPurchaseTermMonths || 4}-month {selectedPlan.name} price;{' '}
                 {promoTargetPlan?.name || 'the configured plan'} is included for {selectedPlan.promoTermMonths || 4} months.
+                {selectedPlan.promoEndsAt && (
+                  <strong className="mt-1 block">
+                    Offer ends in {formatPromoCountdown(Date.parse(selectedPlan.promoEndsAt) - clockNow)}
+                  </strong>
+                )}
               </p>
             )}
             <button
@@ -1650,6 +1729,46 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                   <div className="flex flex-wrap gap-2">
                     <button type="button" disabled={busyAction === 'save-settings'} onClick={() => void handleSaveLeagueSettings()} className="min-h-10 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50">Save settings</button>
                   </div>
+                  {db.linkLeagueOffering?.active && (
+                    <section className="space-y-3 rounded-xl border border-emerald-300/20 bg-emerald-300/5 p-3">
+                      <div>
+                        <h4 className="text-sm font-semibold text-white">Link Your League</h4>
+                        <p className="mt-1 text-xs text-slate-400">
+                          Add your external registration site. Once paid, players can open it from public schedules.
+                          {' '}${db.linkLeagueOffering.priceCad.toFixed(2)} CAD per league / month.
+                        </p>
+                      </div>
+                      <label className="block text-xs text-slate-400">
+                        League registration website
+                        <input
+                          type="url"
+                          maxLength={2048}
+                          value={externalRegistrationUrlDraft}
+                          onChange={(event) => setExternalRegistrationUrlDraft(event.target.value)}
+                          placeholder="https://your-league.example/register"
+                          className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white"
+                        />
+                      </label>
+                      {activeLeagueLink ? (
+                        <p className="text-xs font-semibold text-emerald-200">
+                          Website link active{activeLeagueLink.currentPeriodEnd
+                            ? ` through ${new Date(activeLeagueLink.currentPeriodEnd).toLocaleDateString()}`
+                            : ''}.
+                        </p>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={busyAction === 'league-link-checkout' || !externalRegistrationUrlDraft.trim()}
+                          onClick={() => void handleLeagueLinkCheckout()}
+                          className="min-h-10 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50"
+                        >
+                          {busyAction === 'league-link-checkout'
+                            ? 'Opening checkout…'
+                            : `Subscribe · $${db.linkLeagueOffering.priceCad.toFixed(2)} / month`}
+                        </button>
+                      )}
+                    </section>
+                  )}
                   <form onSubmit={(event) => void handleRequestAddonQuote(event)} className="space-y-3 rounded-xl border border-emerald-400/20 bg-emerald-500/5 p-3">
                     <div>
                       <h4 className="text-sm font-semibold text-white">Add-ons &amp; included gear</h4>

@@ -103,6 +103,16 @@ export const PublicSchedulesPage: React.FC<PublicSchedulesPageProps> = ({ db, on
               >
                 Open event
               </button>
+              {league.externalRegistrationUrl && (
+                <a
+                  href={league.externalRegistrationUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-lg bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+                >
+                  Register on league website
+                </a>
+              )}
             </article>
           );
         })}

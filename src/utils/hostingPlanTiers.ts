@@ -1,4 +1,4 @@
-import type { HostingAddon, HostingLayoutId, HostingPlan } from '../types.ts';
+import type { HostingAddon, HostingLayoutId, HostingPlan, LinkLeagueOffering } from '../types.ts';
 import type { HostingFeature } from '../types.ts';
 
 export const HOSTING_LAYOUTS: { id: HostingLayoutId; name: string }[] = [
@@ -171,3 +171,11 @@ export const DEFAULT_HOSTING_ADDONS: HostingAddon[] = [
   { id: 'sponsor-slots', title: 'Sponsor slots', description: 'Additional sponsor placements for host events.', priceLabel: 'Request a quote' },
   { id: 'stat-cards', title: 'Player stat cards', description: 'Shareable, FC-style player performance cards.', priceLabel: 'Request a quote' },
 ];
+
+export const DEFAULT_LINK_LEAGUE_OFFERING: LinkLeagueOffering = {
+  active: false,
+  public: false,
+  priceCad: 50,
+  title: 'Link Your League',
+  description: 'Publish your league schedule and send players to your own website to register.',
+};

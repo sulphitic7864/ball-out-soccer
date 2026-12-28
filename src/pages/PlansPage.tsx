@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Check, PackageCheck, Sparkles, Trophy } from 'lucide-react';
-import type { HostingAddon, HostingFeature, HostingPlan } from '../types.ts';
+import type { HostingAddon, HostingFeature, HostingPlan, LinkLeagueOffering } from '../types.ts';
 import {
   DEFAULT_HOSTING_ADDONS,
   DEFAULT_HOSTING_FEATURES,
@@ -23,10 +23,20 @@ function promoOfferPrice(plan: HostingPlan): number | null {
     : fourMonthPrice * (plan.promoPurchaseTermMonths || 4) / 4;
 }
 
+function formatPromoCountdown(milliseconds: number): string {
+  const totalSeconds = Math.max(0, Math.floor(milliseconds / 1000));
+  const days = Math.floor(totalSeconds / 86_400);
+  const hours = Math.floor((totalSeconds % 86_400) / 3_600);
+  const minutes = Math.floor((totalSeconds % 3_600) / 60);
+  const seconds = totalSeconds % 60;
+  return `${days}d ${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+}
+
 interface PlansPageProps {
   plans: HostingPlan[];
   hostingFeatures?: HostingFeature[];
   hostingAddons?: HostingAddon[];
+  linkLeagueOffering?: LinkLeagueOffering;
   onHostSignUp: () => void;
 }
 
@@ -34,14 +44,22 @@ export const PlansPage: React.FC<PlansPageProps> = ({
   plans,
   hostingFeatures = DEFAULT_HOSTING_FEATURES,
   hostingAddons = DEFAULT_HOSTING_ADDONS,
+  linkLeagueOffering,
   onHostSignUp,
 }) => {
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('monthly');
   const [seasonTermMonths, setSeasonTermMonths] = useState<4 | 8 | 12>(4);
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!plans.some((plan) => plan.promoEndsAt)) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [plans]);
   const activePlans = plans.filter((plan) => plan.active);
   const promoPlans = activePlans.filter(
     (plan) => (promoOfferPrice(plan) || 0) > 0 && plan.promoTargetPlanId &&
-      activePlans.some((target) => target.id === plan.promoTargetPlanId && target.id !== plan.id)
+      activePlans.some((target) => target.id === plan.promoTargetPlanId && target.id !== plan.id) &&
+      (!plan.promoEndsAt || Date.parse(plan.promoEndsAt) > now)
   );
   const visiblePlans = billingCycle === 'promo' ? promoPlans : activePlans;
 
@@ -145,6 +163,11 @@ export const PlansPage: React.FC<PlansPageProps> = ({
               {billingCycle === 'promo' && promoTargetPlan && (
                 <p className="mt-2 rounded-lg border border-violet-300/20 bg-violet-300/5 p-3 text-xs text-violet-100">
                   Unlocks <strong>{entitlementPlan.name}</strong> for {plan.promoTermMonths || 4} months after payment.
+                  {plan.promoEndsAt && (
+                    <span className="mt-1 block font-semibold">
+                      Offer ends in {formatPromoCountdown(Date.parse(plan.promoEndsAt) - now)}
+                    </span>
+                  )}
                 </p>
               )}
               <dl className="mt-5 space-y-2 border-t border-white/10 pt-4 text-xs">
@@ -259,43 +282,28 @@ export const PlansPage: React.FC<PlansPageProps> = ({
           </p>
         </div>
       </section>
-      <section className="mt-10 hidden overflow-x-auto rounded-2xl border border-white/10 md:block">
-        <table className="w-full min-w-[640px] text-left text-sm">
-          <thead className="bg-[#111821] text-white">
-            <tr>
-              <th className="px-4 py-3">Feature</th>
-              {visiblePlans.map((plan) => (
-                <th key={plan.id} className="px-4 py-3">
-                  {billingCycle === 'promo'
-                    ? activePlans.find((target) => target.id === plan.promoTargetPlanId)?.name || 'Promo unlock'
-                    : plan.name}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-white/5">
-            {hostingFeatures.map((feature) => (
-              <tr key={feature.id}>
-                <th className="px-4 py-3 font-medium text-slate-300">
-                  <span className="block text-white">{feature.title}</span>
-                  <span className="mt-1 block text-xs text-slate-400">{feature.description}</span>
-                </th>
-                {visiblePlans.map((plan) => (
-                  <td key={plan.id} className="px-4 py-3">
-                    {feature.planIds.includes(
-                      billingCycle === 'promo'
-                        ? plan.promoTargetPlanId || plan.id
-                        : plan.id
-                    )
-                      ? <Check className="h-4 w-4 text-emerald-300" aria-label="Included" />
-                      : <span className="text-slate-600">—</span>}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
+      {linkLeagueOffering?.active && linkLeagueOffering.public && billingCycle !== 'promo' && (
+        <section className="mt-8 rounded-2xl border border-emerald-300/20 bg-[#111821] p-5 sm:p-6">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wide text-emerald-300">League website listing</p>
+              <h2 className="mt-1 font-display text-2xl font-bold text-white">{linkLeagueOffering.title}</h2>
+              <p className="mt-2 max-w-2xl text-sm text-slate-300">{linkLeagueOffering.description}</p>
+            </div>
+            <div className="shrink-0 text-left sm:text-right">
+              <p className="text-2xl font-extrabold text-white">${linkLeagueOffering.priceCad.toFixed(2)} CAD</p>
+              <p className="text-xs text-slate-400">per league / month</p>
+              <button
+                type="button"
+                onClick={onHostSignUp}
+                className="mt-3 min-h-10 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950"
+              >
+                Link your league
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
     </main>
   );
 };

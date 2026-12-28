@@ -41,6 +41,7 @@ export interface HostingPlan {
   promoPurchaseTermMonths?: 4 | 8 | 12;
   promoTargetPlanId?: HostingPlan['id'] | null;
   promoTermMonths?: 4 | 8 | 12;
+  promoEndsAt?: string | null;
   features: string[];
   featureIds?: string[];
   maxEvents?: number | null;
@@ -98,10 +99,32 @@ export interface HostingSubscription {
   stripeCustomerId?: string;
   stripeCheckoutSessionId?: string;
   stripeSubscriptionId?: string;
+  stripeSubscriptionScheduleId?: string;
   currentPeriodEnd?: string;
   expiresAt?: string;
+  scheduledPlanId?: HostingPlan['id'];
+  scheduledPlanAt?: string;
+  cancelAtPeriodEnd?: boolean;
   hostPerkIds?: string[];
   hostingPromoCodeId?: string;
+}
+
+export interface LinkLeagueOffering {
+  active: boolean;
+  public: boolean;
+  priceCad: number;
+  title: string;
+  description: string;
+}
+
+export interface LeagueLinkSubscription {
+  leagueId: string;
+  userId: string;
+  status: 'pending' | 'active' | 'cancelled' | 'past_due';
+  stripeCheckoutSessionId?: string;
+  stripeSubscriptionId?: string;
+  stripeCustomerId?: string;
+  currentPeriodEnd?: string;
 }
 
 export type HostOrganizationType = 'school' | 'business' | 'personal';
@@ -209,6 +232,7 @@ export interface League {
   theme?: LeagueTheme;
   layoutId?: HostingLayoutId;
   customSlug?: string;
+  externalRegistrationUrl?: string;
   sponsorName?: string;
   sponsorUrl?: string;
   sponsorImageUrl?: string;
@@ -1006,6 +1030,8 @@ export interface LeagueDatabase {
   hostingPromoCodes?: HostingPromoCode[];
   hostingConversionEvents?: HostingConversionEvent[];
   hostingSubscriptions: HostingSubscription[];
+  linkLeagueOffering?: LinkLeagueOffering;
+  leagueLinkSubscriptions?: LeagueLinkSubscription[];
   hostProfiles: HostSetupProfile[];
   hostPerks: HostPerk[];
   superAdminAuditLog?: SuperAdminAuditEntry[];

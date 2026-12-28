@@ -19,10 +19,18 @@ import type {
   HostingPlan,
   HostingAddon,
   HostingFeature,
+  LinkLeagueOffering,
 } from '../../types.ts';
-import { DEFAULT_HOSTING_ADDONS } from '../../utils/hostingPlanTiers.ts';
+import { DEFAULT_HOSTING_ADDONS, DEFAULT_LINK_LEAGUE_OFFERING } from '../../utils/hostingPlanTiers.ts';
 
 import type { AdminDashboardPageScope } from '../useAdminDashboardState.tsx';
+
+function dateTimeLocalValue(value?: string | null): string {
+  if (!value) return '';
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return '';
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
 
 export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
   const {
@@ -39,6 +47,9 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
   const [addonDrafts, setAddonDrafts] = useState<HostingAddon[]>(
     db.hostingAddons?.length ? db.hostingAddons : DEFAULT_HOSTING_ADDONS
   );
+  const [linkLeagueOfferingDraft, setLinkLeagueOfferingDraft] = useState<LinkLeagueOffering>(
+    db.linkLeagueOffering || DEFAULT_LINK_LEAGUE_OFFERING
+  );
   const [savingCatalog, setSavingCatalog] = useState(false);
   const [promoCodeDraft, setPromoCodeDraft] = useState('');
   const [promoDiscountDraft, setPromoDiscountDraft] = useState(10);
@@ -51,7 +62,8 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
   useEffect(() => {
     setFeatureDrafts(hostingFeaturesDraft);
     setAddonDrafts(db.hostingAddons?.length ? db.hostingAddons : DEFAULT_HOSTING_ADDONS);
-  }, [db.hostingAddons, hostingFeaturesDraft]);
+    setLinkLeagueOfferingDraft(db.linkLeagueOffering || DEFAULT_LINK_LEAGUE_OFFERING);
+  }, [db.hostingAddons, db.linkLeagueOffering, hostingFeaturesDraft]);
 
   const updateFeatureDraft = (
     featureId: string,
@@ -105,6 +117,7 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
           plans: hostingPlansDraft,
           features: featureDrafts,
           addons: addonDrafts,
+          linkLeagueOffering: linkLeagueOfferingDraft,
         }),
       });
       const data = await response.json();
@@ -336,6 +349,21 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                         <option value={12}>1 year</option>
                       </select>
                     </label>
+                    <label className="text-xs text-slate-400 sm:col-span-2">
+                      Promo ends (optional)
+                      <input
+                        type="datetime-local"
+                        value={dateTimeLocalValue(plan.promoEndsAt)}
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          updateHostingPlan(plan.id, {
+                            promoEndsAt: value ? new Date(value).toISOString() : null,
+                          });
+                        }}
+                        className="mt-1 w-full rounded-lg border border-white/10 bg-[#111821] px-2 py-2 text-sm text-white"
+                      />
+                      <span className="mt-1 block">The public offer shows a countdown and checkout closes at this time.</span>
+                    </label>
                   </div>
                 </section>
                 <div className="grid grid-cols-2 gap-2">
@@ -390,6 +418,76 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
               </article>
             ))}
           </div>
+          <section className="space-y-4 rounded-xl border border-emerald-300/20 bg-emerald-300/5 p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 className="font-display text-lg font-bold text-white">Link Your League</h3>
+                <p className="mt-1 text-xs text-slate-400">
+                  Let an existing league list its schedule with a link to its external registration website.
+                </p>
+              </div>
+              <label className="flex items-center gap-2 text-xs text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={linkLeagueOfferingDraft.active}
+                  onChange={(event) =>
+                    setLinkLeagueOfferingDraft((current) => ({ ...current, active: event.target.checked }))
+                  }
+                />
+                Offer enabled
+              </label>
+            </div>
+            <div className="grid gap-3 md:grid-cols-2">
+              <label className="text-xs text-slate-400">
+                Public offer title
+                <input
+                  value={linkLeagueOfferingDraft.title}
+                  maxLength={100}
+                  onChange={(event) =>
+                    setLinkLeagueOfferingDraft((current) => ({ ...current, title: event.target.value }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-white/10 bg-[#111821] px-3 py-2 text-sm text-white"
+                />
+              </label>
+              <label className="text-xs text-slate-400">
+                Monthly price CAD (per league)
+                <input
+                  type="number"
+                  min="0.01"
+                  max="10000"
+                  step="0.01"
+                  value={linkLeagueOfferingDraft.priceCad}
+                  onChange={(event) =>
+                    setLinkLeagueOfferingDraft((current) => ({ ...current, priceCad: Number(event.target.value) }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-white/10 bg-[#111821] px-3 py-2 text-sm text-white"
+                />
+              </label>
+              <label className="text-xs text-slate-400 md:col-span-2">
+                Description
+                <textarea
+                  value={linkLeagueOfferingDraft.description}
+                  maxLength={500}
+                  rows={2}
+                  onChange={(event) =>
+                    setLinkLeagueOfferingDraft((current) => ({ ...current, description: event.target.value }))
+                  }
+                  className="mt-1 w-full resize-y rounded-lg border border-white/10 bg-[#111821] px-3 py-2 text-sm text-white"
+                />
+              </label>
+              <label className="flex items-center gap-2 text-xs text-slate-200 md:col-span-2">
+                <input
+                  type="checkbox"
+                  checked={linkLeagueOfferingDraft.public}
+                  onChange={(event) =>
+                    setLinkLeagueOfferingDraft((current) => ({ ...current, public: event.target.checked }))
+                  }
+                />
+                Show offer on public Plans &amp; Pricing
+                {!linkLeagueOfferingDraft.public && <span className="text-slate-400">— hosts can still buy it from their organizer portal.</span>}
+              </label>
+            </div>
+          </section>
           <section className="space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="space-y-1">

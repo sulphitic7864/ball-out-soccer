@@ -13,6 +13,8 @@ interface TopBarProps {
   onSelectTab: (tab: AppTab) => void;
   onSelectLeagueType: (type: 'All' | 'League' | 'Tournament' | 'Events' | 'Pickup Runs') => void;
   onNavigateToPage: (path: string) => void;
+  onOpenScout: () => void;
+  onOpenPlayerSubs: () => void;
   onOpenLogin: () => void;
   onGetStarted: () => void;
   onNavigateToDashboard: () => void;
@@ -36,6 +38,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onSelectTab,
   onSelectLeagueType,
   onNavigateToPage,
+  onOpenScout,
+  onOpenPlayerSubs,
   onOpenLogin,
   onGetStarted,
   onNavigateToDashboard,
@@ -112,6 +116,18 @@ export const TopBar: React.FC<TopBarProps> = ({
       href: '/player-leagues',
       isActive: activePath === '/player-leagues',
       onClick: () => onNavigateToPage('/player-leagues'),
+    },
+    {
+      label: 'Scout Your League',
+      href: '/player-leagues',
+      isActive: false,
+      onClick: onOpenScout,
+    },
+    {
+      label: 'Open Subs',
+      href: '/market',
+      isActive: activeTab === 'market',
+      onClick: onOpenPlayerSubs,
     },
     {
       label: 'Overview',
