@@ -343,14 +343,13 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                     ['maxEvents', 'Active events'],
                     ['maxTeams', 'Teams'],
                     ['maxPlayers', 'Players'],
-                    ['uiLayouts', 'UI layouts'],
                   ] as const).map(([field, label]) => (
                     <label key={field} className="text-xs text-slate-400">
                       {label}
                       <input
                         type="number"
                         min="0"
-                        max={field === 'uiLayouts' ? 10 : 10000}
+                        max={10000}
                         value={plan[field] ?? ''}
                         placeholder="Unlimited"
                         onChange={(event) => {
@@ -361,6 +360,14 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                       />
                     </label>
                   ))}
+                  <div className="rounded-lg border border-white/10 bg-[#111821] px-2 py-2 text-xs text-slate-400">
+                    UI layouts unlocked
+                    <strong className="mt-1 block text-sm text-white">
+                      {featureDrafts.filter((feature) =>
+                        feature.id.startsWith('layout-') && feature.planIds.includes(plan.id)
+                      ).length} of 10
+                    </strong>
+                  </div>
                 </div>
                 <label className="block text-xs text-slate-400">
                   Platform fee

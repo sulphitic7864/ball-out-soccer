@@ -6477,6 +6477,9 @@ export async function createApp() {
         );
         plan.featureIds = selectedFeatures.map((feature) => feature.id);
         plan.features = selectedFeatures.map((feature) => feature.title);
+        plan.uiLayouts = selectedFeatures.filter((feature) =>
+          feature.id.startsWith('layout-')
+        ).length;
       }
     }
     db.hostingPlans = normalizedPlans;
@@ -8227,6 +8230,9 @@ export async function createApp() {
     if (identity.role === 'host-admin' && !hasActiveHostingEntitlement(identity.userId)) {
       return res.status(402).json({ error: 'Active hosting subscription or Super-Admin pass required to run live events.' });
     }
+    if (identity.role === 'host-admin' && !hostingFeatureEnabled(identity.userId, 'events')) {
+      return res.status(403).json({ error: 'Event creation is not included in your hosting plan.' });
+    }
     if (identity.role === 'host-admin') {
       const hostProfile = db.hostProfiles.find((profile) => profile.userId === identity.userId);
       if (!hostProfile?.setupCompletedAt || !hostProfile.setupCode || !hostProfile.adminName || !hostProfile.leagueName) {
@@ -8331,13 +8337,10 @@ export async function createApp() {
       body.layoutId !== undefined &&
       identity.role === 'host-admin' &&
       (
-        !hostingFeatureEnabled(ownerUserId || identity.userId, 'customization') ||
-        HOSTING_LAYOUTS.findIndex((layout) => layout.id === body.layoutId) >=
-          (db.hostingPlans.find((plan) => plan.id === hostingPlanForUser(ownerUserId || identity.userId))?.uiLayouts ??
-            HOSTING_PLAN_TIER_DETAILS[hostingPlanForUser(ownerUserId || identity.userId)].uiLayouts)
+        !hostingFeatureEnabled(ownerUserId || identity.userId, `layout-${body.layoutId}`)
       )
     ) {
-      return res.status(403).json({ error: 'Upgrade your hosting plan to access this layout.' });
+      return res.status(403).json({ error: 'This player page layout is not included in your hosting plan.' });
     }
     if (ownerUserId) {
       const capacityError = hostCapacityErrorForAddition(ownerUserId, {
@@ -8690,14 +8693,9 @@ export async function createApp() {
     if (
       body.layoutId !== undefined &&
       identity.role === 'host-admin' &&
-      (
-        !hostingFeatureEnabled(identity.userId, 'customization') ||
-        HOSTING_LAYOUTS.findIndex((layout) => layout.id === body.layoutId) >=
-          (db.hostingPlans.find((plan) => plan.id === hostingPlanForUser(identity.userId))?.uiLayouts ??
-            HOSTING_PLAN_TIER_DETAILS[hostingPlanForUser(identity.userId)].uiLayouts)
-      )
+      !hostingFeatureEnabled(identity.userId, `layout-${body.layoutId}`)
     ) {
-      return res.status(403).json({ error: 'Upgrade your hosting plan to access this layout.' });
+      return res.status(403).json({ error: 'This player page layout is not included in your hosting plan.' });
     }
     if (body.customSlug !== undefined && body.customSlug !== '') {
       const customSlug = typeof body.customSlug === 'string' ? body.customSlug.trim().toLowerCase() : '';

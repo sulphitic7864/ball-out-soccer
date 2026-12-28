@@ -246,18 +246,21 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
     hostProfile?.status !== 'paused' && Boolean(activeSubscription || activePass || gracePeriodActive);
   const activePlanId: HostingPlan['id'] = activeSubscription?.planId || 'starter';
   const activePlan = db.hostingPlans.find((plan) => plan.id === activePlanId);
+  const hostingFeatureEnabled = (featureId: string) =>
+    Boolean(db.hostingFeatures?.some((feature) =>
+      feature.id === featureId && feature.planIds.includes(activePlanId)
+    ));
+  const availableLayouts = useMemo(
+    () => HOSTING_LAYOUTS.filter((layout) => hostingFeatureEnabled(`layout-${layout.id}`)),
+    [db.hostingFeatures, activePlanId]
+  );
   const planTierDetails = {
     ...HOSTING_PLAN_TIER_DETAILS[activePlanId],
     maxEvents: activePlan?.maxEvents ?? HOSTING_PLAN_TIER_DETAILS[activePlanId].maxEvents,
     maxTeams: activePlan?.maxTeams ?? HOSTING_PLAN_TIER_DETAILS[activePlanId].maxTeams,
     maxPlayers: activePlan?.maxPlayers ?? HOSTING_PLAN_TIER_DETAILS[activePlanId].maxPlayers,
-    uiLayouts: activePlan?.uiLayouts ?? HOSTING_PLAN_TIER_DETAILS[activePlanId].uiLayouts,
+    uiLayouts: availableLayouts.length,
   };
-  const availableLayouts = HOSTING_LAYOUTS.slice(0, planTierDetails.uiLayouts);
-  const hostingFeatureEnabled = (featureId: string) =>
-    Boolean(db.hostingFeatures?.some((feature) =>
-      feature.id === featureId && feature.planIds.includes(activePlanId)
-    ));
   const hasCustomSlugFeature = hostingFeatureEnabled('custom-slug');
   const hasCustomizationFeature = hostingFeatureEnabled('customization');
   const activeLeague = hostedLeagues.find((league) => league.id === selectedLeagueId);
@@ -431,7 +434,12 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
       surface: '#111821',
       textAccent: '#34D399',
     });
-    setLayoutDraft(activeLeague.layoutId || 'classic');
+    const savedLayout = activeLeague.layoutId || 'classic';
+    setLayoutDraft(
+      availableLayouts.some((layout) => layout.id === savedLayout)
+        ? savedLayout
+        : availableLayouts[0]?.id || 'classic'
+    );
     setCustomSlugDraft(activeLeague.customSlug || '');
     setSponsorNameDraft(activeLeague.sponsorName || '');
     setSponsorUrlDraft(activeLeague.sponsorUrl || '');
@@ -444,7 +452,7 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
     setSelectedMatchId((current) =>
       leagueMatches.some((match) => match.id === current) ? current : leagueMatches[0]?.id || ''
     );
-  }, [activeLeague, leagueMatches, leagueTeams]);
+  }, [activeLeague, availableLayouts, leagueMatches, leagueTeams]);
 
   const makeRequest = async (path: string, body: Record<string, unknown>, method = 'POST') => {
     const token = await auth.getToken();
@@ -567,6 +575,10 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
 
   const handleCreateCompetition = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (!hostingFeatureEnabled('events')) {
+      setFeedback('Event creation is not included in your hosting plan. Choose another plan to unlock it.');
+      return;
+    }
     if (!hostingAccessActive) {
       if (hostProfile?.status === 'paused') {
         setFeedback('Hosting access is paused by the platform owner. Contact them to restore access.');
@@ -595,7 +607,8 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
         name: competitionName.trim(),
         city: competitionCity.trim(),
         venueName: venueName.trim(),
-        logoUrl: hostProfile?.logoUrl,
+        ...(hasCustomizationFeature && hostProfile?.logoUrl ? { logoUrl: hostProfile.logoUrl } : {}),
+        ...(availableLayouts[0] ? { layoutId: availableLayouts[0].id } : {}),
         hostEmail: auth.email,
         managedByBallOut: false,
         visibility: 'public',
@@ -692,7 +705,9 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
         blockSubRequestsDuringPlayoffs: blockPlayoffSubsDraft,
         primaryColor: themeDraft.primary,
         theme: themeDraft,
-        layoutId: layoutDraft,
+        layoutId: availableLayouts.some((layout) => layout.id === layoutDraft)
+          ? layoutDraft
+          : undefined,
         customSlug: customSlugDraft.trim().toLowerCase(),
         sponsorName: sponsorNameDraft.trim(),
         sponsorUrl: sponsorUrlDraft.trim(),
@@ -1393,7 +1408,7 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
         </section>
       )}
 
-      {setupComplete && (
+      {setupComplete && hostingFeatureEnabled('events') && (
         <form ref={firstEventWizardRef} onSubmit={handleCreateCompetition} className="scroll-mt-24 space-y-4 rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
           <div>
             <h2 className="font-display text-2xl font-bold text-white">
@@ -1459,6 +1474,11 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
           </button>
         </form>
       )}
+      {setupComplete && !hostingFeatureEnabled('events') && (
+        <section className="rounded-2xl border border-amber-300/20 bg-amber-300/5 p-5 text-sm text-amber-100">
+          Event creation is not included in your current plan. Upgrade or assign this feature to your plan to create events.
+        </section>
+      )}
 
       {hostedLeagues.length > 0 && (
         <>
@@ -1521,10 +1541,11 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                       </p>
                     </div>
                     <label className="block text-xs text-slate-400">Player-facing layout
-                      <select value={layoutDraft} onChange={(event) => setLayoutDraft(event.target.value as HostingLayoutId)} className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#111821] px-3 text-sm text-white">
+                      <select value={layoutDraft} disabled={availableLayouts.length === 0} onChange={(event) => setLayoutDraft(event.target.value as HostingLayoutId)} className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#111821] px-3 text-sm text-white disabled:opacity-50">
+                        {availableLayouts.length === 0 && <option value="classic">No layouts included</option>}
                         {availableLayouts.map((layout) => <option key={layout.id} value={layout.id}>{layout.name}</option>)}
                       </select>
-                      <span className="mt-1 block">Your {activePlan?.name || planTierDetails.displayName} plan includes {planTierDetails.uiLayouts} layout options.</span>
+                      <span className="mt-1 block">Your {activePlan?.name || planTierDetails.displayName} plan includes {planTierDetails.uiLayouts} assigned layout options.</span>
                     </label>
                     <div className="grid gap-3 sm:grid-cols-2">
                       {([
