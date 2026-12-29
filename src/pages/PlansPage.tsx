@@ -73,11 +73,11 @@ export const PlansPage: React.FC<PlansPageProps> = ({
         <p className="mt-4 text-slate-300">
           Compare organizer tools across plans. Prices are in CAD. Promos charge for the configured purchase plan and include the selected unlock plan for its access term.
         </p>
-        <div className="mt-7 grid w-full max-w-xl grid-cols-2 gap-1 rounded-xl border border-white/10 bg-[#111821] p-1 sm:inline-grid sm:w-auto sm:grid-cols-3">
+        <div className="mt-7 grid w-full max-w-xl grid-cols-3 gap-1 rounded-xl border border-white/10 bg-[#111821] p-1 sm:inline-grid sm:w-auto">
           {([
             ['monthly', 'Monthly'],
             ['season', 'Season'],
-            ...(promoPlans.length > 0 ? [['promo', 'Promo'] as const] : []),
+            ['promo', 'Promos'],
           ] as const).map(([cycle, label]) => (
             <button
               key={cycle}
@@ -107,6 +107,16 @@ export const PlansPage: React.FC<PlansPageProps> = ({
           </label>
         )}
       </header>
+      {billingCycle === 'promo' && promoPlans.length === 0 && (
+        <section className="mx-auto mt-8 max-w-3xl rounded-2xl border border-violet-300/20 bg-violet-300/5 p-6 text-center">
+          <p className="text-xs font-bold uppercase tracking-[0.2em] text-violet-200">Promotional bundles</p>
+          <h2 className="mt-2 font-display text-2xl font-bold text-white">No active promos right now</h2>
+          <p className="mt-2 text-sm text-slate-300">
+            Check back soon for limited-time plan bundles. Active promotions will show their price,
+            included plan, access term, and offer countdown here.
+          </p>
+        </section>
+      )}
       <section className="mt-10 grid gap-5 lg:grid-cols-3">
         {visiblePlans.map((plan) => {
           const defaultPlan = DEFAULT_HOSTING_PLANS.find((entry) => entry.id === plan.id);
