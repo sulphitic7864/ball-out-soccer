@@ -22,7 +22,7 @@ interface UserDashboardProps {
   onOpenSchedule: (leagueId?: string) => void;
   onSelectLeague: (leagueId: string) => void;
   onOpenCommunity: (
-    section: 'my-leagues' | 'rosters' | 'subs' | 'chat' | 'messages' | 'rides' | 'ticker'
+    section: 'my-leagues' | 'scout' | 'rosters' | 'subs' | 'chat' | 'messages' | 'rides' | 'ticker'
   ) => void;
   onOpenTeam: (
     teamId: string,
@@ -652,7 +652,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
             Your league activity
           </h2>
           <p className="mt-1 text-sm text-slate-400">
-            Jump into the existing team, fixture, ride, and player-market tools.
+            Access your leagues, player tools, fixtures, and player-market tools.
           </p>
         </div>
         <div className="grid gap-4 lg:grid-cols-2">
@@ -679,6 +679,39 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
               <span>
                 <span className="block text-sm font-semibold text-white">Transfers & requests</span>
                 <span className="mt-1 block text-xs text-slate-400">Manage player moves and proposals</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenCommunity('my-leagues')}
+              className="flex min-h-16 items-center gap-3 rounded-xl border border-white/10 bg-[#111821] p-4 text-left hover:border-emerald-500/30 hover:bg-white/5"
+            >
+              <Users className="h-5 w-5 shrink-0 text-emerald-400" aria-hidden="true" />
+              <span>
+                <span className="block text-sm font-semibold text-white">My Leagues</span>
+                <span className="mt-1 block text-xs text-slate-400">Open a league you play in or host</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenCommunity('scout')}
+              className="flex min-h-16 items-center gap-3 rounded-xl border border-white/10 bg-[#111821] p-4 text-left hover:border-emerald-500/30 hover:bg-white/5"
+            >
+              <Target className="h-5 w-5 shrink-0 text-emerald-400" aria-hidden="true" />
+              <span>
+                <span className="block text-sm font-semibold text-white">Scout Your League</span>
+                <span className="mt-1 block text-xs text-slate-400">Follow public leagues and updates</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenCommunity('rosters')}
+              className="flex min-h-16 items-center gap-3 rounded-xl border border-white/10 bg-[#111821] p-4 text-left hover:border-emerald-500/30 hover:bg-white/5"
+            >
+              <Users className="h-5 w-5 shrink-0 text-emerald-400" aria-hidden="true" />
+              <span>
+                <span className="block text-sm font-semibold text-white">Open Roster Spots</span>
+                <span className="mt-1 block text-xs text-slate-400">Find available player positions</span>
               </span>
             </button>
             <button

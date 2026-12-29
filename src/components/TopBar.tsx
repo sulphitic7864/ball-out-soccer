@@ -410,6 +410,16 @@ export const TopBar: React.FC<TopBarProps> = ({
                   >
                     Dashboard
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      onNavigateToPage('/player-leagues');
+                    }}
+                    className="flex min-h-10 w-full items-center rounded-lg px-3 text-left text-sm font-medium text-slate-300 hover:bg-white/10 hover:text-white"
+                  >
+                    My Leagues
+                  </button>
                   {auth.isHostAdmin && (
                     <a
                       href="/admin"

@@ -1259,6 +1259,7 @@ export default function App() {
               setMarketSubTab(tab);
               navigateToTab('market');
             }}
+            onBackToDashboard={() => navigateToTab('account')}
             initialSection={
               activeTab === 'player-leagues'
                 ? ['my-leagues', 'scout', 'rosters', 'subs'].includes(communitySection)

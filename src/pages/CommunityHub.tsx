@@ -32,6 +32,7 @@ interface CommunityHubProps {
     leagueId?: string,
     playerId?: string
   ) => void;
+  onBackToDashboard: () => void;
   initialSection?: CommunitySection;
   lockToActiveLeague?: boolean;
   playerWideOnly?: boolean;
@@ -84,6 +85,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   onBrowseLeagues,
   onOpenLeague,
   onOpenMarket,
+  onBackToDashboard,
   initialSection = 'chat',
   lockToActiveLeague = false,
   playerWideOnly = false,
@@ -811,10 +813,10 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
         {playerWideOnly && (
           <button
             type="button"
-            onClick={onBrowseLeagues}
+            onClick={section === 'my-leagues' ? onBrowseLeagues : onBackToDashboard}
             className="mb-4 inline-flex min-h-10 items-center gap-2 rounded-lg border border-white/15 px-3 py-2 text-sm font-semibold text-slate-200 hover:bg-white/5"
           >
-            <ArrowLeft className="h-4 w-4" /> Back to Leagues
+            <ArrowLeft className="h-4 w-4" /> {section === 'my-leagues' ? 'Back to Leagues' : 'Back to Dashboard'}
           </button>
         )}
         <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
@@ -824,14 +826,18 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
             </p>
             <h1 className="mt-1 font-display text-3xl font-bold text-white">
               {playerWideOnly
-                ? 'My Leagues & Player Tools'
+                ? section === 'my-leagues'
+                  ? 'My Leagues'
+                  : sectionInfo?.label || 'Player Tools'
                 : league
                   ? 'Your league community'
                   : 'Ball Out Multi-Sport Community'}
             </h1>
             <p className="mt-2 max-w-2xl text-sm text-slate-400">
               {playerWideOnly
-                ? 'See your leagues, scout public leagues, find roster spots, and browse open sub requests.'
+                ? section === 'my-leagues'
+                  ? 'Open a league hub for your schedule, standings, and matchday details.'
+                  : sectionInfo?.description || 'Player tools for your leagues.'
                 : 'Soccer, Basketball, and Volleyball share the Players Community; each league keeps its own separate conversation, alongside polls, private messages, rides, and sub requests.'}
             </p>
           </div>
@@ -885,32 +891,34 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
             </label>
           ) : null}
         </div>
-        <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {visibleSections.map((item) => {
-            const label =
-              item.id === 'chat' && !hasLiveEvent ? 'Community Chat' : item.label;
-            const description =
-              item.id === 'chat' && !hasLiveEvent
-                ? 'Share posts and replies. Polls are available while an event is live.'
-                : item.description;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                aria-label={`${label}. ${description}`}
-                aria-pressed={section === item.id}
-                onClick={() => setSection(item.id)}
-                className={`flex min-h-16 items-center rounded-xl border p-3 text-left transition-colors cursor-pointer ${
-                  section === item.id
-                    ? 'border-emerald-400/50 bg-emerald-500/10'
-                    : 'border-white/10 bg-[#090D12] hover:border-white/25'
-                }`}
-              >
-                <span className="text-xs font-bold text-white">{label}</span>
-              </button>
-            );
-          })}
-        </div>
+        {!playerWideOnly && (
+          <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {visibleSections.map((item) => {
+              const label =
+                item.id === 'chat' && !hasLiveEvent ? 'Community Chat' : item.label;
+              const description =
+                item.id === 'chat' && !hasLiveEvent
+                  ? 'Share posts and replies. Polls are available while an event is live.'
+                  : item.description;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-label={`${label}. ${description}`}
+                  aria-pressed={section === item.id}
+                  onClick={() => setSection(item.id)}
+                  className={`flex min-h-16 items-center rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                    section === item.id
+                      ? 'border-emerald-400/50 bg-emerald-500/10'
+                      : 'border-white/10 bg-[#090D12] hover:border-white/25'
+                  }`}
+                >
+                  <span className="text-xs font-bold text-white">{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </header>
 
       {playerWideOnly && section === 'my-leagues' && (
@@ -934,7 +942,15 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                 <article className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#111821] p-4">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="font-semibold text-white">{myLeague.name}</h3>
+                      <h3 className="font-semibold text-white">
+                        <button
+                          type="button"
+                          onClick={() => onOpenLeague(myLeague.id)}
+                          className="text-left hover:text-emerald-200"
+                        >
+                          {myLeague.name}
+                        </button>
+                      </h3>
                       {isHost && (
                         <span className="rounded-full border border-emerald-300/25 bg-emerald-300/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-200">
                           Host
