@@ -938,13 +938,14 @@ export default function App() {
           brand={activeBrand}
           activeTab={activeTab}
           activePath={currentPath}
+          isPlayerSubsActive={activeTab === 'player-leagues' && communitySection === 'subs'}
           onSelectTab={navigateToTab}
           onSelectLeagueType={navigateToLeagueType}
           onNavigateToPage={navigateToPage}
           onOpenScout={() => navigateToCommunity('scout')}
           onOpenPlayerSubs={() => {
-            setMarketSubTab('subs');
-            navigateToTab('market');
+            setCommunitySection('subs');
+            navigateToTab('player-leagues');
           }}
           onNavigateToDashboard={() => navigateToTab('account')}
           onOpenLogin={auth.openSignIn}
@@ -1260,7 +1261,7 @@ export default function App() {
             }}
             initialSection={
               activeTab === 'player-leagues'
-                ? ['my-leagues', 'scout', 'rosters'].includes(communitySection)
+                ? ['my-leagues', 'scout', 'rosters', 'subs'].includes(communitySection)
                   ? communitySection
                   : 'my-leagues'
                 : communitySection

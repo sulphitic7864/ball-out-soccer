@@ -127,7 +127,9 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   useEffect(() => {
     if (playerWideOnly) {
       setSection(
-        playerWideSectionIds.has(initialSection) ? initialSection : 'my-leagues'
+        playerWideSectionIds.has(initialSection) || initialSection === 'subs'
+          ? initialSection
+          : 'my-leagues'
       );
     } else {
       setSection((current) =>
@@ -258,8 +260,10 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     const requestLeague = db.leagues.find((entry) => entry.id === request.leagueId);
     subRequestById.set(request.id, { ...request, leagueName: requestLeague?.name || '' });
   }
-  for (const request of openNetworkRequests) {
-    if (!subRequestById.has(request.id)) subRequestById.set(request.id, request);
+  if (!playerWideOnly) {
+    for (const request of openNetworkRequests) {
+      if (!subRequestById.has(request.id)) subRequestById.set(request.id, request);
+    }
   }
   const allSubRequests = Array.from(subRequestById.values());
   const captainClaimedSubs = allSubRequests.filter((request) => {
@@ -895,13 +899,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                 type="button"
                 aria-label={`${label}. ${description}`}
                 aria-pressed={section === item.id}
-                onClick={() => {
-                  if (playerWideOnly && item.id === 'subs') {
-                    onOpenMarket('subs', selectedLeagueId || undefined);
-                    return;
-                  }
-                  setSection(item.id);
-                }}
+                onClick={() => setSection(item.id)}
                 className={`flex min-h-16 items-center rounded-xl border p-3 text-left transition-colors cursor-pointer ${
                   section === item.id
                     ? 'border-emerald-400/50 bg-emerald-500/10'
@@ -1046,7 +1044,14 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
         </section>
       )}
 
-      {playerWideSectionIds.has(section) ? null : !league && section === 'chat' ? (
+      {!league && playerWideOnly && section === 'subs' ? (
+        <section className="rounded-2xl border border-white/10 bg-[#111821] p-6 text-center">
+          <h2 className="font-display text-xl font-bold text-white">My League Sub Requests</h2>
+          <p className="mt-2 text-sm text-slate-400">
+            Join or open one of your leagues to view its substitute requests here.
+          </p>
+        </section>
+      ) : playerWideSectionIds.has(section) ? null : !league && section === 'chat' ? (
         <LeagueNewsBoard
           db={db}
           leagueId=""
@@ -1082,16 +1087,18 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
         </section>
       ) : (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#111821] px-4 py-3">
-            <div className="text-sm font-semibold text-white">{league.name}</div>
-            <span className="text-xs text-slate-400">
-              {player
-                ? `Signed in as ${player.name}`
-                : auth.isSignedIn && auth.emailVerified
-                  ? 'Community participation is open. No team registration required.'
-                  : 'Community is open to browse. Sign in to join the conversation.'}
-            </span>
-          </div>
+          {!playerWideOnly && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#111821] px-4 py-3">
+              <div className="text-sm font-semibold text-white">{league.name}</div>
+              <span className="text-xs text-slate-400">
+                {player
+                  ? `Signed in as ${player.name}`
+                  : auth.isSignedIn && auth.emailVerified
+                    ? 'Community participation is open. No team registration required.'
+                    : 'Community is open to browse. Sign in to join the conversation.'}
+              </span>
+            </div>
+          )}
 
           {section === 'chat' && (
             <LeagueNewsBoard
@@ -1189,7 +1196,9 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
               <section className="rounded-2xl border border-white/10 bg-[#111821] p-5">
                 <h2 className="font-display text-xl font-bold text-white">Sub Requests</h2>
                 <p className="mt-1 text-xs text-slate-400">
-                  League-only openings stay inside their league. Open Network requests reveal exact match details only after captain approval.
+                  {playerWideOnly
+                    ? 'Requests are shown only for leagues where you play, captain, or host.'
+                    : 'League-only openings stay inside their league. Open Network requests reveal exact match details only after captain approval.'}
                 </p>
                 <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                   <label className="text-xs font-semibold text-slate-300">

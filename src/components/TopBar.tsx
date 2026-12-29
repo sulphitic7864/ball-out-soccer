@@ -10,6 +10,7 @@ interface TopBarProps {
   brand: BrandConfig;
   activeTab: AppTab;
   activePath: string;
+  isPlayerSubsActive: boolean;
   onSelectTab: (tab: AppTab) => void;
   onSelectLeagueType: (type: 'All' | 'League' | 'Tournament' | 'Events' | 'Pickup Runs') => void;
   onNavigateToPage: (path: string) => void;
@@ -34,6 +35,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   brand,
   activeTab,
   activePath,
+  isPlayerSubsActive,
   onSelectTab,
   onSelectLeagueType,
   onNavigateToPage,
@@ -150,8 +152,8 @@ export const TopBar: React.FC<TopBarProps> = ({
     },
     {
       label: 'Open Subs',
-      href: '/market',
-      isActive: activeTab === 'market',
+      href: '/player-leagues',
+      isActive: isPlayerSubsActive,
       onClick: onOpenPlayerSubs,
     },
     {
