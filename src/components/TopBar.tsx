@@ -56,12 +56,6 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement>(null);
   const mobileMenuCloseButtonRef = useRef<HTMLButtonElement>(null);
-  const myLeaguesNavItem = {
-    label: 'My Leagues',
-    href: '/player-leagues',
-    isActive: activePath === '/player-leagues',
-    onClick: () => onNavigateToPage('/player-leagues'),
-  };
   const publicNavItems: {
     label: string;
     href: string;
@@ -194,25 +188,37 @@ export const TopBar: React.FC<TopBarProps> = ({
       onClick: () => onSelectTab('community'),
     },
   ];
+  const myLeaguesNavItem = {
+    label: 'My Leagues',
+    href: '/player-leagues',
+    isActive: activePath === '/player-leagues',
+    onClick: () => onNavigateToPage('/player-leagues'),
+  };
   const leagueCommunityNavItem = {
     label: 'League Community',
     href: '/league-community',
     isActive: activePath === '/league-community',
     onClick: () => onNavigateToPage('/league-community'),
   };
-  const navItems = publicNavItems.flatMap((item) =>
-    item.label === 'Leagues'
-      ? [
-          item,
-          myLeaguesNavItem,
-          ...(auth.isSignedIn && playerLeagues.length > 0 ? [leagueCommunityNavItem] : []),
-        ]
-      : [item]
-  );
-  const desktopNavItems = navItems.filter((item) => item.label !== 'My Leagues');
+  const navItems = auth.isSignedIn
+    ? publicNavItems.flatMap((item) =>
+        item.label === 'Leagues'
+          ? [
+              item,
+              myLeaguesNavItem,
+              ...(playerLeagues.length > 0 ? [leagueCommunityNavItem] : []),
+            ]
+          : [item]
+      )
+    : publicNavItems;
   const mobileNavItems = isPlayerWorkspace
     ? playerNavItems
     : navItems;
+  const desktopPlayerNavItems = playerNavItems.filter((item) =>
+    ['My Leagues', 'League Community', 'Overview', 'Hub', 'Market', 'Clubhouse', 'Community']
+      .includes(item.label)
+  );
+  const desktopNavItems = isPlayerWorkspace ? desktopPlayerNavItems : navItems;
   const activeLeague = playerLeagues.find((league) => league.id === selectedLeagueId);
   const displayedLeague =
     activeLeague || (!selectedLeagueId ? playerLeagues[0] : undefined);
@@ -371,14 +377,15 @@ export const TopBar: React.FC<TopBarProps> = ({
           {auth.isSignedIn && playerLeagues.length > 0 && (
             <div className="hidden md:flex">{playerContextControls}</div>
           )}
-          <button
-            type="button"
-            onClick={() => onNavigateToPage('/player-leagues')}
-            aria-current={activePath === '/player-leagues' ? 'page' : undefined}
-            className="hidden min-h-10 items-center rounded-lg border border-emerald-400/30 px-3 text-sm font-semibold text-emerald-200 hover:bg-emerald-400/10 md:inline-flex"
-          >
-            My Leagues
-          </button>
+          {auth.isSignedIn && (
+            <button
+              type="button"
+              onClick={() => onNavigateToPage('/player-leagues')}
+              className="hidden min-h-10 items-center rounded-lg border border-emerald-400/30 px-3 text-sm font-semibold text-emerald-200 hover:bg-emerald-400/10 md:inline-flex min-[1200px]:hidden"
+            >
+              My Leagues
+            </button>
+          )}
           {auth.isSignedIn ? (
             <div className="relative" ref={accountMenuRef}>
               <button

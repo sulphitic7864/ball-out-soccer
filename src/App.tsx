@@ -968,7 +968,7 @@ export default function App() {
           onOpenLogin={auth.openSignIn}
           onGetStarted={() => auth.openRegister('player')}
           playerLeagues={auth.isSignedIn ? workspaceLeagues : []}
-          selectedLeagueId={currentPath === '/league-community' ? selectedLeagueId : ''}
+          selectedLeagueId={selectedLeagueId}
           onSelectLeague={selectActiveLeague}
           onSelectTeam={selectActiveTeam}
           selectedTeamId={selectedTeamId}
