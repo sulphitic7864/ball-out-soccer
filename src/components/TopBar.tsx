@@ -114,6 +114,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   const isPlayerWorkspace =
     auth.isSignedIn &&
     (activePath === '/player-leagues' ||
+      activePath.startsWith('/player-leagues/') ||
       activePath === '/league-support' ||
       (playerLeagues.length > 0 &&
         ['/schedule', '/market', '/teams', '/community', '/league-community', '/league-support', '/dashboard', '/player'].includes(activePath)));
@@ -146,13 +147,13 @@ export const TopBar: React.FC<TopBarProps> = ({
     },
     {
       label: 'Scout Your League',
-      href: '/player-leagues',
-      isActive: false,
+      href: '/player-leagues/scout',
+      isActive: activePath === '/player-leagues/scout',
       onClick: onOpenScout,
     },
     {
       label: 'Open Subs',
-      href: '/player-leagues',
+      href: '/player-leagues/subs',
       isActive: isPlayerSubsActive,
       onClick: onOpenPlayerSubs,
     },
@@ -370,6 +371,15 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
           {auth.isSignedIn && playerLeagues.length > 0 && (
             <div className="hidden md:flex">{playerContextControls}</div>
+          )}
+          {auth.isSignedIn && (
+            <button
+              type="button"
+              onClick={() => onNavigateToPage('/player-leagues')}
+              className="hidden min-h-10 items-center rounded-lg border border-emerald-400/30 px-3 text-sm font-semibold text-emerald-200 hover:bg-emerald-400/10 md:inline-flex"
+            >
+              My Leagues
+            </button>
           )}
           {auth.isSignedIn ? (
             <div className="relative" ref={accountMenuRef}>

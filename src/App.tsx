@@ -125,6 +125,16 @@ function resolveWorkspaceLeagues(
   return [...playerLeagues, ...hostedLeagues];
 }
 
+const playerWorkspaceSections: CommunitySection[] = ['my-leagues', 'scout', 'rosters', 'subs'];
+
+function getPlayerWorkspaceSection(pathname: string): CommunitySection | undefined {
+  const normalizedPath = pathname.replace(/\/+$/, '') || '/';
+  if (normalizedPath === '/player-leagues') return 'my-leagues';
+  if (!normalizedPath.startsWith('/player-leagues/')) return undefined;
+  const section = normalizedPath.slice('/player-leagues/'.length);
+  return playerWorkspaceSections.find((entry) => entry === section);
+}
+
 function getRouteState(): {
   tab: AppTab;
   leagueType: 'All' | 'League' | 'Tournament' | 'Events' | 'Pickup Runs';
@@ -163,7 +173,7 @@ function getRouteState(): {
         adminSection && validAdminSections.includes(adminSection) ? adminSection : 'leagues',
     };
   }
-  if (pathname === '/player-leagues') {
+  if (getPlayerWorkspaceSection(pathname)) {
     return { tab: 'player-leagues', leagueType: 'All', adminSection: 'leagues' };
   }
   if (pathname === '/schedule') return { tab: 'hub', leagueType: 'All', adminSection: 'leagues' };
@@ -207,7 +217,9 @@ export default function App() {
   const isSuperAdminRoute =
     currentPath === '/super-admin' || currentPath.startsWith('/super-admin/');
   const organizerSlug = /^\/o\/([^/]+)$/i.exec(currentPath)?.[1]?.toLowerCase();
-  const [communitySection, setCommunitySection] = useState<CommunitySection>('chat');
+  const [communitySection, setCommunitySection] = useState<CommunitySection>(
+    () => getPlayerWorkspaceSection(window.location.pathname) || 'chat'
+  );
   const [marketSubTab, setMarketSubTab] = useState<
     'board' | 'requests' | 'subs' | 'deals' | 'roster'
   >('board');
@@ -369,11 +381,16 @@ export default function App() {
 
   const navigateToCommunity = (section: CommunitySection = 'chat') => {
     setCommunitySection(section);
-    if (['my-leagues', 'scout', 'rosters'].includes(section)) {
-      navigateToTab('player-leagues');
-    } else {
-      navigateToTab('community');
+    if (playerWorkspaceSections.includes(section)) {
+      const nextPath =
+        section === 'my-leagues' ? '/player-leagues' : `/player-leagues/${section}`;
+      if (window.location.pathname !== nextPath) window.history.pushState({}, '', nextPath);
+      setCurrentPath(nextPath);
+      setActiveTab('player-leagues');
+      window.scrollTo({ top: 0 });
+      return;
     }
+    navigateToTab('community');
   };
 
   const navigateToLeagueType = (
@@ -429,8 +446,8 @@ export default function App() {
       ];
       setActiveTab('admin');
       setActiveAdminSection(section && validSections.includes(section) ? section : 'leagues');
-    } else if (path === '/player-leagues') {
-      setCommunitySection('my-leagues');
+    } else if (getPlayerWorkspaceSection(path)) {
+      setCommunitySection(getPlayerWorkspaceSection(path) || 'my-leagues');
       setActiveTab('player-leagues');
     } else if (path === '/league-support') {
       setActiveTab('player-leagues');
@@ -638,6 +655,8 @@ export default function App() {
       setSelectedLeagueType(route.leagueType);
       setActiveAdminSection(route.adminSection);
       setCurrentPath(window.location.pathname);
+      const playerSection = getPlayerWorkspaceSection(window.location.pathname);
+      if (playerSection) setCommunitySection(playerSection);
       if (window.location.pathname === '/partnerships') {
         window.setTimeout(
           () => document.getElementById('partnerships')?.scrollIntoView({ behavior: 'smooth' }),
@@ -929,8 +948,9 @@ export default function App() {
     : db.brand;
   const isTeamWorkspaceRoute =
     auth.isSignedIn &&
-    (workspaceLeagues.length > 0 || currentPath === '/player-leagues') &&
-    ['/schedule', '/market', '/teams', '/community', '/league-community', '/dashboard', '/player', '/player-leagues'].includes(currentPath);
+    (workspaceLeagues.length > 0 || currentPath.startsWith('/player-leagues')) &&
+    (currentPath.startsWith('/player-leagues') ||
+      ['/schedule', '/market', '/teams', '/community', '/league-community', '/dashboard', '/player'].includes(currentPath));
   return (
     <div className="min-h-screen bg-[#090D12] text-slate-100 flex flex-col">
       {(activeTab !== 'admin' || auth.isHostAdmin) && (
@@ -943,10 +963,7 @@ export default function App() {
           onSelectLeagueType={navigateToLeagueType}
           onNavigateToPage={navigateToPage}
           onOpenScout={() => navigateToCommunity('scout')}
-          onOpenPlayerSubs={() => {
-            setCommunitySection('subs');
-            navigateToTab('player-leagues');
-          }}
+          onOpenPlayerSubs={() => navigateToCommunity('subs')}
           onNavigateToDashboard={() => navigateToTab('account')}
           onOpenLogin={auth.openSignIn}
           onGetStarted={() => auth.openRegister('player')}
@@ -1089,7 +1106,7 @@ export default function App() {
           '--league-text': '#F1F5F9',
         } as CSSProperties}
       >
-        {currentPath === '/what-are-we' && (
+        {activeTab === 'leagues' && currentPath === '/what-are-we' && (
           <WhatAreWePage
             db={db}
             onBrowseLeagues={() => navigateToLeagueType('All')}
@@ -1098,7 +1115,7 @@ export default function App() {
             onNavigateToPage={(path) => navigateToPage(path)}
           />
         )}
-        {currentPath === '/' && (
+        {activeTab === 'leagues' && currentPath === '/' && (
           <WhatAreWePage
             db={db}
             onBrowseLeagues={() => navigateToLeagueType('All')}
@@ -1243,7 +1260,7 @@ export default function App() {
         )}
 
         {(activeTab === 'community' ||
-          (activeTab === 'player-leagues' && currentPath === '/player-leagues')) && (
+          (activeTab === 'player-leagues' && currentPath.startsWith('/player-leagues'))) && (
           <CommunityHub
             db={db}
             selectedLeagueId={selectedLeagueId}

@@ -26,6 +26,18 @@
       "destination": "/"
     },
     {
+      "source": "/player-leagues",
+      "destination": "/"
+    },
+    {
+      "source": "/player-leagues/:path*",
+      "destination": "/"
+    },
+    {
+      "source": "/dashboard",
+      "destination": "/"
+    },
+    {
       "source": "/teams",
       "destination": "/"
     },
