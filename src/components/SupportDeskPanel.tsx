@@ -180,7 +180,7 @@ export const SupportDeskPanel: React.FC<SupportDeskPanelProps> = ({
         <div>
           <h2 className="font-display text-xl font-bold text-white">
             {mode === 'player'
-              ? 'Player support'
+              ? 'League host support'
               : mode === 'contact'
                 ? 'Contact Platform Support'
                 : mode === 'host'
@@ -189,7 +189,7 @@ export const SupportDeskPanel: React.FC<SupportDeskPanelProps> = ({
           </h2>
           <p className="mt-1 text-sm text-slate-400">
             {mode === 'player'
-              ? 'Tickets are sent directly to the host of the selected league or event.'
+              ? 'Choose a league or event to send a support ticket directly to its host.'
               : mode === 'contact'
                 ? 'Send a private message to the Ball Out platform support team.'
                 : mode === 'host'

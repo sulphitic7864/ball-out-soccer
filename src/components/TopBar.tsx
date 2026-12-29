@@ -112,8 +112,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   const isPlayerWorkspace =
     auth.isSignedIn &&
     (activePath === '/player-leagues' ||
+      activePath === '/league-support' ||
       (playerLeagues.length > 0 &&
-        ['/schedule', '/market', '/teams', '/community', '/league-community', '/dashboard', '/player'].includes(activePath)));
+        ['/schedule', '/market', '/teams', '/community', '/league-community', '/league-support', '/dashboard', '/player'].includes(activePath)));
   const playerNavItems: typeof publicNavItems = [
     {
       label: 'My Leagues',
@@ -130,7 +131,13 @@ export const TopBar: React.FC<TopBarProps> = ({
         }]
       : []),
     {
-      label: 'Support',
+      label: 'League Support',
+      href: '/league-support',
+      isActive: activePath === '/league-support',
+      onClick: () => onNavigateToPage('/league-support'),
+    },
+    {
+      label: 'Platform Support',
       href: '/support',
       isActive: activePath === '/support',
       onClick: () => onNavigateToPage('/support'),

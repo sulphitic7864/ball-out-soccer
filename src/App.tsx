@@ -432,6 +432,8 @@ export default function App() {
     } else if (path === '/player-leagues') {
       setCommunitySection('my-leagues');
       setActiveTab('player-leagues');
+    } else if (path === '/league-support') {
+      setActiveTab('player-leagues');
     } else if (path === '/player' || path === '/dashboard') {
       setActiveTab('account');
     } else if (path === '/players') {
@@ -1125,6 +1127,15 @@ export default function App() {
             />
           </div>
         )}
+        {currentPath === '/league-support' && (
+          <div className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6">
+            <SupportDeskPanel
+              mode="player"
+              db={db}
+              onDatabaseUpdate={handleDatabaseUpdate}
+            />
+          </div>
+        )}
         {currentPath === '/features' && <FeaturesPage />}
         {currentPath === '/sponsors' && <SponsorsPage db={db} />}
         {currentPath === '/public-schedules' && (
@@ -1229,7 +1240,8 @@ export default function App() {
           />
         )}
 
-        {(activeTab === 'community' || activeTab === 'player-leagues') && (
+        {(activeTab === 'community' ||
+          (activeTab === 'player-leagues' && currentPath === '/player-leagues')) && (
           <CommunityHub
             db={db}
             selectedLeagueId={selectedLeagueId}
