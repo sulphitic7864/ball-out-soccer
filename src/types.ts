@@ -28,6 +28,7 @@ export interface BrandConfig {
   bannerText: string;
   bannerAudience?: 'everyone' | 'hosts' | 'players';
   whatAreWeCopy?: Record<string, string>;
+  supportEmail?: string;
 }
 
 export interface HostingPlan {

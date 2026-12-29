@@ -37,6 +37,7 @@ interface PlansPageProps {
   hostingFeatures?: HostingFeature[];
   hostingAddons?: HostingAddon[];
   linkLeagueOffering?: LinkLeagueOffering;
+  supportEmail?: string;
   onHostSignUp: () => void;
 }
 
@@ -45,6 +46,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({
   hostingFeatures = DEFAULT_HOSTING_FEATURES,
   hostingAddons = DEFAULT_HOSTING_ADDONS,
   linkLeagueOffering,
+  supportEmail = 'lifeis2fresh@gmail.com',
   onHostSignUp,
 }) => {
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('monthly');
@@ -274,7 +276,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({
         </div>
         <div className="mt-5 text-center">
           <a
-            href="mailto:lifeis2fresh@gmail.com?subject=Ball%20Out%20Soccer%20add-on%20pricing"
+            href={`mailto:${supportEmail}?subject=Ball%20Out%20Soccer%20add-on%20pricing`}
             className="inline-flex min-h-10 items-center rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold text-white hover:bg-white/5"
           >
             Request add-on pricing

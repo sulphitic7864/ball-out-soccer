@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type {
   CompetitionStructure,
   League,
@@ -37,6 +37,12 @@ export function CustomizerPage({ scope }: { scope: AdminDashboardPageScope }) {
   const [previewingCopy, setPreviewingCopy] = useState(false);
   const [bannerAudience, setBannerAudience] = useState(db.brand.bannerAudience || 'everyone');
   const [bannerAudienceStatus, setBannerAudienceStatus] = useState('');
+  const [supportEmailDraft, setSupportEmailDraft] = useState(
+    db.brand.supportEmail || 'lifeis2fresh@gmail.com'
+  );
+  const [supportEmailBusy, setSupportEmailBusy] = useState(false);
+  const [supportEmailStatus, setSupportEmailStatus] = useState('');
+  const supportEmailInputRef = useRef<HTMLInputElement>(null);
   const [brandModalOpen, setBrandModalOpen] = useState(false);
   const [copyModalOpen, setCopyModalOpen] = useState(false);
   const [pendingSwatch, setPendingSwatch] = useState<{ name: string; primary: string; accent: string } | null>(null);
@@ -77,6 +83,31 @@ export function CustomizerPage({ scope }: { scope: AdminDashboardPageScope }) {
   useEffect(() => {
     setBannerAudience(db.brand.bannerAudience || 'everyone');
   }, [db.brand.bannerAudience]);
+  useEffect(() => {
+    setSupportEmailDraft(db.brand.supportEmail || 'lifeis2fresh@gmail.com');
+  }, [db.brand.supportEmail]);
+  const saveSupportEmail = async () => {
+    if (!supportEmailInputRef.current?.reportValidity()) return;
+    setSupportEmailBusy(true);
+    setSupportEmailStatus('');
+    try {
+      const token = await scope.account.getToken();
+      if (!token) throw new Error('Sign in with the platform-owner account to change the support email.');
+      const response = await fetch('/api/brand', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ supportEmail: supportEmailDraft.trim() }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not save the platform support email.');
+      scope.onDatabaseUpdate(data as LeagueDatabase);
+      setSupportEmailStatus('Platform support email saved.');
+    } catch (error) {
+      setSupportEmailStatus(error instanceof Error ? error.message : 'Could not save the platform support email.');
+    } finally {
+      setSupportEmailBusy(false);
+    }
+  };
   const saveBannerAudience = async () => {
     setBannerAudienceStatus('');
     try {
@@ -281,6 +312,35 @@ export function CustomizerPage({ scope }: { scope: AdminDashboardPageScope }) {
                 onChange={(e) => setBrandRules(e.target.value)}
                 className="w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2 text-xs text-white"
               />
+            </div>
+
+            <div className="rounded-xl border border-white/10 bg-[#090D12] p-4">
+              <label className="block text-xs font-semibold text-slate-200">
+                Platform Support Email
+                <input
+                  ref={supportEmailInputRef}
+                  type="email"
+                  required
+                  maxLength={254}
+                  value={supportEmailDraft}
+                  onChange={(event) => setSupportEmailDraft(event.target.value)}
+                  className="mt-1.5 w-full rounded-lg border border-white/15 bg-[#111821] px-3 py-2 text-sm text-white"
+                />
+              </label>
+              <p className="mt-2 text-xs text-slate-400">
+                This contact address is shown to users. Support tickets are not forwarded by email.
+              </p>
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  disabled={supportEmailBusy}
+                  onClick={() => void saveSupportEmail()}
+                  className="min-h-9 rounded-lg border border-white/15 px-3 text-xs font-semibold text-white disabled:opacity-50"
+                >
+                  {supportEmailBusy ? 'Saving…' : 'Save support email'}
+                </button>
+                {supportEmailStatus && <p role="status" className="text-xs text-slate-300">{supportEmailStatus}</p>}
+              </div>
             </div>
 
             <div className="rounded-xl border border-white/10 bg-[#090D12] p-4 space-y-2">

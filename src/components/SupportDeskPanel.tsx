@@ -191,11 +191,19 @@ export const SupportDeskPanel: React.FC<SupportDeskPanelProps> = ({
             {mode === 'player'
               ? 'Choose a league or event to send a support ticket directly to its host.'
               : mode === 'contact'
-                ? 'Send a private message to the Ball Out platform support team.'
+                ? 'Send a private message to the Ball Out platform support team or email us directly.'
                 : mode === 'host'
                   ? 'Review and reply to support requests for your competitions. Escalations go to platform support.'
                   : 'Host escalations and player messages are collected here for the platform owner.'}
           </p>
+          {mode === 'contact' && (
+            <a
+              href={`mailto:${db.brand.supportEmail || 'lifeis2fresh@gmail.com'}?subject=${encodeURIComponent('Ball Out Platform Support')}`}
+              className="mt-2 inline-block text-sm font-semibold text-emerald-300 underline"
+            >
+              Email {db.brand.supportEmail || 'lifeis2fresh@gmail.com'}
+            </a>
+          )}
         </div>
       </header>
 

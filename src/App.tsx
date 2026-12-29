@@ -1112,6 +1112,7 @@ export default function App() {
             hostingFeatures={db.hostingFeatures?.length ? db.hostingFeatures : undefined}
             hostingAddons={db.hostingAddons}
             linkLeagueOffering={db.linkLeagueOffering}
+            supportEmail={db.brand.supportEmail}
             onHostSignUp={() => navigateToPage('/admin')}
           />
         )}
@@ -1339,7 +1340,7 @@ export default function App() {
               >
                 Market & Subs
               </button>
-              <a href="mailto:lifeis2fresh@gmail.com" className="hover:text-slate-300">
+              <a href={`mailto:${db.brand.supportEmail || 'lifeis2fresh@gmail.com'}`} className="hover:text-slate-300">
                 Support
               </a>
             </div>

@@ -259,6 +259,7 @@ function createEmptyDatabase(): LeagueDatabase {
       'Adult soccer leagues and tournaments for every level. Find your next game, bring your squad, and follow every fixture, table, and result in one place.',
     rulesSummary:
       'Mandatory digital liability waiver required before kickoff. Permanent transfers are 1-for-1 swaps only. 4-game loans lock players from playing for their parent club for 4 matches. Playoff rosters require minimum regular-season appearances (anti-ringer rule).',
+    supportEmail: 'lifeis2fresh@gmail.com',
     primaryColor: '#10B981',
     accentColor: '#F59E0B',
     bannerEnabled: true,
@@ -469,6 +470,11 @@ function normalizeLeagueDatabase(state: LeagueDatabase): LeagueDatabase {
     ...createDefaultHostingFeatures().filter((feature) => !savedFeatureIds.has(feature.id)),
   ];
   const savedWhatAreWeCopy = state.brand.whatAreWeCopy || {};
+  const supportEmail =
+    typeof state.brand.supportEmail === 'string' ? state.brand.supportEmail.trim() : '';
+  state.brand.supportEmail = isValidPublicContactEmail(supportEmail)
+    ? supportEmail
+    : 'lifeis2fresh@gmail.com';
   state.brand.whatAreWeCopy = Object.fromEntries(
     Object.entries(DEFAULT_WHAT_ARE_WE_COPY).map(([key, fallback]) => [
       key,
@@ -8865,6 +8871,13 @@ export async function createApp() {
     ) {
       return res.status(400).json({ error: 'Choose a valid announcement audience.' });
     }
+    if (
+      req.body?.supportEmail !== undefined &&
+      (typeof req.body.supportEmail !== 'string' ||
+        !isValidPublicContactEmail(req.body.supportEmail.trim()))
+    ) {
+      return res.status(400).json({ error: 'Enter a valid platform support email address.' });
+    }
 
     const { whatAreWeCopy } = req.body || {};
     if (whatAreWeCopy !== undefined) {
@@ -8891,6 +8904,9 @@ export async function createApp() {
     }
     const brandUpdates = { ...req.body };
     delete brandUpdates.whatAreWeCopy;
+    if (typeof brandUpdates.supportEmail === 'string') {
+      brandUpdates.supportEmail = brandUpdates.supportEmail.trim();
+    }
     Object.assign(db.brand, brandUpdates);
     saveDatabase(db);
     res.json(db);
