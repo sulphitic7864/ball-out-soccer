@@ -998,9 +998,16 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
             );
           }) : (
             <p className="rounded-xl border border-white/10 bg-[#111821] p-6 text-center text-sm text-slate-400">
-              {auth.isHostAdmin
-                ? 'No leagues are connected to your host account yet. You can still browse public leagues and events.'
-                : 'You are not registered in a league yet.'}{' '}
+              {!auth.isSignedIn
+                ? 'Sign in to see the leagues you play in or host.'
+                : auth.isHostAdmin
+                  ? 'No leagues are connected to your host account yet. You can still browse public leagues and events.'
+                  : 'You are not registered in a league yet.'}{' '}
+              {!auth.isSignedIn && (
+                <button type="button" onClick={auth.openSignIn} className="font-semibold text-emerald-300 underline">
+                  Sign in
+                </button>
+              )}{' '}
               <button type="button" onClick={onBrowseLeagues} className="font-semibold text-emerald-300 underline">Browse leagues and events.</button>
             </p>
           )}
