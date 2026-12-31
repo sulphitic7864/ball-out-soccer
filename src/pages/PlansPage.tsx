@@ -1,6 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Check, PackageCheck, Sparkles, Trophy } from 'lucide-react';
-import type { HostingAddon, HostingFeature, HostingPlan, LinkLeagueOffering } from '../types.ts';
+import type {
+  HostingAddon,
+  HostingFeature,
+  HostingPlan,
+  LinkLeagueOffering,
+  PlatformFeeAddonOffer,
+} from '../types.ts';
 import {
   DEFAULT_HOSTING_ADDONS,
   DEFAULT_HOSTING_FEATURES,
@@ -37,6 +43,7 @@ interface PlansPageProps {
   hostingFeatures?: HostingFeature[];
   hostingAddons?: HostingAddon[];
   linkLeagueOffering?: LinkLeagueOffering;
+  platformFeeAddonOffer?: PlatformFeeAddonOffer;
   supportEmail?: string;
   onHostSignUp: () => void;
 }
@@ -46,6 +53,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({
   hostingFeatures = DEFAULT_HOSTING_FEATURES,
   hostingAddons = DEFAULT_HOSTING_ADDONS,
   linkLeagueOffering,
+  platformFeeAddonOffer,
   supportEmail = 'lifeis2fresh@gmail.com',
   onHostSignUp,
 }) => {
@@ -234,6 +242,64 @@ export const PlansPage: React.FC<PlansPageProps> = ({
           );
         })}
       </section>
+      {((linkLeagueOffering?.active && linkLeagueOffering.public) ||
+        (platformFeeAddonOffer?.active && platformFeeAddonOffer.monthlyPriceCad > 0)) && (
+        <section className="mt-8" aria-labelledby="public-addons-title">
+          <h2 id="public-addons-title" className="font-display text-2xl font-bold text-white">
+            Optional organizer add-ons
+          </h2>
+          <div className="mt-4 grid gap-4 md:grid-cols-2">
+            {platformFeeAddonOffer?.active && platformFeeAddonOffer.monthlyPriceCad > 0 && (
+              <article className="flex flex-col rounded-2xl border border-amber-300/20 bg-[#111821] p-5 sm:p-6">
+                <p className="text-xs font-bold uppercase tracking-wide text-amber-200">
+                  Organizer add-on
+                </p>
+                <h3 className="mt-2 font-display text-xl font-bold text-white">
+                  {platformFeeAddonOffer.title}
+                </h3>
+                <p className="mt-2 flex-1 text-sm text-slate-300">
+                  {platformFeeAddonOffer.description}
+                </p>
+                <p className="mt-4 text-xl font-extrabold text-white">
+                  ${platformFeeAddonOffer.monthlyPriceCad.toFixed(2)} CAD
+                  <span className="ml-1 text-xs font-medium text-slate-400">/ month</span>
+                </p>
+                <button
+                  type="button"
+                  onClick={onHostSignUp}
+                  className="mt-4 min-h-11 rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 hover:bg-emerald-400"
+                >
+                  Get started
+                </button>
+              </article>
+            )}
+            {linkLeagueOffering?.active && linkLeagueOffering.public && (
+              <article className="flex flex-col rounded-2xl border border-emerald-300/20 bg-[#111821] p-5 sm:p-6">
+                <p className="text-xs font-bold uppercase tracking-wide text-emerald-300">
+                  League website listing
+                </p>
+                <h3 className="mt-2 font-display text-xl font-bold text-white">
+                  {linkLeagueOffering.title}
+                </h3>
+                <p className="mt-2 flex-1 text-sm text-slate-300">
+                  {linkLeagueOffering.description}
+                </p>
+                <p className="mt-4 text-xl font-extrabold text-white">
+                  ${linkLeagueOffering.priceCad.toFixed(2)} CAD
+                  <span className="ml-1 text-xs font-medium text-slate-400">/ league / month</span>
+                </p>
+                <button
+                  type="button"
+                  onClick={onHostSignUp}
+                  className="mt-4 min-h-11 rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 hover:bg-emerald-400"
+                >
+                  Link your league
+                </button>
+              </article>
+            )}
+          </div>
+        </section>
+      )}
       <section className="mt-8" aria-labelledby="plans-faq-title">
         <h2 id="plans-faq-title" className="font-display text-2xl font-bold text-white">
           Plans &amp; Pricing FAQ
@@ -294,28 +360,6 @@ export const PlansPage: React.FC<PlansPageProps> = ({
           </p>
         </div>
       </section>
-      {linkLeagueOffering?.active && linkLeagueOffering.public && billingCycle !== 'promo' && (
-        <section className="mt-8 rounded-2xl border border-emerald-300/20 bg-[#111821] p-5 sm:p-6">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <p className="text-xs font-bold uppercase tracking-wide text-emerald-300">League website listing</p>
-              <h2 className="mt-1 font-display text-2xl font-bold text-white">{linkLeagueOffering.title}</h2>
-              <p className="mt-2 max-w-2xl text-sm text-slate-300">{linkLeagueOffering.description}</p>
-            </div>
-            <div className="shrink-0 text-left sm:text-right">
-              <p className="text-2xl font-extrabold text-white">${linkLeagueOffering.priceCad.toFixed(2)} CAD</p>
-              <p className="text-xs text-slate-400">per league / month</p>
-              <button
-                type="button"
-                onClick={onHostSignUp}
-                className="mt-3 min-h-10 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950"
-              >
-                Link your league
-              </button>
-            </div>
-          </div>
-        </section>
-      )}
     </main>
   );
 };

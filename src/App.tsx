@@ -1130,6 +1130,7 @@ export default function App() {
             hostingFeatures={db.hostingFeatures?.length ? db.hostingFeatures : undefined}
             hostingAddons={db.hostingAddons}
             linkLeagueOffering={db.linkLeagueOffering}
+            platformFeeAddonOffer={db.platformFeeAddonOffer}
             supportEmail={db.brand.supportEmail}
             onHostSignUp={() => navigateToPage('/admin')}
           />
