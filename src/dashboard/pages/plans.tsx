@@ -503,15 +503,15 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
               )}
             </div>
           </section>
-          <section className="space-y-4 rounded-xl border border-emerald-300/20 bg-emerald-300/5 p-4">
+          <section className="space-y-4 rounded-xl border border-emerald-400/30 bg-[#111821] p-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h3 className="font-display text-lg font-bold text-white">Link Your League</h3>
-                <p className="mt-1 text-xs text-slate-400">
+                <p className="mt-1 text-sm text-slate-300">
                   Let an existing league list its schedule with a link to its external registration website.
                 </p>
               </div>
-              <label className="flex items-center gap-2 text-xs text-slate-200">
+              <label className="flex items-center gap-2 text-sm font-semibold text-white">
                 <input
                   type="checkbox"
                   checked={linkLeagueOfferingDraft.active}
@@ -523,7 +523,7 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
               </label>
             </div>
             <div className="grid gap-3 md:grid-cols-2">
-              <label className="text-xs text-slate-400">
+              <label className="text-sm font-medium text-slate-200">
                 Public offer title
                 <input
                   value={linkLeagueOfferingDraft.title}
@@ -531,10 +531,10 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                   onChange={(event) =>
                     setLinkLeagueOfferingDraft((current) => ({ ...current, title: event.target.value }))
                   }
-                  className="mt-1 w-full rounded-lg border border-white/10 bg-[#111821] px-3 py-2 text-sm text-white"
+                  className="mt-1 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2.5 text-sm text-white placeholder:text-slate-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400"
                 />
               </label>
-              <label className="text-xs text-slate-400">
+              <label className="text-sm font-medium text-slate-200">
                 Monthly price CAD (per league)
                 <input
                   type="number"
@@ -545,10 +545,10 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                   onChange={(event) =>
                     setLinkLeagueOfferingDraft((current) => ({ ...current, priceCad: Number(event.target.value) }))
                   }
-                  className="mt-1 w-full rounded-lg border border-white/10 bg-[#111821] px-3 py-2 text-sm text-white"
+                  className="mt-1 w-full rounded-lg border border-white/15 bg-[#090D12] px-3 py-2.5 text-sm text-white placeholder:text-slate-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400"
                 />
               </label>
-              <label className="text-xs text-slate-400 md:col-span-2">
+              <label className="text-sm font-medium text-slate-200 md:col-span-2">
                 Description
                 <textarea
                   value={linkLeagueOfferingDraft.description}
@@ -557,10 +557,10 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                   onChange={(event) =>
                     setLinkLeagueOfferingDraft((current) => ({ ...current, description: event.target.value }))
                   }
-                  className="mt-1 w-full resize-y rounded-lg border border-white/10 bg-[#111821] px-3 py-2 text-sm text-white"
+                  className="mt-1 w-full resize-y rounded-lg border border-white/15 bg-[#090D12] px-3 py-2.5 text-sm text-white placeholder:text-slate-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400"
                 />
               </label>
-              <label className="flex items-center gap-2 text-xs text-slate-200 md:col-span-2">
+              <label className="flex flex-wrap items-center gap-2 text-sm font-medium text-white md:col-span-2">
                 <input
                   type="checkbox"
                   checked={linkLeagueOfferingDraft.public}
@@ -569,7 +569,7 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                   }
                 />
                 Show offer on public Plans &amp; Pricing
-                {!linkLeagueOfferingDraft.public && <span className="text-slate-400">— hosts can still buy it from their organizer portal.</span>}
+                {!linkLeagueOfferingDraft.public && <span className="text-sm font-normal text-slate-300">Hosts can still buy it from their organizer portal.</span>}
               </label>
             </div>
           </section>
