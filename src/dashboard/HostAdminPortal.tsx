@@ -23,6 +23,7 @@ import {
 } from '../utils/hostingPlanTiers.ts';
 import { SupportDeskPanel } from '../components/SupportDeskPanel.tsx';
 import { HostingLayoutPicker } from '../components/HostingLayoutPicker.tsx';
+import { LinkLeagueWorkspace } from './LinkLeagueWorkspace.tsx';
 
 interface HostAdminPortalProps {
   db: LeagueDatabase;
@@ -304,6 +305,15 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
     entry.status === 'active' &&
     (!entry.currentPeriodEnd || Date.parse(entry.currentPeriodEnd) > Date.now())
   );
+  const activeLinkOnlySubscription = db.leagueLinkSubscriptions?.find((entry) =>
+    entry.userId === auth.userId &&
+    entry.status === 'active' &&
+    (!entry.currentPeriodEnd || Date.parse(entry.currentPeriodEnd) > Date.now())
+  );
+  const linkOnlyAccessActive =
+    !hostingAccessActive &&
+    hostProfile?.status !== 'paused' &&
+    Boolean(activeLinkOnlySubscription);
   const activePlan = db.hostingPlans.find((plan) => plan.id === activePlanId);
   const tierRegistrationFeePercent = Number.isFinite(Number(activePlan?.platformFeePercent))
     ? Number(activePlan?.platformFeePercent)
@@ -312,6 +322,7 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
     Boolean(db.hostingFeatures?.some((feature) =>
       feature.id === featureId && feature.planIds.includes(activePlanId)
     ));
+  const linkLeagueIncluded = hostingFeatureEnabled('link-your-league');
   const availableLayouts = useMemo(
     () => HOSTING_LAYOUTS.filter((layout) => hostingFeatureEnabled(`layout-${layout.id}`)),
     [db.hostingFeatures, activePlanId]
@@ -857,6 +868,26 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
     }
   };
 
+  const handleStandaloneLinkCheckout = async (leagueId?: string) => {
+    setBusyAction('standalone-link-checkout');
+    setFeedback('');
+    try {
+      const result = await makeRequest('/api/hosting/league-links/checkout', {
+        ...(leagueId ? { leagueId } : {}),
+      });
+      if (result.alreadyActive) {
+        setFeedback(result.message || 'Link Your League is already included with your plan.');
+        setBusyAction('');
+        return;
+      }
+      if (!result.checkoutUrl) throw new Error('Stripe did not return a Link Your League checkout URL.');
+      window.location.assign(result.checkoutUrl);
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : 'Could not start Link Your League checkout.');
+      setBusyAction('');
+    }
+  };
+
   const handleScheduleStarterDowngrade = async () => {
     if (!window.confirm('Keep your current plan through the paid term, then switch to Starter at the renewal date?')) {
       return;
@@ -1031,6 +1062,18 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
     price === null ? 'Not configured' : `$${price.toFixed(2)} CAD`;
   const capacityDisplay = (count: number, limit: number | null) =>
     `${count} / ${limit === null ? 'Unlimited' : limit}`;
+
+  if (linkOnlyAccessActive) {
+    return (
+      <LinkLeagueWorkspace
+        db={db}
+        subscription={activeLinkOnlySubscription}
+        onDatabaseUpdate={onDatabaseUpdate}
+        onSignOut={onSignOut}
+        onBrowseLeagues={onBrowseLeagues}
+      />
+    );
+  }
 
   return (
     <main className="mx-auto w-full max-w-6xl flex-1 space-y-7 px-4 py-10 sm:px-6">
@@ -1514,6 +1557,28 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
       )}
 
       {!hostingAccessActive && hostProfile?.status !== 'paused' && (
+        <>
+        {db.linkLeagueOffering?.active && (
+          <section className="rounded-2xl border border-emerald-300/20 bg-emerald-300/5 p-5 sm:p-6">
+            <h2 className="font-display text-xl font-bold text-white">Link Your League · schedule-only</h2>
+            <p className="mt-2 text-sm text-slate-300">
+              {hostedLeagues.length === 0
+                ? 'Start with a public league page, publish its schedule, and send players to your own website to register or pay. No hosting plan is required.'
+                : `Add schedule-only access to ${hostedLeagues.find((league) => league.id === selectedLeagueId)?.name || 'your selected league'}; no hosting plan is required.`}
+              {' '}${db.linkLeagueOffering.priceCad.toFixed(2)} CAD / month.
+            </p>
+            <button
+              type="button"
+              disabled={busyAction === 'standalone-link-checkout'}
+              onClick={() => void handleStandaloneLinkCheckout(selectedLeagueId || undefined)}
+              className="mt-4 min-h-10 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50"
+            >
+              {busyAction === 'standalone-link-checkout'
+                ? 'Opening Stripe…'
+                : 'Subscribe to Link Your League'}
+            </button>
+          </section>
+        )}
         <section ref={hostingPlansRef} className="rounded-2xl border border-white/10 bg-[#111821] p-5 sm:p-6">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
@@ -1674,6 +1739,7 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
             </button>
           </div>
         </section>
+        </>
       )}
 
       {setupComplete && hostingFeatureEnabled('events') && (
@@ -1920,13 +1986,15 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                   <div className="flex flex-wrap gap-2">
                     <button type="button" disabled={busyAction === 'save-settings'} onClick={() => void handleSaveLeagueSettings()} className="min-h-10 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50">Save settings</button>
                   </div>
-                  {db.linkLeagueOffering?.active && (
+                  {(db.linkLeagueOffering?.active || linkLeagueIncluded || activeLeagueLink) && (
                     <section className="space-y-3 rounded-xl border border-emerald-300/20 bg-emerald-300/5 p-3">
                       <div>
                         <h4 className="text-sm font-semibold text-white">Link Your League</h4>
                         <p className="mt-1 text-xs text-slate-400">
-                          Add your external registration site. Once paid, players can open it from public schedules.
-                          {' '}${db.linkLeagueOffering.priceCad.toFixed(2)} CAD per league / month.
+                          Add your external registration site. Players can open it from public schedules.
+                          {linkLeagueIncluded
+                            ? ' Included with your Enterprise plan.'
+                            : ` ${db.linkLeagueOffering?.priceCad.toFixed(2) || '0.00'} CAD per league / month.`}
                         </p>
                       </div>
                       <label className="block text-xs text-slate-400">
@@ -1940,13 +2008,13 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                           className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white"
                         />
                       </label>
-                      {activeLeagueLink ? (
+                      {activeLeagueLink || linkLeagueIncluded ? (
                         <p className="text-xs font-semibold text-emerald-200">
-                          Website link active{activeLeagueLink.currentPeriodEnd
+                          {linkLeagueIncluded ? 'Website link included with Enterprise' : 'Website link active'}{activeLeagueLink?.currentPeriodEnd
                             ? ` through ${new Date(activeLeagueLink.currentPeriodEnd).toLocaleDateString()}`
                             : ''}.
                         </p>
-                      ) : (
+                      ) : db.linkLeagueOffering?.active ? (
                         <button
                           type="button"
                           disabled={busyAction === 'league-link-checkout' || !externalRegistrationUrlDraft.trim()}
@@ -1957,7 +2025,7 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                             ? 'Opening checkout…'
                             : `Subscribe · $${db.linkLeagueOffering.priceCad.toFixed(2)} / month`}
                         </button>
-                      )}
+                      ) : <p className="text-xs text-slate-400">Link Your League is not currently offered.</p>}
                     </section>
                   )}
                   <form onSubmit={(event) => void handleRequestAddonQuote(event)} className="space-y-3 rounded-xl border border-emerald-400/20 bg-emerald-500/5 p-3">

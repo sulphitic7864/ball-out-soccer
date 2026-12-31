@@ -835,8 +835,23 @@ function scopeLeagueDatabase(
       subscription.status === 'active' &&
       (!subscription.currentPeriodEnd || Date.parse(subscription.currentPeriodEnd) > Date.now())
     ) ?? false;
+    const includedLinkFeature = (source.hostingFeatures || DEFAULT_HOSTING_FEATURES)
+      .find((feature) => feature.id === 'link-your-league');
+    const enterpriseLinkIncluded = Boolean(
+      league.ownerUserId &&
+      includedLinkFeature?.planIds.some((planId) =>
+        source.hostingSubscriptions.some((subscription) =>
+          subscription.userId === league.ownerUserId &&
+          subscription.planId === planId &&
+          subscription.status === 'active' &&
+          (!subscription.expiresAt && !subscription.currentPeriodEnd
+            ? true
+            : Date.parse(subscription.expiresAt || subscription.currentPeriodEnd || '') > Date.now())
+        )
+      )
+    );
     const externalRegistrationUrl =
-      ownsLeague || identity?.role === 'admin' || externalLinkPaid
+      ownsLeague || identity?.role === 'admin' || externalLinkPaid || enterpriseLinkIncluded
         ? league.externalRegistrationUrl
         : undefined;
     if (league.hostOrganizationType || !ownerProfile?.organizationType) {
@@ -1057,7 +1072,9 @@ function scopeLeagueDatabase(
       (subscription) => subscription.userId === identity?.userId
     ),
     leagueLinkSubscriptions: (source.leagueLinkSubscriptions || []).filter(
-      (subscription) => ownedLeagueIds.has(subscription.leagueId)
+      (subscription) =>
+        subscription.userId === identity?.userId ||
+        (subscription.leagueId ? ownedLeagueIds.has(subscription.leagueId) : false)
     ),
     hostProfiles: source.hostProfiles
       .filter((profile) => profile.userId === identity?.userId)
@@ -1539,6 +1556,32 @@ export async function createApp() {
     db.hostingFeatures?.some(
       (feature) => feature.id === featureId && feature.planIds.includes(hostingPlanForUser(userId))
     ) ?? false;
+  const hasActiveLeagueLinkSubscription = (
+    userId: string,
+    leagueId?: string
+  ): boolean =>
+    db.leagueLinkSubscriptions?.some((subscription) =>
+      subscription.userId === userId &&
+      (leagueId === undefined
+        ? true
+        : subscription.leagueId === leagueId) &&
+      subscription.status === 'active' &&
+      (!subscription.currentPeriodEnd || Date.parse(subscription.currentPeriodEnd) > Date.now())
+    ) ?? false;
+  const hasLinkLeagueFeatureAccess = (userId: string): boolean =>
+    hasActiveHostingEntitlement(userId) && hostingFeatureEnabled(userId, 'link-your-league');
+  const hasLinkLeagueAccess = (userId: string, leagueId?: string): boolean =>
+    hasLinkLeagueFeatureAccess(userId) ||
+    hasActiveLeagueLinkSubscription(userId, leagueId);
+  const hasScheduleOnlyAccess = (userId: string): boolean => {
+    const profile = db.hostProfiles.find((entry) => entry.userId === userId);
+    return (
+      profile?.status !== 'paused' &&
+      !profile?.deactivatedAt &&
+      !hasActiveHostingEntitlement(userId) &&
+      hasActiveLeagueLinkSubscription(userId)
+    );
+  };
   const hostCapacityUsage = (userId: string) => {
     const hostLeagues = db.leagues.filter(
       (league) => league.ownerUserId === userId && league.status !== 'COMPLETED'
@@ -1736,6 +1779,9 @@ export async function createApp() {
 
     const parts = apiRequestPath(req).split('/').filter(Boolean);
     if (parts[1] === 'admin' && parts[2] === 'leagues' && parts[3]) addLeagueId(parts[3]);
+    if (parts[1] === 'hosting' && parts[2] === 'league-links' && parts[3]) {
+      addLeagueId(parts[3]);
+    }
     if (parts[1] === 'leagues' && parts[2] && parts[2] !== 'invite-access') {
       if (db.leagues.some((league) => league.id === parts[2])) addLeagueId(parts[2]);
     }
@@ -1823,6 +1869,7 @@ export async function createApp() {
     (/^\/api\/leagues\/[^/]+$/.test(path) && ['PATCH', 'DELETE'].includes(req.method)) ||
     (/^\/api\/leagues\/[^/]+\/(duplicate|generate-schedule|generate-knockout)$/.test(path) &&
       req.method === 'POST') ||
+    (/^\/api\/hosting\/league-links\/[^/]+\/schedule$/.test(path) && req.method === 'PUT') ||
     (/^\/api\/teams\/[^/]+$/.test(path) && req.method === 'PATCH') ||
     (/^\/api\/matches\/[^/]+$/.test(path) && req.method === 'PATCH') ||
     (/^\/api\/matches\/[^/]+\/submit-result$/.test(path) && req.method === 'POST') ||
@@ -3904,8 +3951,13 @@ export async function createApp() {
         const path = apiRequestPath(req);
         const isHostingCheckout = path === '/api/hosting/checkout' && req.method === 'POST';
         const isHostingStatus = path === '/api/hosting/status' && req.method === 'GET';
+        const isLeagueLinkCheckout =
+          path === '/api/hosting/league-links/checkout' && req.method === 'POST';
         const isHostSetup = isHostSetupRoute(req);
-        if ((isHostingCheckout || isHostingStatus) && identity?.role !== 'host-admin') {
+        if (
+          (isHostingCheckout || isHostingStatus || isLeagueLinkCheckout) &&
+          identity?.role !== 'host-admin'
+        ) {
           await finishTransaction(false);
           return res.status(identity ? 403 : 401).json({
             error: 'Sign in with an organizer account to manage hosting access.',
@@ -3916,6 +3968,7 @@ export async function createApp() {
           if (
             isHostingCheckout ||
             isHostingStatus ||
+            isLeagueLinkCheckout ||
             isHostSetup ||
             path === '/api/state' ||
             path === '/api/private-leagues/invite-access'
@@ -3928,6 +3981,10 @@ export async function createApp() {
             const targetLeagueIds = requestLeagueIds(req);
             const isCreatingLeague = path === '/api/leagues' && req.method === 'POST';
             const entitled = hasActiveHostingEntitlement(identity.userId);
+            const isScheduleOnly = hasScheduleOnlyAccess(identity.userId);
+            const linkOnlyLeagueId =
+              /^\/api\/leagues\/([^/]+)$/.exec(path)?.[1] ||
+              /^\/api\/hosting\/league-links\/([^/]+)\/schedule$/.exec(path)?.[1];
             if (
               isCreatingLeague &&
               !db.hostProfiles.some(
@@ -3937,24 +3994,67 @@ export async function createApp() {
               await finishTransaction(false);
               return res.status(409).json({ error: 'Complete your one-time host setup before creating an event.' });
             }
-            if (!entitled) {
+            if (!entitled && isScheduleOnly) {
+              const ownedLinkLeagues = db.leagues.filter(
+                (league) => league.ownerUserId === identity.userId
+              );
+              const hasBoundLinkSubscription = linkOnlyLeagueId
+                ? hasActiveLeagueLinkSubscription(identity.userId, linkOnlyLeagueId)
+                : false;
+              const linkOnlyActionAllowed =
+                (isCreatingLeague &&
+                  ownedLinkLeagues.length === 0 &&
+                  hasActiveLeagueLinkSubscription(identity.userId) &&
+                  db.leagueLinkSubscriptions?.some(
+                    (subscription) =>
+                      subscription.userId === identity.userId &&
+                      !subscription.leagueId &&
+                      subscription.status === 'active' &&
+                      (!subscription.currentPeriodEnd ||
+                        Date.parse(subscription.currentPeriodEnd) > Date.now())
+                  )) ||
+                (req.method === 'PATCH' &&
+                  /^\/api\/leagues\/[^/]+$/.test(path) &&
+                  hasBoundLinkSubscription &&
+                  db.leagues.some(
+                    (league) =>
+                      league.id === linkOnlyLeagueId &&
+                      league.ownerUserId === identity.userId
+                  )) ||
+                (req.method === 'PUT' &&
+                  /^\/api\/hosting\/league-links\/[^/]+\/schedule$/.test(path) &&
+                  hasBoundLinkSubscription &&
+                  db.leagues.some(
+                    (league) =>
+                      league.id === linkOnlyLeagueId &&
+                      league.ownerUserId === identity.userId
+                  ));
+              if (!linkOnlyActionAllowed) {
+                await finishTransaction(false);
+                return res.status(403).json({
+                  error: 'Link Your League access is limited to one league page and its schedule.',
+                });
+              }
+            } else if (!entitled) {
               await finishTransaction(false);
               return res.status(402).json({ error: 'Choose and pay for a hosting plan before managing competitions.' });
             }
-            if (
-              isCreatingLeague ||
-              (targetLeagueIds.size > 0 &&
-                Array.from(targetLeagueIds).every((leagueId) =>
-                  db.leagues.some((league) => league.id === leagueId && league.ownerUserId === identity.userId)
-                ))
-            ) {
-              if (!isCreatingLeague && targetLeagueIds.size === 0) {
+            if (!isScheduleOnly) {
+              if (
+                isCreatingLeague ||
+                (targetLeagueIds.size > 0 &&
+                  Array.from(targetLeagueIds).every((leagueId) =>
+                    db.leagues.some((league) => league.id === leagueId && league.ownerUserId === identity.userId)
+                  ))
+              ) {
+                if (!isCreatingLeague && targetLeagueIds.size === 0) {
+                  await finishTransaction(false);
+                  return res.status(403).json({ error: 'A competition must be selected for this action.' });
+                }
+              } else {
                 await finishTransaction(false);
-                return res.status(403).json({ error: 'A competition must be selected for this action.' });
+                return res.status(403).json({ error: 'Organizer access is limited to competitions assigned to your account.' });
               }
-            } else {
-              await finishTransaction(false);
-              return res.status(403).json({ error: 'Organizer access is limited to competitions assigned to your account.' });
             }
           }
         }
@@ -6789,7 +6889,9 @@ export async function createApp() {
           (feature.id.startsWith('custom-') && !feature.description.trim()) ||
           feature.description.trim().length > 500 ||
           !Array.isArray(feature.planIds) ||
-          feature.planIds.some((id: unknown) => !['starter', 'league', 'club'].includes(String(id)))
+          feature.planIds.some((id: unknown) => !['starter', 'league', 'club'].includes(String(id))) ||
+          (feature.id === 'link-your-league' &&
+            (feature.planIds.length !== 1 || feature.planIds[0] !== 'club'))
         ) {
           return res.status(400).json({ error: 'One or more feature settings are invalid.' });
         }
@@ -6805,6 +6907,12 @@ export async function createApp() {
             ['starter', 'league', 'club'].includes(id)
           ),
         });
+      }
+      if (!normalizedFeatures.some((feature) => feature.id === 'link-your-league')) {
+        const linkFeature = createDefaultHostingFeatures().find(
+          (feature) => feature.id === 'link-your-league'
+        );
+        if (linkFeature) normalizedFeatures.push(linkFeature);
       }
       db.hostingFeatures = normalizedFeatures;
     }
@@ -7585,25 +7693,58 @@ export async function createApp() {
     if (!offering?.active) {
       return res.status(409).json({ error: 'Link Your League is not currently available.' });
     }
-    const leagueId = typeof req.body?.leagueId === 'string' ? req.body.leagueId : '';
-    const league = db.leagues.find(
-      (entry) => entry.id === leagueId && entry.ownerUserId === identity.userId
-    );
-    if (!league) return res.status(404).json({ error: 'Choose a league owned by your host account.' });
-    if (!league.externalRegistrationUrl || !isValidPublicHttpUrl(league.externalRegistrationUrl)) {
+    if (hasLinkLeagueFeatureAccess(identity.userId)) {
+      return res.json({ alreadyActive: true, message: 'Link Your League is included with your Enterprise plan.' });
+    }
+    const hostingAccess = hasActiveHostingEntitlement(identity.userId);
+    if (!hostingAccess && hasActiveLeagueLinkSubscription(identity.userId)) {
+      return res.status(409).json({
+        error: 'A Link Your League subscription is already active for this account.',
+      });
+    }
+    const requestedLeagueId =
+      typeof req.body?.leagueId === 'string' && req.body.leagueId.trim()
+        ? req.body.leagueId.trim()
+        : undefined;
+    const ownedLeagues = db.leagues.filter((entry) => entry.ownerUserId === identity.userId);
+    if (!hostingAccess && !requestedLeagueId && ownedLeagues.length > 0) {
+      return res.status(409).json({
+        error: 'Choose one of your existing leagues for the schedule-only subscription.',
+      });
+    }
+    const league = requestedLeagueId
+      ? db.leagues.find(
+          (entry) => entry.id === requestedLeagueId && entry.ownerUserId === identity.userId
+        )
+      : undefined;
+    if (requestedLeagueId && !league) {
+      return res.status(404).json({ error: 'Choose a league owned by your host account.' });
+    }
+    if (hostingAccess && !league) {
+      return res.status(400).json({ error: 'Choose the league that should receive Link Your League.' });
+    }
+    if (hostingAccess && league &&
+      (!league.externalRegistrationUrl || !isValidPublicHttpUrl(league.externalRegistrationUrl))
+    ) {
       return res.status(400).json({ error: 'Save a valid external registration website before checkout.' });
     }
     const activeLink = db.leagueLinkSubscriptions?.find((entry) => {
-      if (entry.leagueId !== league.id || entry.status !== 'active') return false;
+      if (entry.userId !== identity.userId) return false;
+      if (league && entry.leagueId !== league.id) return false;
+      if (!league && (hostingAccess || Boolean(entry.leagueId))) return false;
+      if (entry.status !== 'active') return false;
       return !entry.currentPeriodEnd || Date.parse(entry.currentPeriodEnd) > Date.now();
     });
     if (activeLink) {
-      return res.status(409).json({ error: 'This league already has an active website-link subscription.' });
+      return res.status(409).json({ error: 'Link Your League is already active for this account or league.' });
     }
     const paymentClient = requireStripe(res);
     if (!paymentClient) return;
     const pending = db.leagueLinkSubscriptions?.find(
-      (entry) => entry.leagueId === league.id && entry.userId === identity.userId && entry.status === 'pending'
+      (entry) =>
+        entry.userId === identity.userId &&
+        entry.leagueId === league?.id &&
+        entry.status === 'pending'
     );
     if (pending?.stripeCheckoutSessionId) {
       const previousSession = await paymentClient.checkout.sessions.retrieve(pending.stripeCheckoutSessionId);
@@ -7616,7 +7757,7 @@ export async function createApp() {
       const metadata = {
         purpose: 'league_link_subscription',
         userId: identity.userId,
-        leagueId: league.id,
+        ...(league ? { leagueId: league.id } : {}),
       };
       const checkout = await paymentClient.checkout.sessions.create({
         mode: 'subscription',
@@ -7627,7 +7768,11 @@ export async function createApp() {
             currency: 'cad',
             unit_amount: Math.round(offering.priceCad * 100),
             recurring: { interval: 'month' },
-            product_data: { name: `${league.name} website registration link` },
+            product_data: {
+              name: league
+                ? `${league.name} schedule page and registration link`
+                : 'Link Your League schedule-only subscription',
+            },
           },
         }],
         metadata,
@@ -7638,7 +7783,7 @@ export async function createApp() {
       if (!checkout.url) throw new Error('Stripe did not return a league-link checkout URL.');
       db.leagueLinkSubscriptions = db.leagueLinkSubscriptions || [];
       db.leagueLinkSubscriptions.push({
-        leagueId: league.id,
+        ...(league ? { leagueId: league.id } : {}),
         userId: identity.userId,
         status: 'pending',
         stripeCheckoutSessionId: checkout.id,
@@ -7646,9 +7791,97 @@ export async function createApp() {
       saveDatabase(db);
       return res.json({ checkoutUrl: checkout.url });
     } catch (error) {
-      console.error(`Unable to start Link Your League checkout for league ${league.id}.`, error);
+      console.error(
+        `Unable to start Link Your League checkout for ${league?.id || identity.userId}.`,
+        error
+      );
       return res.status(502).json({ error: 'Could not start Link Your League checkout. Please try again.' });
     }
+  });
+
+  app.put('/api/hosting/league-links/:leagueId/schedule', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'host-admin') {
+      return res.status(403).json({ error: 'Organizer access is required to update a league schedule.' });
+    }
+    const league = db.leagues.find(
+      (entry) => entry.id === req.params.leagueId && entry.ownerUserId === identity.userId
+    );
+    if (!league) return res.status(404).json({ error: 'Choose a league owned by your host account.' });
+    if (!hasLinkLeagueAccess(identity.userId, league.id)) {
+      return res.status(403).json({ error: 'Link Your League is not active for this league.' });
+    }
+    const fixtures = req.body?.fixtures;
+    if (!Array.isArray(fixtures) || fixtures.length > 500) {
+      return res.status(400).json({ error: 'Upload between 1 and 500 valid schedule fixtures.' });
+    }
+    if (fixtures.length === 0) {
+      return res.status(400).json({ error: 'Add at least one fixture to the schedule.' });
+    }
+    const normalizedFixtures: Match[] = [];
+    for (const [index, fixture] of fixtures.entries()) {
+      if (!fixture || typeof fixture !== 'object' || Array.isArray(fixture)) {
+        return res.status(400).json({ error: `Fixture ${index + 1} must contain valid schedule details.` });
+      }
+      const homeTeamName = typeof fixture.homeTeamName === 'string' ? fixture.homeTeamName.trim() : '';
+      const awayTeamName = typeof fixture.awayTeamName === 'string' ? fixture.awayTeamName.trim() : '';
+      const fieldNumber = typeof fixture.fieldNumber === 'string' ? fixture.fieldNumber.trim() : '';
+      const scheduledDate = typeof fixture.scheduledDate === 'string' ? fixture.scheduledDate.trim() : '';
+      const scheduledTime = typeof fixture.scheduledTime === 'string' ? fixture.scheduledTime.trim() : '';
+      const week = Number(fixture.week);
+      const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(scheduledDate)
+        ? new Date(`${scheduledDate}T00:00:00.000Z`)
+        : undefined;
+      if (
+        !homeTeamName ||
+        homeTeamName.length > 100 ||
+        !awayTeamName ||
+        awayTeamName.length > 100 ||
+        homeTeamName.toLowerCase() === awayTeamName.toLowerCase() ||
+        !fieldNumber ||
+        fieldNumber.length > 60 ||
+        !parsedDate ||
+        Number.isNaN(parsedDate.getTime()) ||
+        parsedDate.toISOString().slice(0, 10) !== scheduledDate ||
+        parseScheduledMinutes(scheduledTime) === null ||
+        !Number.isInteger(week) ||
+        week < 1 ||
+        week > 1000
+      ) {
+        return res.status(400).json({
+          error: `Fixture ${index + 1} needs different team names, a valid date/time, a field, and a week from 1 to 1,000.`,
+        });
+      }
+      normalizedFixtures.push({
+        id: uid('m'),
+        leagueId: league.id,
+        week,
+        stage: 'Regular',
+        homeTeamId: '',
+        awayTeamId: '',
+        homeTeamName,
+        awayTeamName,
+        fieldNumber,
+        scheduledDate,
+        scheduledTime,
+        status: 'Scheduled',
+        homeScore: null,
+        awayScore: null,
+        events: [],
+        loanAppearancePlayerIds: [],
+      });
+    }
+    db.matches = [
+      ...db.matches.filter(
+        (match) => match.leagueId !== league.id || match.status !== 'Scheduled'
+      ),
+      ...normalizedFixtures,
+    ];
+    league.gameWeeks = Math.max(league.gameWeeks, ...normalizedFixtures.map((fixture) => fixture.week));
+    league.totalWeeks = Math.max(league.totalWeeks, league.gameWeeks);
+    saveDatabase(db);
+    return res.json({ db });
   });
 
   app.post('/api/hosting/downgrade-to-starter', async (req, res) => {
@@ -7752,8 +7985,13 @@ export async function createApp() {
     if (identity.role !== 'host-admin') {
       return res.status(403).json({ error: 'Only organizer accounts can complete host setup.' });
     }
-    if (!hasActiveHostingEntitlement(identity.userId)) {
-      return res.status(402).json({ error: 'Post-payment hosting access is required before completing host setup.' });
+    if (
+      !hasActiveHostingEntitlement(identity.userId) &&
+      !hasScheduleOnlyAccess(identity.userId)
+    ) {
+      return res.status(402).json({
+        error: 'An active hosting plan or Link Your League subscription is required before completing host setup.',
+      });
     }
     if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
       return res.status(400).json({ error: 'Submit valid host setup details.' });
@@ -7763,7 +8001,16 @@ export async function createApp() {
     }
 
     const body = req.body as Record<string, unknown>;
-    const setupCode = String(body.setupCode || '').trim();
+    let setupCode = String(body.setupCode || '').trim();
+    if (!setupCode && hasScheduleOnlyAccess(identity.userId)) {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const candidate = String(Math.floor(100000 + Math.random() * 900000));
+        if (!db.hostProfiles.some((profile) => profile.setupCode === candidate)) {
+          setupCode = candidate;
+          break;
+        }
+      }
+    }
     const adminName = String(body.adminName || '').trim();
     const leagueName = String(body.leagueName || '').trim();
     const organizationType = body.organizationType;
@@ -9030,11 +9277,37 @@ export async function createApp() {
   app.post('/api/leagues', async (req, res) => {
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
-    if (identity.role === 'host-admin' && !hasActiveHostingEntitlement(identity.userId)) {
+    const scheduleOnlyAccess =
+      identity.role === 'host-admin' && hasScheduleOnlyAccess(identity.userId);
+    if (
+      identity.role === 'host-admin' &&
+      !hasActiveHostingEntitlement(identity.userId) &&
+      !scheduleOnlyAccess
+    ) {
       return res.status(402).json({ error: 'Active hosting subscription or Super-Admin pass required to run live events.' });
     }
-    if (identity.role === 'host-admin' && !hostingFeatureEnabled(identity.userId, 'events')) {
+    if (
+      identity.role === 'host-admin' &&
+      !scheduleOnlyAccess &&
+      !hostingFeatureEnabled(identity.userId, 'events')
+    ) {
       return res.status(403).json({ error: 'Event creation is not included in your hosting plan.' });
+    }
+    if (
+      scheduleOnlyAccess &&
+      (db.leagues.some((league) => league.ownerUserId === identity.userId) ||
+        !db.leagueLinkSubscriptions?.some(
+          (subscription) =>
+            subscription.userId === identity.userId &&
+            !subscription.leagueId &&
+            subscription.status === 'active' &&
+            (!subscription.currentPeriodEnd ||
+              Date.parse(subscription.currentPeriodEnd) > Date.now())
+        ))
+    ) {
+      return res.status(409).json({
+        error: 'A standalone Link Your League subscription can create one schedule-only league page.',
+      });
     }
     if (identity.role === 'host-admin') {
       const hostProfile = db.hostProfiles.find((profile) => profile.userId === identity.userId);
@@ -9372,6 +9645,10 @@ export async function createApp() {
       theme: body.theme,
       layoutId: body.layoutId || 'classic',
       customSlug: typeof body.customSlug === 'string' ? body.customSlug.trim().toLowerCase() || undefined : undefined,
+      externalRegistrationUrl:
+        typeof body.externalRegistrationUrl === 'string'
+          ? body.externalRegistrationUrl.trim() || undefined
+          : undefined,
       sponsorName: typeof body.sponsorName === 'string' ? body.sponsorName.trim() || undefined : undefined,
       sponsorUrl: typeof body.sponsorUrl === 'string' ? body.sponsorUrl.trim() || undefined : undefined,
       sponsorImageUrl: typeof body.sponsorImageUrl === 'string' ? body.sponsorImageUrl.trim() || undefined : undefined,
@@ -9435,12 +9712,25 @@ export async function createApp() {
       tournamentEventDates: body.tournamentEventDates || [],
     };
     db.leagues.push(newLeague);
+    if (scheduleOnlyAccess) {
+      const standaloneSubscription = db.leagueLinkSubscriptions?.find(
+        (subscription) =>
+          subscription.userId === identity.userId &&
+          !subscription.leagueId &&
+          subscription.status === 'active' &&
+          (!subscription.currentPeriodEnd ||
+            Date.parse(subscription.currentPeriodEnd) > Date.now())
+      );
+      if (standaloneSubscription) standaloneSubscription.leagueId = newLeague.id;
+    }
     if (identity.role === 'host-admin') {
       const profile = db.hostProfiles.find((entry) => entry.userId === identity.userId);
       if (profile) profile.lastActivityAt = new Date().toISOString();
     }
     if (
-      newLeague.division === 'Co-Ed' && !db.championsCup.linkedLeagueIds.includes(newLeague.id)
+      !scheduleOnlyAccess &&
+      newLeague.division === 'Co-Ed' &&
+      !db.championsCup.linkedLeagueIds.includes(newLeague.id)
     ) {
       db.championsCup.linkedLeagueIds.push(newLeague.id);
     }
@@ -9455,6 +9745,49 @@ export async function createApp() {
     if (!league) return res.status(404).json({ error: 'League not found' });
     const identity = await verifiedIdentity(req, res);
     if (!identity) return;
+    const scheduleOnlyAccess =
+      identity.role === 'host-admin' && hasScheduleOnlyAccess(identity.userId);
+    if (scheduleOnlyAccess) {
+      if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+        return res.status(400).json({ error: 'Submit valid league page details.' });
+      }
+      const allowedFields = new Set([
+        'name',
+        'city',
+        'description',
+        'externalRegistrationUrl',
+        'venueName',
+        'venueAddress',
+      ]);
+      if (
+        league.ownerUserId !== identity.userId ||
+        !hasActiveLeagueLinkSubscription(identity.userId, league.id) ||
+        Object.keys(req.body || {}).some((field) => !allowedFields.has(field))
+      ) {
+        return res.status(403).json({
+          error: 'Link Your League access is limited to league details and its schedule.',
+        });
+      }
+      const pageDetails = req.body as Record<string, unknown>;
+      for (const [field, value, maxLength] of [
+        ['League name', pageDetails.name, 100],
+        ['City', pageDetails.city, 100],
+        ['League details', pageDetails.description, 2000],
+        ['Venue / field', pageDetails.venueName, 120],
+        ['Venue address', pageDetails.venueAddress, 200],
+      ] as const) {
+        if (
+          value !== undefined &&
+          (typeof value !== 'string' ||
+            value.trim().length > maxLength ||
+            (['League name', 'City', 'Venue / field'].includes(field) && !value.trim()))
+        ) {
+          return res.status(400).json({
+            error: `${field} must be a non-empty string of ${maxLength} characters or fewer.`,
+          });
+        }
+      }
+    }
     const previousStatus = league.status;
     const previousDivision = league.division;
     const previousMaxTeams = league.maxTeams;

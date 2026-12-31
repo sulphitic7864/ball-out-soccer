@@ -5,18 +5,40 @@ import type { HostSport, LeagueDatabase } from '../types.ts';
 interface PublicSchedulesPageProps {
   db: LeagueDatabase;
   onOpenLeague: (leagueId: string) => void;
+  leagueId?: string;
 }
 
-export const PublicSchedulesPage: React.FC<PublicSchedulesPageProps> = ({ db, onOpenLeague }) => {
+export const PublicSchedulesPage: React.FC<PublicSchedulesPageProps> = ({
+  db,
+  onOpenLeague,
+  leagueId,
+}) => {
   const [sportFilter, setSportFilter] = useState<'All Sports' | HostSport>('All Sports');
+  const featuredLeague = useMemo(
+    () =>
+      db.leagues.find(
+        (league) =>
+          league.id === leagueId &&
+          league.visibility !== 'private' &&
+          league.status !== 'DRAFT' &&
+          !league.unpublishedAt
+      ),
+    [db.leagues, leagueId]
+  );
   const publicLeagueIds = useMemo(
     () =>
       new Set(
         db.leagues
-          .filter((league) => league.visibility !== 'private' && league.status !== 'DRAFT' && !league.unpublishedAt)
+          .filter(
+            (league) =>
+              league.visibility !== 'private' &&
+              league.status !== 'DRAFT' &&
+              !league.unpublishedAt &&
+              (!leagueId || league.id === leagueId)
+          )
           .map((league) => league.id)
       ),
-    [db.leagues]
+    [db.leagues, leagueId]
   );
   const upcomingMatches = useMemo(
     () =>
@@ -44,12 +66,20 @@ export const PublicSchedulesPage: React.FC<PublicSchedulesPageProps> = ({ db, on
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.2em] text-emerald-300">Players</p>
           <h1 className="mt-2 font-display text-3xl font-extrabold text-white sm:text-4xl">
-            Public schedules
+            {featuredLeague?.name || (leagueId ? 'League schedule' : 'Public schedules')}
           </h1>
           <p className="mt-2 max-w-2xl text-sm text-slate-400">
-            Browse upcoming games from public leagues, tournaments, and pickup events.
+            {featuredLeague?.description ||
+              (leagueId
+                ? 'This league schedule is not available.'
+                : 'Browse upcoming games from public leagues, tournaments, and pickup events.')}
           </p>
         </div>
+        {leagueId && (
+          <a href="/public-schedules" className="text-sm font-semibold text-emerald-300 hover:text-emerald-200">
+            View all schedules
+          </a>
+        )}
         <label className="text-xs font-semibold text-slate-300">
           Sport
           <select
@@ -64,6 +94,26 @@ export const PublicSchedulesPage: React.FC<PublicSchedulesPageProps> = ({ db, on
           </select>
         </label>
       </header>
+      {featuredLeague && (
+        <section className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-white/10 bg-[#111821] p-4">
+          <div>
+            <h2 className="font-display text-lg font-bold text-white">{featuredLeague.name}</h2>
+            <p className="mt-1 text-sm text-slate-400">
+              {featuredLeague.locationName} · {featuredLeague.sport || 'soccer'}
+            </p>
+          </div>
+          {featuredLeague.externalRegistrationUrl && (
+            <a
+              href={featuredLeague.externalRegistrationUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex min-h-10 items-center justify-center rounded-lg bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+            >
+              Pay / register on league website
+            </a>
+          )}
+        </section>
+      )}
       <section className="mt-6 space-y-3">
         {upcomingMatches.map((match) => {
           const league = db.leagues.find((entry) => entry.id === match.leagueId);
@@ -96,13 +146,15 @@ export const PublicSchedulesPage: React.FC<PublicSchedulesPageProps> = ({ db, on
                   </span>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => onOpenLeague(league.id)}
-                className="min-h-10 shrink-0 rounded-lg border border-white/15 px-4 py-2 text-xs font-semibold text-white hover:bg-white/5"
-              >
-                Open event
-              </button>
+              {(match.homeTeamId || match.awayTeamId) && (
+                <button
+                  type="button"
+                  onClick={() => onOpenLeague(league.id)}
+                  className="min-h-10 shrink-0 rounded-lg border border-white/15 px-4 py-2 text-xs font-semibold text-white hover:bg-white/5"
+                >
+                  Open event
+                </button>
+              )}
               {league.externalRegistrationUrl && (
                 <a
                   href={league.externalRegistrationUrl}
@@ -110,7 +162,7 @@ export const PublicSchedulesPage: React.FC<PublicSchedulesPageProps> = ({ db, on
                   rel="noreferrer"
                   className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-lg bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
                 >
-                  Register on league website
+                  Pay / register on league website
                 </a>
               )}
             </article>

@@ -508,7 +508,7 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
               <div>
                 <h3 className="font-display text-lg font-bold text-white">Link Your League</h3>
                 <p className="mt-1 text-sm text-slate-300">
-                  Let an existing league list its schedule with a link to its external registration website.
+                  Offer a standalone schedule-only monthly subscription, an add-on for other plans, or include it with Enterprise.
                 </p>
               </div>
               <label className="flex items-center gap-2 text-sm font-semibold text-white">
@@ -647,10 +647,11 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                           <input
                             type="checkbox"
                             checked={feature.planIds.includes(plan.id)}
+                            disabled={feature.id === 'link-your-league' && plan.id !== 'club'}
                             onChange={(event) =>
                               toggleFeaturePlan(feature.id, plan.id, event.target.checked)
                             }
-                            className="h-4 w-4 accent-emerald-500"
+                            className="h-4 w-4 accent-emerald-500 disabled:opacity-50"
                             aria-label={`${feature.title} included in ${plan.name}`}
                           />
                         </td>
@@ -713,10 +714,11 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                           <input
                             type="checkbox"
                             checked={feature.planIds.includes(plan.id)}
+                            disabled={feature.id === 'link-your-league' && plan.id !== 'club'}
                             onChange={(event) =>
                               toggleFeaturePlan(feature.id, plan.id, event.target.checked)
                             }
-                            className="h-4 w-4 accent-emerald-500"
+                            className="h-4 w-4 accent-emerald-500 disabled:opacity-50"
                           />
                           {plan.name}
                         </label>

@@ -137,7 +137,7 @@ export interface PlatformFeeAddonSubscription {
 }
 
 export interface LeagueLinkSubscription {
-  leagueId: string;
+  leagueId?: string;
   userId: string;
   status: 'pending' | 'active' | 'cancelled' | 'past_due';
   stripeCheckoutSessionId?: string;

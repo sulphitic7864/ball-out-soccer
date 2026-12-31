@@ -1180,6 +1180,7 @@ export default function App() {
         {currentPath === '/public-schedules' && (
           <PublicSchedulesPage
             db={db}
+            leagueId={new URLSearchParams(window.location.search).get('league') || undefined}
             onOpenLeague={(leagueId) => {
               selectActiveLeague(leagueId);
               navigateToTab('hub');

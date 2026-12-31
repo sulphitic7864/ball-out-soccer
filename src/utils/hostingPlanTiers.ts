@@ -169,6 +169,7 @@ export const DEFAULT_HOSTING_FEATURES: HostingFeature[] = [
     ],
   })),
   { id: 'custom-slug', title: 'Custom event URL slug', description: 'Use a branded event address such as /o/your-league.', planIds: ['club'] },
+  { id: 'link-your-league', title: 'Link Your League', description: 'Create a public schedule page with an external league registration and payment link.', planIds: ['club'] },
   { id: 'open-network-sub', title: 'Open Network substitutes', description: 'Allow verified cross-league substitute requests.', planIds: ['league', 'club'] },
 ];
 
@@ -184,7 +185,7 @@ export const DEFAULT_LINK_LEAGUE_OFFERING: LinkLeagueOffering = {
   public: false,
   priceCad: 50,
   title: 'Link Your League',
-  description: 'Publish your league schedule and send players to your own website to register.',
+  description: 'Create a public league page with your schedule and send players to your own website to register or pay.',
 };
 
 export const DEFAULT_PLATFORM_FEE_ADDON_OFFER = {
