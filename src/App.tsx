@@ -1079,17 +1079,36 @@ export default function App() {
       {activeTab === 'admin' && auth.isLoaded && auth.isSignedIn && !auth.isAdmin && !auth.isHostAdmin && (
         <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#090D12]/95 p-4">
           <div className="w-full max-w-md rounded-2xl border border-amber-400/30 bg-[#111821] p-6 text-center">
-            <h1 className="font-display text-xl font-bold text-white">Administrator access required</h1>
+            <h1 className="font-display text-xl font-bold text-white">Organizer access required</h1>
             <p role="alert" className="mt-2 text-sm text-slate-300">
-              This account does not have the administrator role. Sign in with an authorized administrator account to continue.
+              Enable organizer access on this account to choose a hosting plan and manage your leagues.
             </p>
-            <button
-              type="button"
-              onClick={() => navigateToPage('/')}
-              className="mt-5 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950"
+            {hostActivationMessage && (
+              <p role="alert" className="mt-3 text-sm text-rose-300">{hostActivationMessage}</p>
+            )}
+            <div className="mt-5 flex flex-wrap justify-center gap-2">
+              <button
+                type="button"
+                disabled={hostActivationBusy}
+                onClick={() => void enableHostAccount()}
+                className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:cursor-wait disabled:opacity-60"
+              >
+                {hostActivationBusy ? 'Enabling organizer access…' : 'Continue as an organizer'}
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateToPage('/plans')}
+                className="rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold text-white hover:bg-white/5"
+              >
+                Return to Plans &amp; Pricing
+              </button>
+            </div>
+            <a
+              href={`mailto:${db.brand.supportEmail || 'lifeis2fresh@gmail.com'}?subject=${encodeURIComponent('Organizer access help')}`}
+              className="mt-4 inline-block text-sm font-semibold text-emerald-300 underline hover:text-emerald-200"
             >
-              Return to site
-            </button>
+              Contact support
+            </a>
           </div>
         </div>
       )}

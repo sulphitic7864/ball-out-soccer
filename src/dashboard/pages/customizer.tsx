@@ -328,7 +328,7 @@ export function CustomizerPage({ scope }: { scope: AdminDashboardPageScope }) {
                 />
               </label>
               <p className="mt-2 text-xs text-slate-400">
-                This contact address is shown to users. Support tickets are not forwarded by email.
+                This address appears in Contact Support links, including the organizer access notice. Support tickets are not forwarded by email.
               </p>
               <div className="mt-3 flex flex-wrap items-center gap-3">
                 <button
