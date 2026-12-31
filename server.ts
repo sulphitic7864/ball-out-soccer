@@ -324,6 +324,7 @@ function createEmptyDatabase(): LeagueDatabase {
     brand,
     hostingPlans: createDefaultHostingPlans(),
     hostingFeatures: createDefaultHostingFeatures(),
+    hostingFeatureSubscriptions: [],
     hostingAddons: DEFAULT_HOSTING_ADDONS,
     hostingPromoCodes: [],
     hostingConversionEvents: [],
@@ -500,6 +501,9 @@ function normalizeLeagueDatabase(state: LeagueDatabase): LeagueDatabase {
     : [];
   state.leagueLinkSubscriptions = Array.isArray(state.leagueLinkSubscriptions)
     ? state.leagueLinkSubscriptions
+    : [];
+  state.hostingFeatureSubscriptions = Array.isArray(state.hostingFeatureSubscriptions)
+    ? state.hostingFeatureSubscriptions
     : [];
   state.hostingPromoCodes = Array.isArray(state.hostingPromoCodes)
     ? state.hostingPromoCodes.map((promo) => ({
@@ -1076,6 +1080,11 @@ function scopeLeagueDatabase(
         subscription.userId === identity?.userId ||
         (subscription.leagueId ? ownedLeagueIds.has(subscription.leagueId) : false)
     ),
+    hostingFeatureSubscriptions: (source.hostingFeatureSubscriptions || []).filter(
+      (subscription) =>
+        subscription.userId === identity?.userId ||
+        ownedLeagueIds.has(subscription.leagueId)
+    ),
     hostProfiles: source.hostProfiles
       .filter((profile) => profile.userId === identity?.userId)
       .map(({ stripeConnectState: _state, stripeConnectStateExpiresAt: _expiresAt, ...profile }) => profile),
@@ -1552,10 +1561,28 @@ export async function createApp() {
       { idempotencyKey }
     );
   };
-  const hostingFeatureEnabled = (userId: string, featureId: string): boolean =>
-    db.hostingFeatures?.some(
-      (feature) => feature.id === featureId && feature.planIds.includes(hostingPlanForUser(userId))
+  const hostingFeatureEnabled = (
+    userId: string,
+    featureId: string,
+    leagueId?: string
+  ): boolean => {
+    const feature = db.hostingFeatures?.find((entry) => entry.id === featureId);
+    if (!feature) return false;
+    if (
+      hasActiveHostingEntitlement(userId) &&
+      feature.planIds.includes(hostingPlanForUser(userId))
+    ) return true;
+    const profile = db.hostProfiles.find((entry) => entry.userId === userId);
+    if (profile?.status === 'paused' || profile?.deactivatedAt) return false;
+    if (!leagueId) return false;
+    return db.hostingFeatureSubscriptions?.some((subscription) =>
+      subscription.userId === userId &&
+      subscription.leagueId === leagueId &&
+      subscription.featureId === featureId &&
+      subscription.status === 'active' &&
+      (!subscription.currentPeriodEnd || Date.parse(subscription.currentPeriodEnd) > Date.now())
     ) ?? false;
+  };
   const hasActiveLeagueLinkSubscription = (
     userId: string,
     leagueId?: string
@@ -4705,6 +4732,42 @@ export async function createApp() {
             .sort((left, right) => left - right)[0];
           if (periodEnd) linkSubscription.currentPeriodEnd = new Date(periodEnd * 1000).toISOString();
         }
+        if (metadata.purpose === 'hosting_feature_subscription') {
+          const featureSubscription = db.hostingFeatureSubscriptions?.find(
+            (entry) =>
+              entry.userId === metadata.userId &&
+              entry.leagueId === metadata.leagueId &&
+              entry.featureId === metadata.featureId &&
+              entry.stripeCheckoutSessionId === session.id
+          );
+          if (!featureSubscription) {
+            throw new Error('League perk checkout does not match a recorded purchase.');
+          }
+          const stripeSubscriptionId =
+            typeof session.subscription === 'string'
+              ? session.subscription
+              : session.subscription?.id;
+          if (!stripeSubscriptionId) {
+            throw new Error('League perk checkout is missing its Stripe subscription.');
+          }
+          const stripeSubscription = await stripe.subscriptions.retrieve(stripeSubscriptionId);
+          featureSubscription.stripeSubscriptionId = stripeSubscription.id;
+          featureSubscription.stripeCustomerId =
+            typeof stripeSubscription.customer === 'string'
+              ? stripeSubscription.customer
+              : stripeSubscription.customer.id;
+          featureSubscription.status =
+            stripeSubscription.status === 'active' || stripeSubscription.status === 'trialing'
+              ? 'active'
+              : stripeSubscription.status === 'past_due' || stripeSubscription.status === 'unpaid'
+                ? 'past_due'
+                : 'pending';
+          const periodEnd = stripeSubscription.items.data
+            .map((item) => item.current_period_end)
+            .filter((timestamp) => timestamp > 0)
+            .sort((left, right) => left - right)[0];
+          if (periodEnd) featureSubscription.currentPeriodEnd = new Date(periodEnd * 1000).toISOString();
+        }
         if (metadata.purpose === 'platform_fee_addon') {
           const addonSubscription = db.platformFeeAddonSubscriptions?.find(
             (entry) =>
@@ -5236,6 +5299,14 @@ export async function createApp() {
           );
           if (pending) pending.status = 'cancelled';
         }
+        if (session.metadata?.purpose === 'hosting_feature_subscription') {
+          const pending = db.hostingFeatureSubscriptions?.find(
+            (entry) =>
+              entry.stripeCheckoutSessionId === session.id &&
+              entry.status === 'pending'
+          );
+          if (pending) pending.status = 'cancelled';
+        }
         if (session.metadata?.purpose === 'platform_fee_addon') {
           const pending = db.platformFeeAddonSubscriptions?.find(
             (entry) =>
@@ -5303,6 +5374,26 @@ export async function createApp() {
             .sort((left, right) => left - right)[0];
           if (periodEnd) {
             leagueLinkSubscription.currentPeriodEnd = new Date(periodEnd * 1000).toISOString();
+          }
+        }
+        const featureSubscription = db.hostingFeatureSubscriptions?.find(
+          (entry) => entry.stripeSubscriptionId === stripeSubscription.id
+        );
+        if (featureSubscription) {
+          featureSubscription.status =
+            stripeSubscription.status === 'active' || stripeSubscription.status === 'trialing'
+              ? 'active'
+              : stripeSubscription.status === 'canceled' || stripeSubscription.status === 'incomplete_expired'
+                ? 'cancelled'
+                : stripeSubscription.status === 'past_due' || stripeSubscription.status === 'unpaid'
+                  ? 'past_due'
+                  : featureSubscription.status;
+          const periodEnd = stripeSubscription.items.data
+            .map((item) => item.current_period_end)
+            .filter((timestamp) => timestamp > 0)
+            .sort((left, right) => left - right)[0];
+          if (periodEnd) {
+            featureSubscription.currentPeriodEnd = new Date(periodEnd * 1000).toISOString();
           }
         }
         const platformFeeAddon = db.platformFeeAddonSubscriptions?.find(
@@ -6890,6 +6981,12 @@ export async function createApp() {
           feature.description.trim().length > 500 ||
           !Array.isArray(feature.planIds) ||
           feature.planIds.some((id: unknown) => !['starter', 'league', 'club'].includes(String(id))) ||
+          (feature.standalonePriceCad !== undefined &&
+            feature.standalonePriceCad !== null &&
+            (typeof feature.standalonePriceCad !== 'number' ||
+              !Number.isFinite(feature.standalonePriceCad) ||
+              feature.standalonePriceCad < 0 ||
+              feature.standalonePriceCad > 10000)) ||
           (feature.id === 'link-your-league' &&
             (feature.planIds.length !== 1 || feature.planIds[0] !== 'club'))
         ) {
@@ -6903,6 +7000,9 @@ export async function createApp() {
           id: feature.id,
           title: feature.title.trim(),
           description: feature.description.trim(),
+          standalonePriceCad: feature.id === 'link-your-league'
+            ? null
+            : feature.standalonePriceCad ?? null,
           planIds: Array.from(new Set(feature.planIds as HostingPlan['id'][])).filter((id) =>
             ['starter', 'league', 'club'].includes(id)
           ),
@@ -7681,6 +7781,95 @@ export async function createApp() {
         (profile) => profile.setupCode === code && profile.userId !== identity.userId
       ),
     });
+  });
+
+  app.post('/api/hosting/features/checkout', async (req, res) => {
+    const identity = await verifiedIdentity(req, res);
+    if (!identity) return;
+    if (identity.role !== 'host-admin') {
+      return res.status(403).json({ error: 'Organizer access is required to buy a league perk.' });
+    }
+    const hostProfile = db.hostProfiles.find((entry) => entry.userId === identity.userId);
+    if (hostProfile?.status === 'paused' || hostProfile?.deactivatedAt) {
+      return res.status(403).json({ error: 'Paused or deactivated organizer accounts cannot buy league perks.' });
+    }
+    const featureId = typeof req.body?.featureId === 'string' ? req.body.featureId.trim() : '';
+    const leagueId = typeof req.body?.leagueId === 'string' ? req.body.leagueId.trim() : '';
+    const feature = db.hostingFeatures?.find((entry) => entry.id === featureId);
+    const league = db.leagues.find(
+      (entry) => entry.id === leagueId && entry.ownerUserId === identity.userId
+    );
+    if (!feature || feature.id === 'link-your-league' ||
+      !Number.isFinite(feature.standalonePriceCad) || Number(feature.standalonePriceCad) <= 0) {
+      return res.status(404).json({ error: 'This standalone league perk is not currently offered.' });
+    }
+    if (!league) {
+      return res.status(404).json({ error: 'Choose a league owned by your host account.' });
+    }
+    const planIncludesFeature =
+      hasActiveHostingEntitlement(identity.userId) &&
+      feature.planIds.includes(hostingPlanForUser(identity.userId));
+    if (planIncludesFeature) {
+      return res.json({ alreadyActive: true, message: `${feature.title} is included with your hosting plan.` });
+    }
+    const existing = db.hostingFeatureSubscriptions?.find((subscription) =>
+      subscription.userId === identity.userId &&
+      subscription.leagueId === league.id &&
+      subscription.featureId === feature.id &&
+      (subscription.status === 'active' || subscription.status === 'pending') &&
+      (!subscription.currentPeriodEnd || Date.parse(subscription.currentPeriodEnd) > Date.now())
+    );
+    if (existing?.status === 'active') {
+      return res.json({ alreadyActive: true, message: `${feature.title} is already active for this league.` });
+    }
+    const paymentClient = requireStripe(res);
+    if (!paymentClient) return;
+    if (existing?.stripeCheckoutSessionId) {
+      const previousSession = await paymentClient.checkout.sessions.retrieve(existing.stripeCheckoutSessionId);
+      if (previousSession.status === 'open' && previousSession.url) {
+        return res.json({ checkoutUrl: previousSession.url });
+      }
+      existing.status = 'cancelled';
+    }
+    try {
+      const metadata = {
+        purpose: 'hosting_feature_subscription',
+        userId: identity.userId,
+        leagueId: league.id,
+        featureId: feature.id,
+      };
+      const checkout = await paymentClient.checkout.sessions.create({
+        mode: 'subscription',
+        customer_email: identity.email,
+        line_items: [{
+          quantity: 1,
+          price_data: {
+            currency: 'cad',
+            unit_amount: Math.round(Number(feature.standalonePriceCad) * 100),
+            recurring: { interval: 'month' },
+            product_data: { name: `${feature.title} · ${league.name}` },
+          },
+        }],
+        metadata,
+        subscription_data: { metadata },
+        success_url: `${appBaseUrl()}/admin?feature-perk=success`,
+        cancel_url: `${appBaseUrl()}/admin?feature-perk=cancelled`,
+      });
+      if (!checkout.url) throw new Error('Stripe did not return a league perk checkout URL.');
+      db.hostingFeatureSubscriptions = db.hostingFeatureSubscriptions || [];
+      db.hostingFeatureSubscriptions.push({
+        featureId: feature.id,
+        leagueId: league.id,
+        userId: identity.userId,
+        status: 'pending',
+        stripeCheckoutSessionId: checkout.id,
+      });
+      saveDatabase(db);
+      return res.json({ checkoutUrl: checkout.url });
+    } catch (error) {
+      console.error(`Unable to start ${feature.id} checkout for league ${league.id}.`, error);
+      return res.status(502).json({ error: 'Could not start perk checkout. Please try again.' });
+    }
   });
 
   app.post('/api/hosting/league-links/checkout', async (req, res) => {
@@ -9837,7 +10026,7 @@ export async function createApp() {
     if (
       body.layoutId !== undefined &&
       identity.role === 'host-admin' &&
-      !hostingFeatureEnabled(identity.userId, `layout-${body.layoutId}`)
+      !hostingFeatureEnabled(identity.userId, `layout-${body.layoutId}`, league.id)
     ) {
       return res.status(403).json({ error: 'This player page layout is not included in your hosting plan.' });
     }
@@ -9849,7 +10038,7 @@ export async function createApp() {
       if (db.leagues.some((entry) => entry.id !== league.id && entry.customSlug?.toLowerCase() === customSlug)) {
         return res.status(409).json({ error: 'That custom URL slug is already in use.' });
       }
-      if (identity.role === 'host-admin' && !hostingFeatureEnabled(identity.userId, 'custom-slug')) {
+      if (identity.role === 'host-admin' && !hostingFeatureEnabled(identity.userId, 'custom-slug', league.id)) {
         return res.status(403).json({ error: 'Custom event URLs are available on the Enterprise plan.' });
       }
     }

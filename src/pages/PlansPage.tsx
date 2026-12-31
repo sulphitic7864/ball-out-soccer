@@ -66,6 +66,11 @@ export const PlansPage: React.FC<PlansPageProps> = ({
     return () => window.clearInterval(timer);
   }, [plans]);
   const activePlans = plans.filter((plan) => plan.active);
+  const standalonePerks = hostingFeatures.filter((feature) =>
+    feature.id !== 'link-your-league' &&
+    Number.isFinite(feature.standalonePriceCad) &&
+    Number(feature.standalonePriceCad) > 0
+  );
   const promoPlans = activePlans.filter(
     (plan) => (promoOfferPrice(plan) || 0) > 0 && plan.promoTargetPlanId &&
       activePlans.some((target) => target.id === plan.promoTargetPlanId && target.id !== plan.id) &&
@@ -249,6 +254,36 @@ export const PlansPage: React.FC<PlansPageProps> = ({
           );
         })}
       </section>
+      {standalonePerks.length > 0 && (
+        <section className="mt-8" aria-labelledby="standalone-perks-title">
+          <h2 id="standalone-perks-title" className="font-display text-2xl font-bold text-white">
+            Standalone league perks
+          </h2>
+          <p className="mt-2 text-sm text-slate-400">
+            Subscribe to individual tools for one league without buying a hosting plan, or choose a plan that includes them.
+            Standalone perks renew monthly per league.
+          </p>
+          <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {standalonePerks.map((feature) => (
+              <article key={feature.id} className="flex flex-col rounded-xl border border-violet-300/20 bg-[#111821] p-5">
+                <h3 className="font-display text-xl font-bold text-white">{feature.title}</h3>
+                <p className="mt-2 flex-1 text-sm leading-relaxed text-slate-300">{feature.description}</p>
+                <p className="mt-4 text-xl font-extrabold text-white">
+                  ${Number(feature.standalonePriceCad).toFixed(2)} CAD
+                  <span className="ml-1 text-xs font-medium text-slate-400">/ league / month</span>
+                </p>
+                <button
+                  type="button"
+                  onClick={onHostSignUp}
+                  className="mt-4 min-h-11 rounded-lg bg-violet-400 px-4 py-2.5 text-sm font-bold text-slate-950 hover:bg-violet-300"
+                >
+                  Choose a league
+                </button>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
       {((linkLeagueOffering?.active && linkLeagueOffering.public) ||
         (platformFeeAddonOffer?.active && platformFeeAddonOffer.monthlyPriceCad > 0)) && (
         <section className="mt-8" aria-labelledby="public-addons-title">

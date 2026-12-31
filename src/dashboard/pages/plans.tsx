@@ -97,7 +97,7 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
   const addFeatureDraft = () => {
     setFeatureDrafts((current) => [
       ...current,
-      { id: `custom-${crypto.randomUUID()}`, title: '', description: '', planIds: [] },
+      { id: `custom-${crypto.randomUUID()}`, title: '', description: '', planIds: [], standalonePriceCad: null },
     ]);
   };
   const removeFeatureDraft = (featureId: string) => {
@@ -198,12 +198,12 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
           onClick={() => setCatalogOpen(true)}
           className="min-h-11 rounded-lg border border-emerald-400/25 bg-[#111821] px-4 text-sm font-semibold text-white transition-colors hover:bg-slate-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-300 focus-visible:outline-offset-2"
         >
-          Choose features for each plan
+          Plans &amp; standalone perks
         </button>
         <scope.StandardModal
           open={catalogOpen}
           title="Organizer Plans & Pricing"
-          description="Choose which features each plan includes, then update plan prices and add-ons. Changes take effect when saved."
+          description="Set plan pricing, choose which perks each plan includes, and set monthly per-league prices for perks that can be purchased alone."
           size="wide"
           onClose={() => setCatalogOpen(false)}
           footer={
@@ -576,9 +576,9 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
           <section className="space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="space-y-1">
-                <h3 className="font-display text-xl font-bold text-white">Choose features for each plan</h3>
+                <h3 className="font-display text-xl font-bold text-white">Perks after Enterprise</h3>
                 <p className="text-sm text-slate-400">
-                  Add as many features as you need, explain each one, and select which plans include it.
+                  Add perks, choose plans that include each one, or set a standalone monthly price per league. Standalone perks do not require a hosting plan.
                 </p>
               </div>
               <button
@@ -592,13 +592,14 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
             {featureDrafts.length > 0 ? (
             <>
             <div className="hidden overflow-x-auto rounded-xl border border-white/10 md:block">
-              <table className="w-full min-w-[700px] text-left text-sm">
+              <table className="w-full min-w-[840px] text-left text-sm">
                 <thead className="bg-[#090D12] text-slate-300">
                   <tr>
                     <th className="px-4 py-3">Feature</th>
                     {hostingPlansDraft.map((plan) => (
                       <th key={plan.id} className="px-4 py-3 text-center">{plan.name}</th>
                     ))}
+                    <th className="px-4 py-3">Standalone / month</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/5">
@@ -656,6 +657,30 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                           />
                         </td>
                       ))}
+                      <td className="px-4 py-3">
+                        <label className="block text-xs text-slate-400">
+                          CAD per league
+                          <input
+                            type="number"
+                            min="0"
+                            max="10000"
+                            step="0.01"
+                            value={feature.id === 'link-your-league' ? '' : feature.standalonePriceCad ?? ''}
+                            disabled={feature.id === 'link-your-league'}
+                            onChange={(event) =>
+                              updateFeatureDraft(feature.id, (entry) => ({
+                                ...entry,
+                                standalonePriceCad: event.target.value === '' ? null : Number(event.target.value),
+                              }))
+                            }
+                            className="mt-1 w-full rounded-lg border border-white/10 bg-[#111821] px-2 py-1.5 text-xs text-white"
+                            aria-label={`${feature.title || feature.id} standalone monthly price in CAD`}
+                          />
+                        </label>
+                        {feature.id === 'link-your-league' && (
+                          <p className="mt-1 text-[10px] text-slate-500">Use the separate Link Your League offer above.</p>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -725,6 +750,28 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                       ))}
                     </div>
                   </fieldset>
+                  <label className="block text-xs text-slate-400">
+                    Standalone monthly price (CAD per league; blank or $0 disables)
+                    <input
+                      type="number"
+                      min="0"
+                      max="10000"
+                      step="0.01"
+                      value={feature.id === 'link-your-league' ? '' : feature.standalonePriceCad ?? ''}
+                      disabled={feature.id === 'link-your-league'}
+                      onChange={(event) =>
+                        updateFeatureDraft(feature.id, (entry) => ({
+                          ...entry,
+                          standalonePriceCad: event.target.value === '' ? null : Number(event.target.value),
+                        }))
+                      }
+                      className="mt-1 w-full rounded-lg border border-white/10 bg-[#111821] px-3 py-2 text-sm text-white"
+                      aria-label={`${feature.title || feature.id} standalone monthly price in CAD`}
+                    />
+                    {feature.id === 'link-your-league' && (
+                      <span className="mt-1 block text-[10px] text-slate-500">Use the separate Link Your League offer above.</span>
+                    )}
+                  </label>
                 </article>
               ))}
             </div>

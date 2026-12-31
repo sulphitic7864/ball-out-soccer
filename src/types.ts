@@ -60,6 +60,18 @@ export interface HostingFeature {
   title: string;
   description: string;
   planIds: HostingPlan['id'][];
+  standalonePriceCad?: number | null;
+}
+
+export interface HostingFeatureSubscription {
+  featureId: string;
+  leagueId: string;
+  userId: string;
+  status: 'pending' | 'active' | 'cancelled' | 'past_due';
+  stripeCheckoutSessionId?: string;
+  stripeSubscriptionId?: string;
+  stripeCustomerId?: string;
+  currentPeriodEnd?: string;
 }
 
 export interface HostingAddon {
@@ -1051,6 +1063,7 @@ export interface LeagueDatabase {
   brand: BrandConfig;
   hostingPlans: HostingPlan[];
   hostingFeatures?: HostingFeature[];
+  hostingFeatureSubscriptions?: HostingFeatureSubscription[];
   hostingAddons?: HostingAddon[];
   hostingPromoCodes?: HostingPromoCode[];
   hostingConversionEvents?: HostingConversionEvent[];

@@ -318,14 +318,22 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
   const tierRegistrationFeePercent = Number.isFinite(Number(activePlan?.platformFeePercent))
     ? Number(activePlan?.platformFeePercent)
     : HOSTING_PLAN_TIER_DETAILS[activePlanId].platformFeePercent;
-  const hostingFeatureEnabled = (featureId: string) =>
-    Boolean(db.hostingFeatures?.some((feature) =>
-      feature.id === featureId && feature.planIds.includes(activePlanId)
+  const hostingFeatureEnabled = (featureId: string) => {
+    const feature = db.hostingFeatures?.find((entry) => entry.id === featureId);
+    if (hostingAccessActive && feature?.planIds.includes(activePlanId)) return true;
+    if (hostProfile?.status === 'paused' || hostProfile?.deactivatedAt) return false;
+    return Boolean(db.hostingFeatureSubscriptions?.some((subscription) =>
+      subscription.userId === auth.userId &&
+      subscription.leagueId === selectedLeagueId &&
+      subscription.featureId === featureId &&
+      subscription.status === 'active' &&
+      (!subscription.currentPeriodEnd || Date.parse(subscription.currentPeriodEnd) > Date.now())
     ));
+  };
   const linkLeagueIncluded = hostingFeatureEnabled('link-your-league');
   const availableLayouts = useMemo(
     () => HOSTING_LAYOUTS.filter((layout) => hostingFeatureEnabled(`layout-${layout.id}`)),
-    [db.hostingFeatures, activePlanId]
+    [db.hostingFeatures, db.hostingFeatureSubscriptions, activePlanId, auth.userId, hostingAccessActive, selectedLeagueId]
   );
   const planTierDetails = {
     ...HOSTING_PLAN_TIER_DETAILS[activePlanId],
@@ -884,6 +892,28 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
       window.location.assign(result.checkoutUrl);
     } catch (error) {
       setFeedback(error instanceof Error ? error.message : 'Could not start Link Your League checkout.');
+      setBusyAction('');
+    }
+  };
+
+  const handleFeaturePerkCheckout = async (featureId: string) => {
+    if (!activeLeague) return;
+    setBusyAction(`feature-perk-${featureId}`);
+    setFeedback('');
+    try {
+      const result = await makeRequest('/api/hosting/features/checkout', {
+        featureId,
+        leagueId: activeLeague.id,
+      });
+      if (result.alreadyActive) {
+        setFeedback(result.message || 'This perk is already active for your league.');
+        setBusyAction('');
+        return;
+      }
+      if (!result.checkoutUrl) throw new Error('Stripe did not return a perk checkout URL.');
+      window.location.assign(result.checkoutUrl);
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : 'Could not start perk checkout.');
       setBusyAction('');
     }
   };
@@ -2026,6 +2056,65 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                             : `Subscribe · $${db.linkLeagueOffering.priceCad.toFixed(2)} / month`}
                         </button>
                       ) : <p className="text-xs text-slate-400">Link Your League is not currently offered.</p>}
+                    </section>
+                  )}
+                  {(db.hostingFeatures || []).some((feature) =>
+                    feature.id !== 'link-your-league' &&
+                    Number.isFinite(feature.standalonePriceCad) &&
+                    Number(feature.standalonePriceCad) > 0
+                  ) && (
+                    <section className="space-y-3 rounded-xl border border-violet-300/20 bg-violet-300/5 p-3">
+                      <div>
+                        <h4 className="text-sm font-semibold text-white">Standalone league perks</h4>
+                        <p className="mt-1 text-xs text-slate-400">
+                          Buy individual tools for this league without changing your hosting plan. Perks renew monthly per league.
+                        </p>
+                      </div>
+                      <div className="grid gap-3 md:grid-cols-2">
+                        {(db.hostingFeatures || [])
+                          .filter((feature) =>
+                            feature.id !== 'link-your-league' &&
+                            Number.isFinite(feature.standalonePriceCad) &&
+                            Number(feature.standalonePriceCad) > 0
+                          )
+                          .map((feature) => {
+                            const includedInPlan =
+                              hostingAccessActive && feature.planIds.includes(activePlanId);
+                            const perkSubscription = db.hostingFeatureSubscriptions?.find((subscription) =>
+                              subscription.leagueId === activeLeague.id &&
+                              subscription.featureId === feature.id &&
+                              subscription.status === 'active' &&
+                              (!subscription.currentPeriodEnd ||
+                                Date.parse(subscription.currentPeriodEnd) > Date.now())
+                            );
+                            const isActive = includedInPlan || Boolean(perkSubscription);
+                            return (
+                              <article key={feature.id} className="rounded-lg border border-white/10 bg-[#090D12] p-3">
+                                <h5 className="text-sm font-semibold text-white">{feature.title}</h5>
+                                <p className="mt-1 text-xs text-slate-400">{feature.description}</p>
+                                {isActive ? (
+                                  <p className="mt-3 text-xs font-semibold text-emerald-200">
+                                    {includedInPlan ? 'Included with your hosting plan.' : 'Active for this league.'}
+                                    {!includedInPlan && perkSubscription?.currentPeriodEnd
+                                      ? ` Renews through ${new Date(perkSubscription.currentPeriodEnd).toLocaleDateString()}.`
+                                      : ''}
+                                  </p>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={busyAction === `feature-perk-${feature.id}`}
+                                    onClick={() => void handleFeaturePerkCheckout(feature.id)}
+                                    className="mt-3 min-h-9 rounded-lg bg-violet-400 px-3 py-1.5 text-xs font-bold text-slate-950 disabled:opacity-50"
+                                  >
+                                    {busyAction === `feature-perk-${feature.id}`
+                                      ? 'Opening checkout…'
+                                      : `Subscribe · $${Number(feature.standalonePriceCad).toFixed(2)} / month`}
+                                  </button>
+                                )}
+                              </article>
+                            );
+                          })}
+                      </div>
                     </section>
                   )}
                   <form onSubmit={(event) => void handleRequestAddonQuote(event)} className="space-y-3 rounded-xl border border-emerald-400/20 bg-emerald-500/5 p-3">
