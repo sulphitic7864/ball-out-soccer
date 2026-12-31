@@ -12,8 +12,8 @@ interface HostRow {
   perks: Array<HostPerk & { monthsRemaining?: number }>;
   activeSubscription?: {
     planId: HostingPlan['id'];
-    billingTermMonths?: 4 | 8 | 12;
-    promoPurchaseTermMonths?: 4 | 8 | 12;
+    billingTermMonths?: number;
+    promoPurchaseTermMonths?: number;
     billingCycle: 'monthly' | 'season' | 'promo' | 'event';
     currentPeriodEnd?: string;
     hasStripeSubscription: boolean;
@@ -127,7 +127,8 @@ export const PlatformHostManagement: React.FC = () => {
   useEffect(() => {
     if (!selectedHost) return;
     setPlanTierDraft(selectedHost.activeSubscription?.planId || 'starter');
-    setPlanTermDraft(selectedHost.activeSubscription?.billingTermMonths || 4);
+    const billingTermMonths = selectedHost.activeSubscription?.billingTermMonths;
+    setPlanTermDraft(billingTermMonths === 8 || billingTermMonths === 12 ? billingTermMonths : 4);
   }, [selectedHost]);
 
   const loadHosts = useCallback(async () => {

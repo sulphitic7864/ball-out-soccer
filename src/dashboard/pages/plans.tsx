@@ -281,25 +281,25 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                   <div>
                     <h4 className="text-xs font-bold text-violet-100">Promo unlock</h4>
                     <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
-                      Charge this plan for the selected term and unlock the target plan at no extra cost for its access term. The optional price override replaces this plan&apos;s calculated season price.
+                      Choose 1-24 months for both the paid purchase and free access terms. The automatic price scales from this plan&apos;s 4-month season price; an optional override replaces it.
                     </p>
                   </div>
                   <div className="grid gap-2 sm:grid-cols-2">
                     <label className="text-xs text-slate-400">
-                      Promo purchase term
-                      <select
+                      Promo purchase term (months, 1-24)
+                      <input
+                        type="number"
+                        min="1"
+                        max="24"
+                        step="1"
                         value={plan.promoPurchaseTermMonths || 4}
                         onChange={(event) =>
                           updateHostingPlan(plan.id, {
-                            promoPurchaseTermMonths: Number(event.target.value) as 4 | 8 | 12,
+                            promoPurchaseTermMonths: Number(event.target.value),
                           })
                         }
                         className="mt-1 w-full rounded-lg border border-white/10 bg-[#111821] px-2 py-2 text-sm text-white"
-                      >
-                        <option value={4}>4 months</option>
-                        <option value={8}>8 months</option>
-                        <option value={12}>1 year</option>
-                      </select>
+                      />
                     </label>
                     <label className="text-xs text-slate-400">
                       Promo price override CAD
@@ -344,20 +344,20 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                       </select>
                     </label>
                     <label className="text-xs text-slate-400 sm:col-span-2">
-                      Access term
-                      <select
+                      Access term (months, 1-24)
+                      <input
+                        type="number"
+                        min="1"
+                        max="24"
+                        step="1"
                         value={plan.promoTermMonths || 4}
                         onChange={(event) =>
                           updateHostingPlan(plan.id, {
-                            promoTermMonths: Number(event.target.value) as 4 | 8 | 12,
+                            promoTermMonths: Number(event.target.value),
                           })
                         }
                         className="mt-1 w-full rounded-lg border border-white/10 bg-[#111821] px-2 py-2 text-sm text-white sm:max-w-44"
-                      >
-                        <option value={4}>4 months</option>
-                        <option value={8}>8 months</option>
-                        <option value={12}>1 year</option>
-                      </select>
+                      />
                     </label>
                     <label className="text-xs text-slate-400 sm:col-span-2">
                       Promo ends (optional)

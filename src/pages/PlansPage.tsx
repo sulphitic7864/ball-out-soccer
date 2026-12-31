@@ -73,7 +73,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({
           Choose a plan that fits your season
         </h1>
         <p className="mt-4 text-slate-300">
-          Compare organizer tools across plans. Prices are in CAD. Promos charge for the configured purchase plan and include the selected unlock plan for its access term.
+          Compare organizer tools across plans. Prices are in CAD. Promos charge for the configured purchase term and include the selected unlock plan for its configured access term.
         </p>
         <div className="mt-7 grid w-full max-w-xl grid-cols-3 gap-1 rounded-xl border border-white/10 bg-[#111821] p-1 sm:inline-grid sm:w-auto">
           {([
@@ -240,7 +240,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({
         </h2>
         <div className="mt-4 grid gap-2 md:grid-cols-2">
           {[
-            ['Which billing cycles are available?', 'Choose a monthly subscription, a 4-, 8-, or 12-month season, or a Super Admin configured promo that unlocks another plan for its stated access term. Season prices scale from the configured 4-month season price. Prices are shown in CAD.'],
+            ['Which billing cycles are available?', 'Choose a monthly subscription, a 4-, 8-, or 12-month season, or a Super Admin configured promo that unlocks another plan for its selected access term. Promo terms can be configured from 1 to 24 months. Season prices scale from the configured 4-month season price. Prices are shown in CAD.'],
             ['How do upgrades and downgrades work?', 'Contact support to arrange a plan change. Active plans are not changed automatically when you select another plan.'],
             ['What is the refund policy?', 'Contact support with your account and payment details. Refund requests are reviewed by support; a refund is not guaranteed.'],
             ['Are taxes and CAD invoices available?', 'Checkout is billed in CAD. Contact support for tax and invoice questions; this page does not promise a particular tax treatment or invoice format.'],

@@ -110,6 +110,11 @@ function uid(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 8)}${Date.now().toString(36).slice(-4)}`;
 }
 
+function isValidHostingPromoTerm(value: unknown): boolean {
+  const months = Number(value);
+  return Number.isInteger(months) && months >= 1 && months <= 24;
+}
+
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => {
     const entities: Record<string, string> = {
@@ -6697,15 +6702,15 @@ export async function createApp() {
       }
       if (
         plan.promoPurchaseTermMonths !== undefined &&
-        ![4, 8, 12].includes(Number(plan.promoPurchaseTermMonths))
+        !isValidHostingPromoTerm(plan.promoPurchaseTermMonths)
       ) {
-        return res.status(400).json({ error: 'Promo purchase terms must be 4, 8, or 12 months.' });
+        return res.status(400).json({ error: 'Promo purchase terms must be a whole number from 1 to 24 months.' });
       }
       if (
         plan.promoTermMonths !== undefined &&
-        ![4, 8, 12].includes(Number(plan.promoTermMonths))
+        !isValidHostingPromoTerm(plan.promoTermMonths)
       ) {
-        return res.status(400).json({ error: 'Promo access terms must be 4, 8, or 12 months.' });
+        return res.status(400).json({ error: 'Promo access terms must be a whole number from 1 to 24 months.' });
       }
       if (
         plan.promoEndsAt !== undefined &&
@@ -6725,9 +6730,9 @@ export async function createApp() {
         promoPriceCad: plan.promoPriceCad === undefined ? null : plan.promoPriceCad,
         promoPurchaseTermMonths: plan.promoPurchaseTermMonths === undefined
           ? 4
-          : Number(plan.promoPurchaseTermMonths) as 4 | 8 | 12,
+          : Number(plan.promoPurchaseTermMonths),
         promoTargetPlanId: plan.promoTargetPlanId || null,
-        promoTermMonths: plan.promoTermMonths === undefined ? 4 : Number(plan.promoTermMonths) as 4 | 8 | 12,
+        promoTermMonths: plan.promoTermMonths === undefined ? 4 : Number(plan.promoTermMonths),
         promoEndsAt: plan.promoEndsAt || null,
         features: plan.features.map((feature: string) => feature.trim()),
         featureIds: Array.isArray(plan.featureIds)
@@ -7200,10 +7205,10 @@ export async function createApp() {
           )
         : undefined;
     const promoPurchaseTermMonths =
-      billingCycle === 'promo' ? plan.promoPurchaseTermMonths || 4 : undefined;
+      billingCycle === 'promo' ? plan.promoPurchaseTermMonths ?? 4 : undefined;
     if (
       promoPurchaseTermMonths !== undefined &&
-      ![4, 8, 12].includes(promoPurchaseTermMonths)
+      !isValidHostingPromoTerm(promoPurchaseTermMonths)
     ) {
       return res.status(409).json({ error: 'The configured promo purchase term is invalid.' });
     }
@@ -7233,8 +7238,9 @@ export async function createApp() {
     if (billingCycle === 'season' && !seasonTermMonths) {
       return res.status(400).json({ error: 'Choose a season length of 4, 8, or 12 months.' });
     }
-    const promoTermMonths = billingCycle === 'promo' ? plan.promoTermMonths || 4 : undefined;
-    if (promoTermMonths !== undefined && ![4, 8, 12].includes(promoTermMonths)) {
+    const promoTermMonths =
+      billingCycle === 'promo' ? plan.promoTermMonths ?? 4 : undefined;
+    if (promoTermMonths !== undefined && !isValidHostingPromoTerm(promoTermMonths)) {
       return res.status(409).json({ error: 'The configured promo access term is invalid.' });
     }
     const billingTermMonths = seasonTermMonths || promoTermMonths;
