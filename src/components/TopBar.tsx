@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { LogOut, Menu, X } from 'lucide-react';
+import runzfor2Logo from '../assets/runzfor2.webp';
 import type { BrandConfig } from '../types.ts';
 import { useAppAuth } from '../auth/AuthProvider.tsx';
 import { notifyToastFromMessage } from '../utils/toastNotifications.ts';
@@ -328,12 +329,12 @@ export const TopBar: React.FC<TopBarProps> = ({
             event.preventDefault();
             onNavigateToPage('/');
           }}
-          className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-white whitespace-nowrap shrink-0 cursor-pointer"
+          className="flex h-14 w-[132px] shrink-0 cursor-pointer items-center"
         >
-          <span>{brand.siteName}</span>
-          <span
-            className="ml-1 inline-block h-2.5 w-2.5 rounded-sm align-middle"
-            style={{ backgroundColor: brand.primaryColor }}
+          <img
+            src={runzfor2Logo}
+            alt={brand.siteName}
+            className="max-h-full max-w-full object-contain"
           />
         </a>
 
@@ -528,9 +529,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             className="absolute inset-y-0 left-0 flex w-[min(88vw,340px)] flex-col border-r border-white/10 bg-[#090D12] shadow-2xl"
           >
             <div className="flex min-h-16 items-center justify-between border-b border-white/10 px-4">
-              <span className="font-display text-xl font-extrabold text-white">
-                {brand.siteName}
-              </span>
+              <img src={runzfor2Logo} alt={brand.siteName} className="h-11 w-[104px] object-contain" />
               <button
                 ref={mobileMenuCloseButtonRef}
                 type="button"
