@@ -508,7 +508,7 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
               <div>
                 <h3 className="font-display text-lg font-bold text-white">Link Your League</h3>
                 <p className="mt-1 text-sm text-slate-300">
-                  Offer a standalone schedule-only monthly subscription, an add-on for other plans, or include it with Enterprise.
+                  Offer Link Your League as a standalone monthly subscription or a paid add-on for any hosting plan. It is not included in a plan.
                 </p>
               </div>
               <label className="flex items-center gap-2 text-sm font-semibold text-white">
@@ -576,9 +576,9 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
           <section className="space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="space-y-1">
-                <h3 className="font-display text-xl font-bold text-white">Perks after Enterprise</h3>
+                <h3 className="font-display text-xl font-bold text-white">Plan perks and standalone add-ons</h3>
                 <p className="text-sm text-slate-400">
-                  Add perks, choose plans that include each one, or set a standalone monthly price per league. Standalone perks do not require a hosting plan.
+                  Add perks, choose plans that include each one, or set a standalone monthly price per league. Link Your League is purchased separately through its offer above.
                 </p>
               </div>
               <button
@@ -648,7 +648,7 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                           <input
                             type="checkbox"
                             checked={feature.planIds.includes(plan.id)}
-                            disabled={feature.id === 'link-your-league' && plan.id !== 'club'}
+                            disabled={feature.id === 'link-your-league'}
                             onChange={(event) =>
                               toggleFeaturePlan(feature.id, plan.id, event.target.checked)
                             }
@@ -739,7 +739,7 @@ export function PlansPage({ scope }: { scope: AdminDashboardPageScope }) {
                           <input
                             type="checkbox"
                             checked={feature.planIds.includes(plan.id)}
-                            disabled={feature.id === 'link-your-league' && plan.id !== 'club'}
+                            disabled={feature.id === 'link-your-league'}
                             onChange={(event) =>
                               toggleFeaturePlan(feature.id, plan.id, event.target.checked)
                             }

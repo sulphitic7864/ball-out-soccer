@@ -174,7 +174,6 @@ export const PlansPage: React.FC<PlansPageProps> = ({
                 : plan.description}
               </p>
               {billingCycle !== 'promo' &&
-                plan.id !== 'club' &&
                 linkLeagueOffering?.active && (
                   <p className="mt-2 text-xs font-semibold text-emerald-200">
                     Link Your League schedule pages are available as a ${linkLeagueOffering.priceCad.toFixed(2)} CAD / league / month add-on.
@@ -324,7 +323,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({
                   {linkLeagueOffering.title}
                 </h3>
                 <p className="mt-2 flex-1 text-sm text-slate-300">
-                  {linkLeagueOffering.description} Create a schedule-only page without a hosting plan, or add it to another plan. Enterprise includes it.
+                  {linkLeagueOffering.description} Buy it as a standalone schedule-only subscription without a hosting plan, or add it separately to any hosting plan, including Enterprise.
                 </p>
                 <p className="mt-4 text-xl font-extrabold text-white">
                   ${linkLeagueOffering.priceCad.toFixed(2)} CAD

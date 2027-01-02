@@ -348,7 +348,6 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
       (!subscription.currentPeriodEnd || Date.parse(subscription.currentPeriodEnd) > Date.now())
     ));
   };
-  const linkLeagueIncluded = hostingFeatureEnabled('link-your-league');
   const availableLayouts = useMemo(
     () => HOSTING_LAYOUTS.filter((layout) => hostingFeatureEnabled(`layout-${layout.id}`)),
     [db.hostingFeatures, db.hostingFeatureSubscriptions, activePlanId, auth.userId, hostingAccessActive, selectedLeagueId]
@@ -902,7 +901,7 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
         ...(leagueId ? { leagueId } : {}),
       });
       if (result.alreadyActive) {
-        setFeedback(result.message || 'Link Your League is already included with your plan.');
+        setFeedback(result.message || 'Link Your League is already active for this account or league.');
         setBusyAction('');
         return;
       }
@@ -2058,15 +2057,13 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                   <div className="flex flex-wrap gap-2">
                     <button type="button" disabled={busyAction === 'save-settings'} onClick={() => void handleSaveLeagueSettings()} className="min-h-10 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50">Save settings</button>
                   </div>
-                  {(db.linkLeagueOffering?.active || linkLeagueIncluded || activeLeagueLink) && (
+                  {(db.linkLeagueOffering?.active || activeLeagueLink) && (
                     <section className="space-y-3 rounded-xl border border-emerald-300/20 bg-emerald-300/5 p-3">
                       <div>
                         <h4 className="text-sm font-semibold text-white">Link Your League</h4>
                         <p className="mt-1 text-xs text-slate-400">
                           Add your external registration site. Players can open it from public schedules.
-                          {linkLeagueIncluded
-                            ? ' Included with your Enterprise plan.'
-                            : ` ${db.linkLeagueOffering?.priceCad.toFixed(2) || '0.00'} CAD per league / month.`}
+                          {` ${db.linkLeagueOffering?.priceCad.toFixed(2) || '0.00'} CAD per league / month as a separate add-on.`}
                         </p>
                       </div>
                       <label className="block text-xs text-slate-400">
@@ -2080,9 +2077,9 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                           className="mt-1.5 min-h-10 w-full rounded-lg border border-white/10 bg-[#090D12] px-3 text-sm text-white"
                         />
                       </label>
-                      {activeLeagueLink || linkLeagueIncluded ? (
+                      {activeLeagueLink ? (
                         <p className="text-xs font-semibold text-emerald-200">
-                          {linkLeagueIncluded ? 'Website link included with Enterprise' : 'Website link active'}{activeLeagueLink?.currentPeriodEnd
+                          Website link active{activeLeagueLink.currentPeriodEnd
                             ? ` through ${new Date(activeLeagueLink.currentPeriodEnd).toLocaleDateString()}`
                             : ''}.
                         </p>

@@ -489,7 +489,21 @@ function normalizeLeagueDatabase(state: LeagueDatabase): LeagueDatabase {
   state.hostingFeatures = [
     ...savedFeatures,
     ...createDefaultHostingFeatures().filter((feature) => !savedFeatureIds.has(feature.id)),
-  ];
+  ].map((feature) =>
+    feature.id === 'link-your-league'
+      ? { ...feature, planIds: [], standalonePriceCad: null }
+      : feature
+  );
+  const linkLeagueFeatureTitle = state.hostingFeatures.find(
+    (feature) => feature.id === 'link-your-league'
+  )?.title;
+  state.hostingPlans = state.hostingPlans.map((plan) => ({
+    ...plan,
+    featureIds: plan.featureIds?.filter((featureId) => featureId !== 'link-your-league'),
+    features: Array.isArray(plan.features)
+      ? plan.features.filter((featureTitle) => featureTitle !== linkLeagueFeatureTitle)
+      : defaultPlansById.get(plan.id)?.features || [],
+  }));
   const savedWhatAreWeCopy = state.brand.whatAreWeCopy || {};
   const supportEmail =
     typeof state.brand.supportEmail === 'string' ? state.brand.supportEmail.trim() : '';
@@ -854,24 +868,8 @@ function scopeLeagueDatabase(
       subscription.status === 'active' &&
       (!subscription.currentPeriodEnd || Date.parse(subscription.currentPeriodEnd) > Date.now())
     ) ?? false;
-    const includedLinkFeature = (source.hostingFeatures || DEFAULT_HOSTING_FEATURES)
-      .find((feature) => feature.id === 'link-your-league');
-    const enterpriseLinkIncluded = Boolean(
-      league.ownerUserId &&
-      includedLinkFeature?.planIds.some((planId) =>
-        source.hostingSubscriptions.some((subscription) =>
-          subscription.userId === league.ownerUserId &&
-          subscription.planId === planId &&
-          subscription.status === 'active' &&
-          (!subscription.startsAt || Date.parse(subscription.startsAt) <= Date.now()) &&
-          (!subscription.expiresAt && !subscription.currentPeriodEnd
-            ? true
-            : Date.parse(subscription.expiresAt || subscription.currentPeriodEnd || '') > Date.now())
-        )
-      )
-    );
     const externalRegistrationUrl =
-      ownsLeague || identity?.role === 'admin' || externalLinkPaid || enterpriseLinkIncluded
+      ownsLeague || identity?.role === 'admin' || externalLinkPaid
         ? league.externalRegistrationUrl
         : undefined;
     if (league.hostOrganizationType || !ownerProfile?.organizationType) {
@@ -1616,10 +1614,7 @@ export async function createApp() {
       subscription.status === 'active' &&
       (!subscription.currentPeriodEnd || Date.parse(subscription.currentPeriodEnd) > Date.now())
     ) ?? false;
-  const hasLinkLeagueFeatureAccess = (userId: string): boolean =>
-    hasActiveHostingEntitlement(userId) && hostingFeatureEnabled(userId, 'link-your-league');
   const hasLinkLeagueAccess = (userId: string, leagueId?: string): boolean =>
-    hasLinkLeagueFeatureAccess(userId) ||
     hasActiveLeagueLinkSubscription(userId, leagueId);
   const hasScheduleOnlyAccess = (userId: string): boolean => {
     const profile = db.hostProfiles.find((entry) => entry.userId === userId);
@@ -7068,7 +7063,7 @@ export async function createApp() {
               feature.standalonePriceCad < 0 ||
               feature.standalonePriceCad > 10000)) ||
           (feature.id === 'link-your-league' &&
-            (feature.planIds.length !== 1 || feature.planIds[0] !== 'club'))
+            feature.planIds.length !== 0)
         ) {
           return res.status(400).json({ error: 'One or more feature settings are invalid.' });
         }
@@ -7083,9 +7078,11 @@ export async function createApp() {
           standalonePriceCad: feature.id === 'link-your-league'
             ? null
             : feature.standalonePriceCad ?? null,
-          planIds: Array.from(new Set(feature.planIds as HostingPlan['id'][])).filter((id) =>
-            ['starter', 'league', 'club'].includes(id)
-          ),
+          planIds: feature.id === 'link-your-league'
+            ? []
+            : Array.from(new Set(feature.planIds as HostingPlan['id'][])).filter((id) =>
+                ['starter', 'league', 'club'].includes(id)
+              ),
         });
       }
       if (!normalizedFeatures.some((feature) => feature.id === 'link-your-league')) {
@@ -7974,9 +7971,6 @@ export async function createApp() {
     const offering = db.linkLeagueOffering;
     if (!offering?.active) {
       return res.status(409).json({ error: 'Link Your League is not currently available.' });
-    }
-    if (hasLinkLeagueFeatureAccess(identity.userId)) {
-      return res.json({ alreadyActive: true, message: 'Link Your League is included with your Enterprise plan.' });
     }
     const hostingAccess = hasActiveHostingEntitlement(identity.userId);
     if (!hostingAccess && hasActiveLeagueLinkSubscription(identity.userId)) {
