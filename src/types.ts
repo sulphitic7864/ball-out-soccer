@@ -110,6 +110,7 @@ export interface HostingSubscription {
   promoPurchaseTermMonths?: number;
   promoSourcePlanId?: HostingPlan['id'];
   status: 'pending' | 'active' | 'past_due' | 'cancelled';
+  startsAt?: string;
   stripeCustomerId?: string;
   stripeCheckoutSessionId?: string;
   stripeSubscriptionId?: string;

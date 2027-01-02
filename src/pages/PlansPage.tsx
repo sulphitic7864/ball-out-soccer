@@ -86,7 +86,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({
           Choose a plan that fits your season
         </h1>
         <p className="mt-4 text-slate-300">
-          Compare organizer tools across plans. Prices are in CAD. Promos charge for the configured purchase term and include the selected unlock plan for its configured access term.
+          Compare organizer tools across plans. Prices are in CAD. Promos charge for the configured purchase term and include the selected unlock plan for its configured access term, starting immediately or after your current hosting term.
         </p>
         <div className="mt-7 grid w-full max-w-xl grid-cols-3 gap-1 rounded-xl border border-white/10 bg-[#111821] p-1 sm:inline-grid sm:w-auto">
           {([
@@ -170,7 +170,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({
               <h2 className="font-display text-2xl font-bold text-white">{displayName}</h2>
               <p className="mt-2 min-h-10 text-sm text-slate-400">
               {billingCycle === 'promo'
-                ? `Pay the ${plan.promoPurchaseTermMonths || 4}-month ${plan.name} price and get ${entitlementPlan.name} at no extra cost for ${plan.promoTermMonths || 4} months.`
+                ? `Pay the ${plan.promoPurchaseTermMonths || 4}-month ${plan.name} price and get ${entitlementPlan.name} at no extra cost for ${plan.promoTermMonths || 4} months, starting immediately or after your current plan ends.`
                 : plan.description}
               </p>
               {billingCycle !== 'promo' &&
@@ -194,7 +194,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({
               </p>
               {billingCycle === 'promo' && promoTargetPlan && (
                 <p className="mt-2 rounded-lg border border-violet-300/20 bg-violet-300/5 p-3 text-xs text-violet-100">
-                  Unlocks <strong>{entitlementPlan.name}</strong> for {plan.promoTermMonths || 4} months after payment.
+                  Unlocks <strong>{entitlementPlan.name}</strong> for {plan.promoTermMonths || 4} months, starting immediately or after your current plan ends.
                   {plan.promoEndsAt && (
                     <span className="mt-1 block font-semibold">
                       Offer ends in {formatPromoCountdown(Date.parse(plan.promoEndsAt) - now)}
@@ -348,7 +348,7 @@ export const PlansPage: React.FC<PlansPageProps> = ({
         </h2>
         <div className="mt-4 grid gap-2 md:grid-cols-2">
           {[
-            ['Which billing cycles are available?', 'Choose a monthly subscription, a 4-, 8-, or 12-month season, or a Super Admin configured promo that unlocks another plan for its selected access term. Promo terms can be configured from 1 to 24 months. Season prices scale from the configured 4-month season price. Prices are shown in CAD.'],
+            ['Which billing cycles are available?', 'Choose a monthly subscription, a 4-, 8-, or 12-month season, or a Super Admin configured promo that unlocks another plan for its selected access term. Promo access starts immediately if you do not have an active hosting plan; otherwise it starts after the current plan ends. If you buy a promo while on a monthly plan, the monthly plan is scheduled to end at the next renewal after successful payment. Promo terms can be configured from 1 to 24 months. Season prices scale from the configured 4-month season price. Prices are shown in CAD.'],
             ['How do upgrades and downgrades work?', 'Contact support to arrange a plan change. Active plans are not changed automatically when you select another plan.'],
             ['What is the refund policy?', 'Contact support with your account and payment details. Refund requests are reviewed by support; a refund is not guaranteed.'],
             ['Are taxes and CAD invoices available?', 'Checkout is billed in CAD. Contact support for tax and invoice questions; this page does not promise a particular tax treatment or invoice format.'],

@@ -260,16 +260,34 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
     }
   }, []);
   useEffect(() => {
-    if (!db.hostingPlans.some((plan) => plan.promoEndsAt)) return;
-    const timer = window.setInterval(() => setClockNow(Date.now()), 1000);
+    const hasPromoCountdown = db.hostingPlans.some((plan) => plan.promoEndsAt);
+    const hasQueuedPromo = db.hostingSubscriptions.some(
+      (subscription) =>
+        subscription.billingCycle === 'promo' &&
+        subscription.status === 'active' &&
+        Boolean(subscription.startsAt && Date.parse(subscription.startsAt) > Date.now())
+    );
+    if (!hasPromoCountdown && !hasQueuedPromo) return;
+    const timer = window.setInterval(
+      () => setClockNow(Date.now()),
+      hasPromoCountdown ? 1000 : 30_000
+    );
     return () => window.clearInterval(timer);
-  }, [db.hostingPlans]);
+  }, [db.hostingPlans, db.hostingSubscriptions]);
 
   const activeSubscription = db.hostingSubscriptions.find((subscription) => {
     if (subscription.userId !== auth.userId || subscription.status !== 'active') return false;
+    if (subscription.startsAt && Date.parse(subscription.startsAt) > clockNow) return false;
     const expiresAt = subscription.expiresAt || subscription.currentPeriodEnd;
-    return !expiresAt || Date.parse(expiresAt) > Date.now();
+    return !expiresAt || Date.parse(expiresAt) > clockNow;
   });
+  const queuedPromoSubscription = db.hostingSubscriptions.find((subscription) =>
+    subscription.userId === auth.userId &&
+    subscription.billingCycle === 'promo' &&
+    subscription.status === 'active' &&
+    Boolean(subscription.startsAt && Date.parse(subscription.startsAt) > clockNow) &&
+    (!subscription.expiresAt || Date.parse(subscription.expiresAt) > clockNow)
+  );
   const platformFeeAddonSubscriptions = db.platformFeeAddonSubscriptions || [];
   const platformFeeAddonSubscription = platformFeeAddonSubscriptions.find(
     (subscription) =>
@@ -1142,6 +1160,19 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
         </div>
       </section>
 
+      {queuedPromoSubscription && (
+        <section className="rounded-2xl border border-violet-300/30 bg-violet-300/5 p-5">
+          <h2 className="font-display text-lg font-bold text-white">Your promo plan is queued</h2>
+          <p className="mt-1 text-sm text-slate-300">
+            {db.hostingPlans.find((plan) => plan.id === queuedPromoSubscription.planId)?.name || 'Your promo plan'} starts
+            {' '}{new Date(queuedPromoSubscription.startsAt || '').toLocaleDateString()} after your current plan ends
+            {queuedPromoSubscription.expiresAt
+              ? ` and includes access through ${new Date(queuedPromoSubscription.expiresAt).toLocaleDateString()}.`
+              : '.'}
+          </p>
+        </section>
+      )}
+
       {setupComplete && hostingFeatureEnabled('overview') && (
         <section className="rounded-2xl border border-white/10 bg-[#111821] p-5">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -1194,6 +1225,7 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                       : activeSubscription.billingTermMonths
                         ? `Renews every ${activeSubscription.billingTermMonths} months`
                         : `${activeSubscription.billingCycle === 'event' ? 'Legacy event' : activeSubscription.billingCycle} billing`}
+                  {activeSubscription.cancelAtPeriodEnd ? ' · scheduled to end at renewal' : ''}
                 </p>
               )}
             </div>
@@ -1747,7 +1779,8 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
             {billingCycle === 'promo' && selectedPlan?.promoTargetPlanId && (
               <p className="self-end rounded-lg border border-violet-300/20 bg-violet-300/5 px-3 py-2 text-xs text-violet-100 sm:col-span-2 xl:col-span-1">
                 Pay the {selectedPlan.promoPurchaseTermMonths || 4}-month {selectedPlan.name} price;{' '}
-                {promoTargetPlan?.name || 'the configured plan'} is included for {selectedPlan.promoTermMonths || 4} months.
+                {promoTargetPlan?.name || 'the configured plan'} is included for {selectedPlan.promoTermMonths || 4} months
+                {activeSubscription ? ' after your current plan ends' : ' after payment'}.
                 {selectedPlan.promoEndsAt && (
                   <strong className="mt-1 block">
                     Offer ends in {formatPromoCountdown(Date.parse(selectedPlan.promoEndsAt) - clockNow)}
@@ -1755,16 +1788,25 @@ export const HostAdminPortal: React.FC<HostAdminPortalProps> = ({
                 )}
               </p>
             )}
+            {billingCycle === 'promo' && activeSubscription && (
+              <p className="self-end rounded-lg border border-amber-300/20 bg-amber-300/5 px-3 py-2 text-xs text-amber-100 sm:col-span-2 xl:col-span-1">
+                {activeSubscription.billingCycle === 'monthly'
+                  ? 'After successful payment, your monthly plan will be scheduled to end at its next renewal. Your promo starts then.'
+                  : 'Your promo starts after the remaining time on your current plan, so the access months are added rather than replacing them.'}
+              </p>
+            )}
             <button
               type="button"
-              disabled={busyAction === 'checkout' || Boolean(activeSubscription) || !selectedPlan || planPrice(selectedPlan, billingCycle, seasonTermMonths) === null || (billingCycle === 'promo' && !promoOfferAvailable) || !hostingSafetyAcknowledged}
+              disabled={busyAction === 'checkout' || (Boolean(activeSubscription) && billingCycle !== 'promo') || !selectedPlan || planPrice(selectedPlan, billingCycle, seasonTermMonths) === null || (billingCycle === 'promo' && !promoOfferAvailable) || !hostingSafetyAcknowledged}
               onClick={() => void handleCheckout()}
               className="min-h-10 self-end rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50 sm:col-span-2 xl:col-span-1"
             >
               {busyAction === 'checkout'
                 ? 'Opening Stripe…'
-                : activeSubscription
+                : activeSubscription && billingCycle !== 'promo'
                   ? 'Plan already active'
+                  : activeSubscription && billingCycle === 'promo'
+                    ? `Pay ${formatPrice(selectedPlan ? planPrice(selectedPlan, billingCycle, seasonTermMonths) : null)} and queue promo`
                   : `Pay ${formatPrice(selectedPlan ? planPrice(selectedPlan, billingCycle, seasonTermMonths) : null)}`}
             </button>
           </div>

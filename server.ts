@@ -115,6 +115,21 @@ function isValidHostingPromoTerm(value: unknown): boolean {
   return Number.isInteger(months) && months >= 1 && months <= 24;
 }
 
+function hostingTermExpiry(start: Date, months: number): string {
+  const expiry = new Date(start);
+  const dayOfMonth = expiry.getUTCDate();
+  expiry.setUTCDate(1);
+  expiry.setUTCMonth(expiry.getUTCMonth() + months);
+  const lastDayOfMonth = new Date(Date.UTC(
+    expiry.getUTCFullYear(),
+    expiry.getUTCMonth() + 1,
+    0
+  )).getUTCDate();
+  expiry.setUTCDate(Math.min(dayOfMonth, lastDayOfMonth));
+  expiry.setUTCHours(23, 59, 59, 999);
+  return expiry.toISOString();
+}
+
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => {
     const entities: Record<string, string> = {
@@ -848,6 +863,7 @@ function scopeLeagueDatabase(
           subscription.userId === league.ownerUserId &&
           subscription.planId === planId &&
           subscription.status === 'active' &&
+          (!subscription.startsAt || Date.parse(subscription.startsAt) <= Date.now()) &&
           (!subscription.expiresAt && !subscription.currentPeriodEnd
             ? true
             : Date.parse(subscription.expiresAt || subscription.currentPeriodEnd || '') > Date.now())
@@ -1432,6 +1448,7 @@ export async function createApp() {
       const now = Date.now();
       const hasSubscription = db.hostingSubscriptions.some((subscription) => {
         if (subscription.userId !== userId || subscription.status !== 'active') return false;
+        if (subscription.startsAt && Date.parse(subscription.startsAt) > now) return false;
         const expiry = subscription.expiresAt || subscription.currentPeriodEnd;
         return !expiry || Date.parse(expiry) > now;
       });
@@ -1462,13 +1479,17 @@ export async function createApp() {
     const now = Date.now();
     const activeSubscription = subscriptions.find((subscription) => {
       if (subscription.status !== 'active') return false;
+      if (subscription.startsAt && Date.parse(subscription.startsAt) > now) return false;
       const end = Date.parse(subscription.expiresAt || subscription.currentPeriodEnd || '');
       return !Number.isFinite(end) || end > now;
     });
     if (activeSubscription) return activeSubscription.planId;
     const profile = db.hostProfiles.find((entry) => entry.userId === userId);
     if (profile?.gracePeriodEndsAt && Date.parse(profile.gracePeriodEndsAt) > now) {
-      return subscriptions.find((subscription) => subscription.status === 'active' || subscription.status === 'past_due')
+      return subscriptions.find((subscription) =>
+        (subscription.status === 'active' || subscription.status === 'past_due') &&
+        (!subscription.startsAt || Date.parse(subscription.startsAt) <= now)
+      )
         ?.planId || 'starter';
     }
     return 'starter';
@@ -2016,6 +2037,65 @@ export async function createApp() {
       throw new Error('Organizer one-time checkout has not been paid.');
     }
 
+    if (pending.billingCycle === 'promo') {
+      if (!isValidHostingPromoTerm(pending.billingTermMonths)) {
+        throw new Error('The paid promo access term is missing or invalid.');
+      }
+      const now = Date.now();
+      const currentPlan = db.hostingSubscriptions.find((subscription) => {
+        if (
+          subscription.userId !== pending.userId ||
+          subscription === pending ||
+          subscription.status !== 'active' ||
+          (subscription.startsAt && Date.parse(subscription.startsAt) > now)
+        ) return false;
+        const end = subscription.expiresAt || subscription.currentPeriodEnd;
+        return !end || Date.parse(end) > now;
+      });
+      let promoStartsAt: string | undefined;
+      if (currentPlan?.billingCycle === 'monthly') {
+        if (!currentPlan.stripeSubscriptionId) {
+          throw new Error('The current monthly plan has no Stripe subscription to schedule for cancellation.');
+        }
+        let currentStripeSubscription = await paymentClient.subscriptions.retrieve(
+          currentPlan.stripeSubscriptionId
+        );
+        if (['active', 'trialing'].includes(currentStripeSubscription.status)) {
+          let periodEnd = currentStripeSubscription.items.data
+            .map((item) => item.current_period_end)
+            .filter((timestamp) => timestamp > 0)
+            .sort((left, right) => left - right)[0];
+          if (!periodEnd || periodEnd * 1000 <= now) {
+            throw new Error('Could not determine when the current monthly plan ends.');
+          }
+          if (!currentStripeSubscription.cancel_at_period_end) {
+            currentStripeSubscription = await paymentClient.subscriptions.update(
+              currentStripeSubscription.id,
+              { cancel_at_period_end: true }
+            );
+            periodEnd = currentStripeSubscription.items.data
+              .map((item) => item.current_period_end)
+              .filter((timestamp) => timestamp > 0)
+              .sort((left, right) => left - right)[0] || periodEnd;
+          }
+          currentPlan.cancelAtPeriodEnd = currentStripeSubscription.cancel_at_period_end;
+          promoStartsAt = new Date(periodEnd * 1000).toISOString();
+          currentPlan.currentPeriodEnd = promoStartsAt;
+          currentPlan.expiresAt = promoStartsAt;
+        }
+      } else if (currentPlan) {
+        const currentPlanEnd = currentPlan.expiresAt || currentPlan.currentPeriodEnd;
+        if (currentPlanEnd && Date.parse(currentPlanEnd) > now) {
+          promoStartsAt = new Date(currentPlanEnd).toISOString();
+        }
+      }
+      pending.startsAt = promoStartsAt;
+      pending.expiresAt = hostingTermExpiry(
+        new Date(promoStartsAt || now),
+        pending.billingTermMonths!
+      );
+    }
+
     const customerId =
       typeof session.customer === 'string' ? session.customer : session.customer?.id;
     pending.status = 'active';
@@ -2025,7 +2105,7 @@ export async function createApp() {
     pending.expiresAt =
       pending.billingCycle === 'monthly'
         ? currentPeriodEnd
-        : session.metadata?.expiresAt || pending.expiresAt;
+        : pending.expiresAt || session.metadata?.expiresAt || pending.expiresAt;
     if (pending.hostingPromoCodeId) {
       const hostingPromo = db.hostingPromoCodes?.find(
         (promo) => promo.id === pending.hostingPromoCodeId
@@ -7455,16 +7535,29 @@ export async function createApp() {
     const accessPlan = promoTargetPlan || plan;
     const activeHostingSubscription = db.hostingSubscriptions.find((subscription) => {
       if (subscription.userId !== identity.userId || subscription.status !== 'active') return false;
+      if (subscription.startsAt && Date.parse(subscription.startsAt) > Date.now()) return false;
       const expiry = subscription.expiresAt || subscription.currentPeriodEnd;
       return !expiry || Date.parse(expiry) > Date.now();
     });
-    if (activeHostingSubscription) {
+    if (activeHostingSubscription && billingCycle !== 'promo') {
       const activePlanName =
         db.hostingPlans.find((entry) => entry.id === activeHostingSubscription.planId)?.name ||
         'hosting';
       return res.json({
         alreadyActive: true,
         message: `You already have an active ${activePlanName} plan.`,
+      });
+    }
+    const queuedPromo = db.hostingSubscriptions.find((subscription) =>
+      subscription.userId === identity.userId &&
+      subscription.billingCycle === 'promo' &&
+      subscription.status === 'active' &&
+      Boolean(subscription.startsAt && Date.parse(subscription.startsAt) > Date.now()) &&
+      (!subscription.expiresAt || Date.parse(subscription.expiresAt) > Date.now())
+    );
+    if (billingCycle === 'promo' && queuedPromo) {
+      return res.status(409).json({
+        error: 'A promo plan is already queued to start after your current access ends.',
       });
     }
     const submittedPromoCode =
@@ -7508,19 +7601,22 @@ export async function createApp() {
     }
 
     let expiresAt: string | undefined;
-    if (billingCycle === 'promo') {
-      const promoEnd = new Date();
-      const dayOfMonth = promoEnd.getUTCDate();
-      promoEnd.setUTCDate(1);
-      promoEnd.setUTCMonth(promoEnd.getUTCMonth() + promoTermMonths!);
-      const lastDayOfMonth = new Date(Date.UTC(
-        promoEnd.getUTCFullYear(),
-        promoEnd.getUTCMonth() + 1,
-        0
-      )).getUTCDate();
-      promoEnd.setUTCDate(Math.min(dayOfMonth, lastDayOfMonth));
-      promoEnd.setUTCHours(23, 59, 59, 999);
-      expiresAt = promoEnd.toISOString();
+    if (billingCycle === 'promo' && activeHostingSubscription) {
+      const activeEnd = activeHostingSubscription.billingCycle === 'monthly'
+        ? activeHostingSubscription.currentPeriodEnd
+        : activeHostingSubscription.expiresAt || activeHostingSubscription.currentPeriodEnd;
+      const activeEndTime = activeEnd ? Date.parse(activeEnd) : Number.NaN;
+      if (!Number.isFinite(activeEndTime) || activeEndTime <= Date.now()) {
+        return res.status(409).json({
+          error: 'Your active plan has no valid end date, so a promo cannot be queued safely.',
+        });
+      }
+      if (activeHostingSubscription.billingCycle === 'monthly' &&
+        !activeHostingSubscription.stripeSubscriptionId) {
+        return res.status(409).json({
+          error: 'Your monthly plan cannot be queued because its Stripe subscription is unavailable.',
+        });
+      }
     } else if (billingCycle === 'season') {
       const seasonEnd = new Date();
       const dayOfMonth = seasonEnd.getUTCDate();
@@ -7685,10 +7781,7 @@ export async function createApp() {
         billingCycle,
         ...(billingTermMonths ? { billingTermMonths } : {}),
         ...(billingCycle === 'promo'
-          ? {
-              promoPurchaseTermMonths,
-              promoSourcePlanId: plan.id,
-            }
+          ? { promoPurchaseTermMonths, promoSourcePlanId: plan.id }
           : {}),
         status: 'pending',
         stripeCheckoutSessionId: checkout.id,
@@ -8350,6 +8443,7 @@ export async function createApp() {
           );
         const activeSubscription = subscriptions.find((entry) => {
           if (entry.status !== 'active') return false;
+          if (entry.startsAt && Date.parse(entry.startsAt) > Date.now()) return false;
           const expiry = entry.expiresAt || entry.currentPeriodEnd;
           return !expiry || Date.parse(expiry) > Date.now();
         });
@@ -8367,6 +8461,7 @@ export async function createApp() {
         const latestVisibleSubscription = subscriptions.find((subscription) => {
           if (subscription.status === 'pending') return false;
           if (subscription.status !== 'active') return true;
+          if (subscription.startsAt && Date.parse(subscription.startsAt) > Date.now()) return false;
           const expiry = subscription.expiresAt || subscription.currentPeriodEnd;
           return !expiry || Date.parse(expiry) > Date.now();
         });
@@ -8465,6 +8560,7 @@ export async function createApp() {
       const profile = db.hostProfiles.find((entry) => entry.userId === userId);
       const activeSubscription = db.hostingSubscriptions.find((entry) =>
         entry.userId === userId && entry.status === 'active' &&
+        (!entry.startsAt || Date.parse(entry.startsAt) <= Date.now()) &&
         (!(entry.expiresAt || entry.currentPeriodEnd) ||
           Date.parse(entry.expiresAt || entry.currentPeriodEnd || '') > Date.now())
       );

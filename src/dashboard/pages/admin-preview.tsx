@@ -39,7 +39,13 @@ export function AdminPreviewPage({ db }: AdminPreviewPageProps) {
   }, [selectedLeague?.id, selectedLeague?.layoutId]);
 
   const subscription = db.hostingSubscriptions.find(
-    (entry) => entry.userId === selectedHostId && entry.status === 'active'
+    (entry) =>
+      entry.userId === selectedHostId &&
+      entry.status === 'active' &&
+      (!entry.startsAt || Date.parse(entry.startsAt) <= Date.now()) &&
+      (!entry.expiresAt && !entry.currentPeriodEnd
+        ? true
+        : Date.parse(entry.expiresAt || entry.currentPeriodEnd || '') > Date.now())
   );
   const activePlan = db.hostingPlans.find((plan) => plan.id === subscription?.planId);
   const activeLeagues = hostLeagues.filter((league) => league.status !== 'COMPLETED');
